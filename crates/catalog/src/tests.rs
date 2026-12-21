@@ -101,16 +101,16 @@ fn every_bundled_file_parses() {
     let mut parts = 0;
     for entry in std::fs::read_dir(params_dir()).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "xtp") {
-            if let Ok(c) = Catalog::load(&path) {
-                for p in &c.parts {
-                    assert!(!p.ends.is_empty() && !p.segments.is_empty(), "{}", p.id);
-                    for r in &p.routes {
-                        assert!(r.segments.iter().all(|&i| i < p.segments.len()), "{}", p.id);
-                    }
+        if path.extension().is_some_and(|e| e == "xtp")
+            && let Ok(c) = Catalog::load(&path)
+        {
+            for p in &c.parts {
+                assert!(!p.ends.is_empty() && !p.segments.is_empty(), "{}", p.id);
+                for r in &p.routes {
+                    assert!(r.segments.iter().all(|&i| i < p.segments.len()), "{}", p.id);
                 }
-                parts += c.parts.len();
             }
+            parts += c.parts.len();
         }
     }
     assert!(parts > 4000, "only {parts} parts parsed");

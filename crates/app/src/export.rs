@@ -1,0 +1,142 @@
+//! SVG export of a layout at real size (1 SVG unit = 1 mm), so printing at
+//! 100 % gives a 1:1 template, with every piece labelled and the parts list.
+
+use crate::library::describe_fr;
+use geom::{Segment, Vec2};
+use model::{Analysis, Layout};
+use std::fmt::Write;
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
+    let t = layout.table;
+    let bom_rows = analysis.bom.len() as f64;
+    let margin = 40.0;
+    let footer = 70.0 + bom_rows * 14.0;
+    let (w, h) = (t.width + 2.0 * margin, t.depth + 2.0 * margin + footer);
+    // world (y-up) → SVG (y-down), with a margin around the table
+    let p = |v: Vec2| (v.x + margin, t.depth - v.y + margin);
+    let path = |seg: &Segment| -> String {
+        let mut d = String::new();
+        for (i, q) in seg.points(0.2).into_iter().enumerate() {
+            let (x, y) = p(q);
+            let _ = write!(d, "{}{x:.2} {y:.2} ", if i == 0 { "M" } else { "L" });
+        }
+        d
+    };
+
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.1}mm" height="{h:.1}mm" viewBox="0 0 {w:.1} {h:.1}" font-family="Helvetica, Arial, sans-serif">"#
+    );
+    let _ = writeln!(s, r##"<rect x="0" y="0" width="{w:.1}" height="{h:.1}" fill="#ffffff"/>"##);
+    let _ = writeln!(
+        s,
+        r##"<rect x="{margin}" y="{margin}" width="{:.1}" height="{:.1}" fill="#eef3e8" stroke="#8fa47c" stroke-width="1.5"/>"##,
+        t.width, t.depth
+    );
+    // 10 cm grid
+    let mut grid = String::new();
+    let mut x = 100.0;
+    while x < t.width {
+        let _ = write!(grid, "M{:.1} {margin} v{:.1} ", x + margin, t.depth);
+        x += 100.0;
+    }
+    let mut y = 100.0;
+    while y < t.depth {
+        let _ = write!(grid, "M{margin} {:.1} h{:.1} ", y + margin, t.width);
+        y += 100.0;
+    }
+    let _ = writeln!(s, r##"<path d="{grid}" stroke="#d3ddc8" stroke-width="0.5" fill="none"/>"##);
+    let _ = writeln!(
+        s,
+        r##"<text x="{margin}" y="{:.1}" font-size="9" fill="#555">Table {:.0} × {:.0} cm — échelle 1:1 (imprimer à 100 %)</text>"##,
+        margin - 8.0,
+        t.width / 10.0,
+        t.depth / 10.0
+    );
+
+    // track
+    let mut beds = String::new();
+    let mut rails = String::new();
+    let mut labels = String::new();
+    for part in &layout.parts {
+        let def = layout.def_of(part);
+        let gauge = catalog::gauge_mm(&def.scale);
+        for seg in layout.world_segments(part) {
+            let _ = writeln!(beds, r#"<path d="{}" stroke-width="{:.1}"/>"#, path(&seg), gauge * 2.45);
+            for side in [gauge / 2.0, -gauge / 2.0] {
+                let _ = writeln!(rails, r#"<path d="{}"/>"#, path(&seg.offset(side)));
+            }
+        }
+        if let Some(seg) = layout.world_segments(part).first() {
+            let (lx, ly) = p(seg.point_at(seg.length() / 2.0));
+            let _ = writeln!(labels, r#"<text x="{lx:.1}" y="{ly:.1}">{}</text>"#, esc(&def.article));
+        }
+    }
+    let _ = writeln!(s, r##"<g fill="none" stroke="#c8c2b8" stroke-linecap="butt">{beds}</g>"##);
+    let _ = writeln!(s, r##"<g fill="none" stroke="#4a5058" stroke-width="0.8">{rails}</g>"##);
+    let _ = writeln!(
+        s,
+        r##"<g font-size="7" text-anchor="middle" dominant-baseline="central" fill="#1f2328" stroke="#ffffff" stroke-width="2" paint-order="stroke">{labels}</g>"##
+    );
+    for g in &analysis.gaps {
+        let (cx, cy) = p(g.at);
+        let _ = writeln!(
+            s,
+            r##"<circle cx="{cx:.1}" cy="{cy:.1}" r="8" fill="none" stroke="#dc2626" stroke-width="1.5"/>"##
+        );
+    }
+
+    // title and parts list
+    let mut y = t.depth + 2.0 * margin + 10.0;
+    let _ = writeln!(
+        s,
+        r##"<text x="{margin}" y="{y:.1}" font-size="12" font-weight="bold" fill="#1f2328">{} — {} pièces, {:.2} m de voie</text>"##,
+        esc(&layout.name),
+        analysis.part_count(),
+        analysis.track_length / 1000.0
+    );
+    y += 18.0;
+    for b in &analysis.bom {
+        let _ = writeln!(
+            s,
+            r##"<text x="{margin}" y="{y:.1}" font-size="9" fill="#1f2328">{}×  {}  {} ({})</text>"##,
+            b.count,
+            esc(&b.article),
+            esc(&describe_fr(&b.description)),
+            esc(&b.system)
+        );
+        y += 14.0;
+    }
+    s.push_str("</svg>\n");
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use catalog::Catalog;
+    use model::templates::{Template, build};
+    use std::sync::Arc;
+
+    #[test]
+    fn svg_has_real_size_and_every_part_labelled() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/params/HO-Trix C-Track.xtp");
+        let cat = Catalog::load(&path).unwrap();
+        let mut l = Layout::default();
+        build(&mut l, Template::OvalWithSiding, |k| {
+            cat.parts.iter().find(|p| p.article.ends_with(k)).cloned().map(Arc::new)
+        })
+        .unwrap();
+        let svg = layout_svg(&l, &l.analyze());
+        assert!(svg.starts_with("<svg"));
+        assert!(svg.contains(r#"width="1880.0mm""#), "table + margins, in mm");
+        assert_eq!(svg.matches("<text x=").count() - 2 - l.analyze().bom.len(), l.parts.len());
+        assert!(svg.contains("62611"));
+        assert!(svg.trim_end().ends_with("</svg>"));
+    }
+}

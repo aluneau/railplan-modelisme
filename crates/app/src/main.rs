@@ -2,6 +2,8 @@
 
 mod app;
 mod camera;
+mod export;
+mod fonts;
 mod library;
 mod render;
 mod theme;

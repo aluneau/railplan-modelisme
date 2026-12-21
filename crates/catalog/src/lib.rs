@@ -34,14 +34,8 @@ impl PartKind {
             PartKind::Other => "Divers",
         }
     }
-    pub const ALL: [PartKind; 6] = [
-        PartKind::Straight,
-        PartKind::Curve,
-        PartKind::Turnout,
-        PartKind::Crossing,
-        PartKind::Bumper,
-        PartKind::Other,
-    ];
+    pub const ALL: [PartKind; 6] =
+        [PartKind::Straight, PartKind::Curve, PartKind::Turnout, PartKind::Crossing, PartKind::Bumper, PartKind::Other];
 }
 
 /// One route through a part (a turnout has two or more).
@@ -154,17 +148,17 @@ pub fn peek(path: &Path) -> Option<(String, Vec<String>, usize)> {
     let mut scales: Vec<String> = Vec::new();
     let mut count = 0;
     for line in text.lines() {
-        if title.is_none() {
-            if let Some(t) = line.strip_prefix("CONTENTS") {
-                title = Some(t.trim().to_owned());
-            }
+        if title.is_none()
+            && let Some(t) = line.strip_prefix("CONTENTS")
+        {
+            title = Some(t.trim().to_owned());
         }
         if line.starts_with("TURNOUT") {
             count += 1;
-            if let Some(s) = line.split_whitespace().nth(1) {
-                if !scales.iter().any(|x| x == s) {
-                    scales.push(s.to_owned());
-                }
+            if let Some(s) = line.split_whitespace().nth(1)
+                && !scales.iter().any(|x| x == s)
+            {
+                scales.push(s.to_owned());
             }
         }
     }

@@ -1,6 +1,7 @@
 //! The railplan window: catalogue (left), canvas (centre), inspector (right).
 
 use crate::camera::Camera;
+use crate::fonts::bold;
 use crate::library::{Library, describe_fr};
 use crate::render::{self, PartLook};
 use crate::theme::{self, Palette};
@@ -83,6 +84,7 @@ impl RailApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
         let pal = theme::palette(settings.dark);
+        crate::fonts::install(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, &pal);
         let lib = Library::scan();
         let cat_idx = settings
@@ -121,7 +123,37 @@ impl RailApp {
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
         }
+        if let Ok(demo) = std::env::var("RAILPLAN_DEMO") {
+            app.demo(&demo);
+        }
         app
+    }
+
+    /// Put the app in a known state at start-up (screenshots, manual QA).
+    /// `RAILPLAN_DEMO=oval|siding|loop|build|dark` (comma-separated).
+    fn demo(&mut self, spec: &str) {
+        for step in spec.split(',') {
+            match step.trim() {
+                "oval" => self.apply_template(Template::Oval),
+                "siding" => self.apply_template(Template::OvalWithSiding),
+                "loop" => self.apply_template(Template::OvalWithPassingLoop),
+                "dark" => {
+                    self.settings.dark = true;
+                    self.pal = theme::palette(true);
+                }
+                "build" => {
+                    for k in "SSCCCCCCSSG".chars() {
+                        if let Some(d) = self.quick_part(k) {
+                            self.place_part(d);
+                        }
+                    }
+                }
+                "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
+                "help" => self.show_help = true,
+                _ => {}
+            }
+        }
+        self.toast = None;
     }
 
     // ------------------------------------------------------------------ state
@@ -130,10 +162,10 @@ impl RailApp {
         if self.analysis_rev != self.rev {
             self.analysis = self.layout.analyze();
             self.analysis_rev = self.rev;
-            if let Some(e) = self.active_end {
-                if !self.analysis.is_open(e) {
-                    self.active_end = None;
-                }
+            if let Some(e) = self.active_end
+                && !self.analysis.is_open(e)
+            {
+                self.active_end = None;
             }
             self.selection.retain(|id| self.layout.part(*id).is_some());
         }
@@ -195,11 +227,8 @@ impl RailApp {
             _ => (0..n).filter(|&e| e != via).collect(),
         };
         self.analysis();
-        self.active_end = order
-            .into_iter()
-            .filter(|&e| e != via)
-            .map(|end| EndRef { part, end })
-            .find(|r| self.analysis.is_open(*r));
+        self.active_end =
+            order.into_iter().filter(|&e| e != via).map(|end| EndRef { part, end }).find(|r| self.analysis.is_open(*r));
     }
 
     fn place_part(&mut self, def: Arc<PartDef>) {
@@ -284,7 +313,10 @@ impl RailApp {
             return;
         }
         let sel = self.selection.clone();
-        let b = sel.iter().filter_map(|id| self.layout.part(*id)).fold(Bounds::EMPTY, |b, p| b.union(self.layout.part_bounds(p)));
+        let b = sel
+            .iter()
+            .filter_map(|id| self.layout.part(*id))
+            .fold(Bounds::EMPTY, |b, p| b.union(self.layout.part_bounds(p)));
         self.edit(|l| l.rotate(&sel, b.center(), angle));
         self.last_attach = None;
     }
@@ -394,6 +426,25 @@ impl RailApp {
         }
     }
 
+    fn export_svg(&mut self) {
+        if self.layout.parts.is_empty() {
+            self.notify("Rien à exporter : le réseau est vide", ToastKind::Info);
+            return;
+        }
+        let name = format!("{}.svg", self.layout.name);
+        let mut d = rfd::FileDialog::new().add_filter("Image SVG", &["svg"]).set_file_name(name);
+        if let Some(dir) = &self.settings.last_dir {
+            d = d.set_directory(dir);
+        }
+        let Some(path) = d.save_file() else { return };
+        let analysis = self.analysis().clone();
+        let svg = crate::export::layout_svg(&self.layout, &analysis);
+        match std::fs::write(&path, svg) {
+            Ok(()) => self.notify("Plan exporté (SVG 1:1)", ToastKind::Success),
+            Err(e) => self.notify(format!("Export impossible : {e}"), ToastKind::Error),
+        }
+    }
+
     fn open_catalog_file(&mut self) {
         let Some(path) = rfd::FileDialog::new().add_filter("Catalogue XTrackCAD", &["xtp"]).pick_file() else { return };
         match self.lib.add_path(&path) {
@@ -423,10 +474,8 @@ impl RailApp {
         let cmd = Modifiers::COMMAND;
         let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let take = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-        if take(cmd_shift, Key::Z) || take(cmd, Key::Y) {
-            if self.history.redo(&mut self.layout) {
-                self.rev += 1;
-            }
+        if (take(cmd_shift, Key::Z) || take(cmd, Key::Y)) && self.history.redo(&mut self.layout) {
+            self.rev += 1;
         }
         if take(cmd, Key::Z) && self.history.undo(&mut self.layout) {
             self.rev += 1;
@@ -437,6 +486,9 @@ impl RailApp {
         }
         if take(cmd, Key::S) {
             self.save(false);
+        }
+        if take(cmd, Key::E) {
+            self.export_svg();
         }
         if take(cmd, Key::O) {
             self.open();
@@ -472,10 +524,10 @@ impl RailApp {
             self.fit_pending = true;
         }
         for (key, c) in [(Key::S, 'S'), (Key::C, 'C'), (Key::G, 'G'), (Key::D, 'D')] {
-            if take(none, key) {
-                if let Some(def) = self.quick_part(c) {
-                    self.place_part(def);
-                }
+            if take(none, key)
+                && let Some(def) = self.quick_part(c)
+            {
+                self.place_part(def);
             }
         }
         if take(none, Key::Questionmark) || take(none, Key::H) {
@@ -489,7 +541,7 @@ impl RailApp {
         let pal = self.pal;
         ui.horizontal_centered(|ui| {
             ui.label(RichText::new("◆").size(20.0).color(pal.accent));
-            ui.label(RichText::new("railplan").size(17.0).strong());
+            ui.label(bold("railplan").size(17.0));
             ui.add_space(14.0);
             if ui.button("Nouveau").on_hover_text("⌘N").clicked() {
                 self.new_layout();
@@ -501,23 +553,32 @@ impl RailApp {
                 self.save(false);
             }
             ui.separator();
-            if ui.add_enabled(self.history.can_undo(), egui::Button::new("↶")).on_hover_text("Annuler (⌘Z)").clicked()
+            if ui
+                .add_enabled(self.history.can_undo(), egui::Button::new(RichText::new("↶").size(17.0)))
+                .on_hover_text("Annuler (⌘Z)")
+                .clicked()
                 && self.history.undo(&mut self.layout)
             {
                 self.rev += 1;
             }
-            if ui.add_enabled(self.history.can_redo(), egui::Button::new("↷")).on_hover_text("Rétablir (⇧⌘Z)").clicked()
+            if ui
+                .add_enabled(self.history.can_redo(), egui::Button::new(RichText::new("↷").size(17.0)))
+                .on_hover_text("Rétablir (⇧⌘Z)")
+                .clicked()
                 && self.history.redo(&mut self.layout)
             {
                 self.rev += 1;
+            }
+            if ui.button("Exporter…").on_hover_text("Plan SVG à l'échelle 1:1, avec la liste des pièces (⌘E)").clicked()
+            {
+                self.export_svg();
             }
             ui.separator();
             ui.menu_button("Modèles ▾", |ui| {
                 ui.set_min_width(300.0);
                 for t in Template::ALL {
-                    let r = ui.add(egui::Button::new(
-                        two_tone(&format!("{}\n", t.title_fr()), t.description_fr(), &pal),
-                    ));
+                    let r =
+                        ui.add(egui::Button::new(two_tone(&format!("{}\n", t.title_fr()), t.description_fr(), &pal)));
                     if r.clicked() {
                         if self.layout.parts.is_empty() || self.confirm_discard() {
                             self.apply_template(t);
@@ -528,7 +589,7 @@ impl RailApp {
             });
             ui.with_layout(ULayout::right_to_left(Align::Center), |ui| {
                 let icon = if pal.dark { "☀" } else { "🌙" };
-                if ui.button(icon).on_hover_text("Thème clair / sombre").clicked() {
+                if ui.button(RichText::new(icon).size(16.0)).on_hover_text("Thème clair / sombre").clicked() {
                     self.settings.dark = !self.settings.dark;
                     self.pal = theme::palette(self.settings.dark);
                     theme::apply(ui.ctx(), &self.pal);
@@ -583,7 +644,7 @@ impl RailApp {
     fn catalog_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         ui.add_space(6.0);
-        ui.label(RichText::new("Catalogue").heading());
+        ui.label(bold("Catalogue").heading());
         ui.add_space(2.0);
 
         // catalogue chooser
@@ -624,7 +685,11 @@ impl RailApp {
         let parts = match self.cat_idx.map(|i| self.lib.get(i)) {
             Some(Ok(l)) => {
                 if l.skipped > 0 {
-                    ui.label(RichText::new(format!("{} pièce(s) non lisible(s) ignorée(s)", l.skipped)).small().color(pal.text_weak));
+                    ui.label(
+                        RichText::new(format!("{} pièce(s) non lisible(s) ignorée(s)", l.skipped))
+                            .small()
+                            .color(pal.text_weak),
+                    );
                 }
                 l.parts.clone()
             }
@@ -673,7 +738,7 @@ impl RailApp {
                     continue;
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new(kind.label_fr().to_uppercase()).small().strong().color(pal.text_weak));
+                ui.label(bold(kind.label_fr().to_uppercase()).small().color(pal.text_weak));
                 for p in group {
                     let r = self.part_card(ui, p);
                     if r.hovered() {
@@ -703,13 +768,12 @@ impl RailApp {
         render::draw_thumbnail(ui.painter(), thumb.shrink(3.0), p, pal);
         let x = thumb.max.x + 10.0;
         let title = if p.article.is_empty() { "—".to_owned() } else { p.article.clone() };
-        ui.painter().text(
-            Pos2::new(x, rect.min.y + 12.0),
-            Align2::LEFT_TOP,
-            title,
-            FontId::proportional(14.0),
-            pal.text,
-        );
+        let mut job = egui::text::LayoutJob::default();
+        let mut fmt = egui::TextFormat { font_id: FontId::proportional(14.0), color: pal.text, ..Default::default() };
+        fmt.coords.push("wght", 620.0);
+        job.append(&title, 0.0, fmt);
+        let galley = ui.painter().layout_job(job);
+        ui.painter().galley(Pos2::new(x, rect.min.y + 11.0), galley, pal.text);
         let desc = describe_fr(&p.description);
         let max_chars = ((rect.max.x - x - 8.0) / 6.2) as usize;
         let desc = if desc.chars().count() > max_chars {
@@ -730,12 +794,14 @@ impl RailApp {
         } else {
             "Cliquer : poser la pièce"
         };
+        let label = format!("{} {}", p.article, describe_fr(&p.description));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
         resp.on_hover_text(format!("{}\n{}\n{}", describe_fr(&p.description), p.system, tip))
     }
 
     fn section(ui: &mut Ui, pal: &Palette, title: &str) {
         ui.add_space(10.0);
-        ui.label(RichText::new(title.to_uppercase()).small().strong().color(pal.text_weak));
+        ui.label(bold(title.to_uppercase()).small().color(pal.text_weak));
         ui.add_space(2.0);
     }
 
@@ -762,7 +828,12 @@ impl RailApp {
                 if !a.gaps.is_empty() {
                     let worst = a.gaps.iter().map(|g| g.distance).fold(0.0, f64::max);
                     let n = a.gaps.len();
-                    badge(ui, pal.error, "✖", format!("{n} raccord{} imparfait{} (jusqu'à {worst:.1} mm)", plural(n), plural(n)));
+                    badge(
+                        ui,
+                        pal.error,
+                        "✖",
+                        format!("{n} raccord{} imparfait{} (jusqu'à {worst:.1} mm)", plural(n), plural(n)),
+                    );
                 }
                 if !a.off_table.is_empty() {
                     let n = a.off_table.len();
@@ -779,17 +850,19 @@ impl RailApp {
             } else {
                 egui::Grid::new("bom").num_columns(3).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
                     for b in &a.bom {
-                        ui.label(RichText::new(format!("{}×", b.count)).strong());
+                        ui.label(bold(format!("{}×", b.count)));
                         ui.label(RichText::new(&b.article).monospace());
                         ui.label(RichText::new(describe_fr(&b.description)).small().color(pal.text_weak));
                         ui.end_row();
                     }
                 });
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(format!("{} pièces · {:.2} m de voie", a.part_count(), a.track_length / 1000.0))
-                        .strong(),
-                );
+                ui.label(bold(format!(
+                    "{} pièce{} · {:.2} m de voie",
+                    a.part_count(),
+                    plural(a.part_count()),
+                    a.track_length / 1000.0
+                )));
                 if ui.small_button("Copier la liste").clicked() {
                     let t = self.bom_text();
                     ui.ctx().copy_text(t);
@@ -802,7 +875,7 @@ impl RailApp {
                 if let [id] = self.selection[..] {
                     if let Some(p) = self.layout.part(id) {
                         let d = self.layout.def_of(p);
-                        ui.label(RichText::new(format!("{}  {}", d.article, describe_fr(&d.description))).strong());
+                        ui.label(bold(format!("{}  {}", d.article, describe_fr(&d.description))));
                         ui.label(RichText::new(&d.system).small().color(pal.text_weak));
                         let mut info = format!("Longueur {:.1} mm", d.length());
                         if let Some(r) = d.min_radius() {
@@ -820,7 +893,7 @@ impl RailApp {
                     if ui.button("⟳ 15°").on_hover_text("⇧R").clicked() {
                         self.rotate_selection(-ROTATE_STEP);
                     }
-                    if ui.button(RichText::new("Supprimer").color(pal.error)).on_hover_text("⌫").clicked() {
+                    if ui.button(RichText::new("Supprimer").color(pal.error)).on_hover_text("Suppr").clicked() {
                         self.delete_selection();
                     }
                 });
@@ -911,10 +984,10 @@ impl RailApp {
         }
         if resp.secondary_clicked() {
             self.context_part = hovered_part;
-            if let Some(id) = hovered_part {
-                if !self.selection.contains(&id) {
-                    self.selection = vec![id];
-                }
+            if let Some(id) = hovered_part
+                && !self.selection.contains(&id)
+            {
+                self.selection = vec![id];
             }
         }
 
@@ -955,13 +1028,11 @@ impl RailApp {
         }
         if resp.drag_stopped() {
             match self.drag.take() {
-                Some(Drag::Move { moved: true, snap }) => {
-                    if let Some(m) = snap {
-                        let sel = self.selection.clone();
-                        self.layout.transform_group(&sel, m);
-                        self.rev += 1;
-                        self.notify("Raccordé ✔", ToastKind::Success);
-                    }
+                Some(Drag::Move { moved: true, snap: Some(m) }) => {
+                    let sel = self.selection.clone();
+                    self.layout.transform_group(&sel, m);
+                    self.rev += 1;
+                    self.notify("Raccordé ✔", ToastKind::Success);
                 }
                 Some(Drag::Box { start }) => {
                     if let Some(end) = hover.or(ctx.input(|i| i.pointer.latest_pos())) {
@@ -994,11 +1065,18 @@ impl RailApp {
         }
 
         // ghost preview of the catalogue card under the mouse
-        if let (Some(def), Some(e)) = (&self.hovered_card, self.active_end) {
-            if let Some(target) = self.layout.world_end(e.part, e.end) {
-                let t = Pose::mating_transform(def.ends[0], target);
-                render::draw_part(&painter, &self.cam, def, &t, &PartLook { halo: Some(pal.accent.gamma_multiply(0.25)), alpha: 0.55 }, &pal);
-            }
+        if let (Some(def), Some(e)) = (&self.hovered_card, self.active_end)
+            && let Some(target) = self.layout.world_end(e.part, e.end)
+        {
+            let t = Pose::mating_transform(def.ends[0], target);
+            render::draw_part(
+                &painter,
+                &self.cam,
+                def,
+                &t,
+                &PartLook { halo: Some(pal.accent.gamma_multiply(0.25)), alpha: 0.55 },
+                &pal,
+            );
         }
 
         // gaps
@@ -1035,32 +1113,33 @@ impl RailApp {
         if let Some(Drag::Move { snap: Some(m), .. }) = &self.drag {
             let sel = self.selection.clone();
             if let Some(&(_, e)) = a.open.iter().find(|(r, e)| {
-                sel.contains(&r.part) && a.open.iter().any(|(o, oe)| !sel.contains(&o.part) && m.apply_pose(*e).mates_with(oe, 0.5, 0.02))
+                sel.contains(&r.part)
+                    && a.open.iter().any(|(o, oe)| !sel.contains(&o.part) && m.apply_pose(*e).mates_with(oe, 0.5, 0.02))
             }) {
                 let c = self.cam.to_screen(m.apply_pose(e).pos);
                 painter.circle_stroke(c, 12.0, Stroke::new(3.0, pal.ok));
             }
         }
 
-        if let Some(Drag::Box { start }) = &self.drag {
-            if let Some(h) = hover {
-                let r = Rect::from_two_pos(*start, h);
-                painter.rect_filled(r, 4.0, pal.accent_soft);
-                painter.rect_stroke(r, 4.0, Stroke::new(1.0, pal.accent), StrokeKind::Inside);
-            }
+        if let Some(Drag::Box { start }) = &self.drag
+            && let Some(h) = hover
+        {
+            let r = Rect::from_two_pos(*start, h);
+            painter.rect_filled(r, 4.0, pal.accent_soft);
+            painter.rect_stroke(r, 4.0, Stroke::new(1.0, pal.accent), StrokeKind::Inside);
         }
 
         // tooltip-like label for hovered part
-        if let (Some(id), Some(hp), None) = (hl_part, hover, &self.drag) {
-            if let Some(p) = self.layout.part(id) {
-                let d = self.layout.def_of(p);
-                let text = format!("{}  {}", d.article, describe_fr(&d.description));
-                let pos = hp + UVec2::new(14.0, 18.0);
-                let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), pal.text);
-                let r = Rect::from_min_size(pos, galley.size()).expand2(UVec2::new(8.0, 5.0));
-                painter.rect(r, 6.0, pal.card, Stroke::new(1.0, pal.border), StrokeKind::Inside);
-                painter.galley(pos, galley, pal.text);
-            }
+        if let (Some(id), Some(hp), None) = (hl_part, hover, &self.drag)
+            && let Some(p) = self.layout.part(id)
+        {
+            let d = self.layout.def_of(p);
+            let text = format!("{}  {}", d.article, describe_fr(&d.description));
+            let pos = hp + UVec2::new(14.0, 18.0);
+            let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), pal.text);
+            let r = Rect::from_min_size(pos, galley.size()).expand2(UVec2::new(8.0, 5.0));
+            painter.rect(r, 6.0, pal.card, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+            painter.galley(pos, galley, pal.text);
         }
 
         // context menu
@@ -1110,14 +1189,22 @@ impl RailApp {
         if (x1 - x0) * (y1 - y0) < 40_000 {
             for i in x0..=x1 {
                 for j in y0..=y1 {
-                    painter.circle_filled(cam.to_screen(Vec2::new(i as f64 * step, j as f64 * step)), 1.1, pal.canvas_dots);
+                    painter.circle_filled(
+                        cam.to_screen(Vec2::new(i as f64 * step, j as f64 * step)),
+                        1.1,
+                        pal.canvas_dots,
+                    );
                 }
             }
         }
         // the table
         let t = self.layout.table;
         let r = Rect::from_two_pos(cam.to_screen(Vec2::ZERO), cam.to_screen(Vec2::new(t.width, t.depth)));
-        painter.rect_filled(r.translate(UVec2::new(0.0, 4.0)), 6.0, Color32::from_black_alpha(if pal.dark { 60 } else { 18 }));
+        painter.rect_filled(
+            r.translate(UVec2::new(0.0, 4.0)),
+            6.0,
+            Color32::from_black_alpha(if pal.dark { 60 } else { 18 }),
+        );
         painter.rect_filled(r, 6.0, pal.table);
         if cam.len(100.0) >= 12.0 {
             let mut x = 100.0;
@@ -1157,7 +1244,7 @@ impl RailApp {
                 .shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(30) })
                 .show(ui, |ui| {
                     ui.set_width(size.x - 40.0);
-                    ui.label(RichText::new("Commencez votre réseau").heading().strong());
+                    ui.label(bold("Commencez votre réseau").heading());
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new("Partez d'un modèle, ou cliquez une pièce du catalogue : elle se pose, puis les suivantes s'enchaînent toutes seules.")
@@ -1198,7 +1285,13 @@ impl RailApp {
         let galley = painter.layout_no_wrap(msg.clone(), FontId::proportional(13.5), color.gamma_multiply(alpha));
         let pos = Pos2::new(canvas.center().x - galley.size().x / 2.0, canvas.max.y - 56.0);
         let r = Rect::from_min_size(pos, galley.size()).expand2(UVec2::new(14.0, 8.0));
-        painter.rect(r, 18.0, pal.card.gamma_multiply(alpha), Stroke::new(1.0, pal.border.gamma_multiply(alpha)), StrokeKind::Inside);
+        painter.rect(
+            r,
+            18.0,
+            pal.card.gamma_multiply(alpha),
+            Stroke::new(1.0, pal.border.gamma_multiply(alpha)),
+            StrokeKind::Inside,
+        );
         painter.galley(pos, galley, color);
         painter.ctx().request_repaint();
     }
@@ -1209,7 +1302,7 @@ impl RailApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .anchor(Align2::RIGHT_TOP, UVec2::new(-300.0, 60.0))
+            .anchor(Align2::CENTER_CENTER, UVec2::ZERO)
             .show(ctx, |ui| {
                 egui::Grid::new("keys").num_columns(2).spacing([18.0, 6.0]).show(ui, |ui| {
                     let rows = [
@@ -1217,12 +1310,13 @@ impl RailApp {
                         ("C", "Courbe R1 30° (62130)"),
                         ("G / D", "Aiguillage gauche / droit"),
                         ("Tab", "Changer le sens de la dernière pièce"),
-                        ("⌫", "Supprimer (et reprendre à l'extrémité)"),
+                        ("Suppr / ⌫", "Supprimer (et reprendre à l'extrémité)"),
                         ("R / ⇧R", "Pivoter de 15°"),
                         ("Échap", "Tout désélectionner"),
                         ("F", "Voir tout le réseau"),
                         ("⌘Z / ⇧⌘Z", "Annuler / rétablir"),
                         ("⌘S / ⌘O / ⌘N", "Enregistrer / ouvrir / nouveau"),
+                        ("⌘E", "Exporter le plan (SVG 1:1)"),
                         ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
                         ("⇧ + glisser", "Sélection rectangle"),
                         ("Pincer / ⌘ molette", "Zoom"),
@@ -1241,8 +1335,14 @@ impl RailApp {
 /// A strong label followed by a weaker one, in one widget.
 fn two_tone(main: &str, weak: &str, pal: &Palette) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
-    let fmt = |size: f32, color: Color32| egui::TextFormat { font_id: FontId::proportional(size), color, ..Default::default() };
-    job.append(main, 0.0, fmt(13.5, pal.text));
+    let fmt = |size: f32, color: Color32| egui::TextFormat {
+        font_id: FontId::proportional(size),
+        color,
+        ..Default::default()
+    };
+    let mut strong = fmt(13.5, pal.text);
+    strong.coords.push("wght", 600.0);
+    job.append(main, 0.0, strong);
     job.append(weak, 0.0, fmt(12.0, pal.text_weak));
     job
 }
@@ -1254,18 +1354,29 @@ fn plural(n: usize) -> &'static str {
 impl eframe::App for RailApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if ctx.cumulative_pass_nr() == 0 {
+            theme::apply(&ctx, &self.pal);
+        }
         self.shortcuts(&ctx);
         let pal = self.pal;
 
         let title = format!(
             "{}{} — railplan",
             if self.dirty() && !self.layout.parts.is_empty() { "● " } else { "" },
-            self.file.as_ref().and_then(|p| p.file_name()).map_or("Sans titre".into(), |n| n.to_string_lossy().into_owned())
+            self.file
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map_or("Sans titre".into(), |n| n.to_string_lossy().into_owned())
         );
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 
         egui::Panel::top("top")
-            .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 8)).stroke(Stroke::new(1.0, pal.border)))
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.panel)
+                    .inner_margin(Margin::symmetric(12, 8))
+                    .stroke(Stroke::new(1.0, pal.border)),
+            )
             .show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("status")
             .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 4)))
@@ -1289,3 +1400,6 @@ impl eframe::App for RailApp {
         eframe::set_value(storage, "settings", &self.settings);
     }
 }
+
+#[cfg(test)]
+mod ui_tests;

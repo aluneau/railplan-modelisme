@@ -151,8 +151,7 @@ impl Pose {
 
     /// Two endpoints mate when positions coincide and headings are opposite.
     pub fn mates_with(&self, other: &Pose, pos_tol: f64, angle_tol: f64) -> bool {
-        self.pos.distance(other.pos) <= pos_tol
-            && angle_diff(self.heading, other.heading + PI) <= angle_tol
+        self.pos.distance(other.pos) <= pos_tol && angle_diff(self.heading, other.heading + PI) <= angle_tol
     }
 }
 
@@ -170,10 +169,8 @@ impl Default for Bounds {
 }
 
 impl Bounds {
-    pub const EMPTY: Bounds = Bounds {
-        min: Vec2::new(f64::INFINITY, f64::INFINITY),
-        max: Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-    };
+    pub const EMPTY: Bounds =
+        Bounds { min: Vec2::new(f64::INFINITY, f64::INFINITY), max: Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY) };
     pub fn is_empty(&self) -> bool {
         self.min.x > self.max.x
     }
@@ -207,9 +204,17 @@ impl Bounds {
 /// A piece of track centreline.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Segment {
-    Line { a: Vec2, b: Vec2 },
+    Line {
+        a: Vec2,
+        b: Vec2,
+    },
     /// Circular arc, counter-clockwise from `start` (radians) by `sweep` (> 0).
-    Arc { center: Vec2, radius: f64, start: f64, sweep: f64 },
+    Arc {
+        center: Vec2,
+        radius: f64,
+        start: f64,
+        sweep: f64,
+    },
 }
 
 impl Segment {
@@ -223,12 +228,9 @@ impl Segment {
     pub fn transformed(&self, t: &Pose) -> Segment {
         match *self {
             Segment::Line { a, b } => Segment::Line { a: t.apply(a), b: t.apply(b) },
-            Segment::Arc { center, radius, start, sweep } => Segment::Arc {
-                center: t.apply(center),
-                radius,
-                start: start + t.heading,
-                sweep,
-            },
+            Segment::Arc { center, radius, start, sweep } => {
+                Segment::Arc { center: t.apply(center), radius, start: start + t.heading, sweep }
+            }
         }
     }
 
@@ -282,9 +284,7 @@ impl Segment {
                 let tol = tol.max(1e-6);
                 let step = if radius > tol { 2.0 * (1.0 - tol / radius).acos() } else { sweep };
                 let n = ((sweep / step.max(1e-3)).ceil() as usize).clamp(1, 512);
-                (0..=n)
-                    .map(|i| center + Vec2::from_angle(start + sweep * i as f64 / n as f64) * radius)
-                    .collect()
+                (0..=n).map(|i| center + Vec2::from_angle(start + sweep * i as f64 / n as f64) * radius).collect()
             }
         }
     }

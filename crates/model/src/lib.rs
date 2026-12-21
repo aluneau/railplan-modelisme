@@ -265,10 +265,11 @@ impl Layout {
         for (_, g) in &inside {
             for (_, o) in &outside {
                 let d = g.pos.distance(o.pos);
-                if d <= radius && geom::angle_diff(g.heading, o.heading + std::f64::consts::PI) <= max_angle {
-                    if best.is_none_or(|(bd, _)| d < bd) {
-                        best = Some((d, Pose::mating_transform(*g, *o)));
-                    }
+                if d <= radius
+                    && geom::angle_diff(g.heading, o.heading + std::f64::consts::PI) <= max_angle
+                    && best.is_none_or(|(bd, _)| d < bd)
+                {
+                    best = Some((d, Pose::mating_transform(*g, *o)));
                 }
             }
         }

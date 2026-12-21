@@ -30,12 +30,12 @@ pub fn params_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("RAILPLAN_PARAMS") {
         candidates.push(PathBuf::from(dir));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(d) = exe.parent() {
-            candidates.push(d.join("params"));
-            candidates.push(d.join("../Resources/params")); // macOS .app bundle
-            candidates.push(d.join("../share/railplan/params")); // Linux install
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(d) = exe.parent()
+    {
+        candidates.push(d.join("params"));
+        candidates.push(d.join("../Resources/params")); // macOS .app bundle
+        candidates.push(d.join("../share/railplan/params")); // Linux install
     }
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/params"));
     candidates.into_iter().find(|d| d.is_dir())
@@ -57,7 +57,7 @@ impl Library {
                 lib.add_path(&p);
             }
         }
-        lib.entries.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        lib.entries.sort_by_key(|a| a.title.to_lowercase());
         lib
     }
 

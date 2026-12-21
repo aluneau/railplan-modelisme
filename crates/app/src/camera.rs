@@ -20,20 +20,14 @@ impl Camera {
         Camera { center: Vec2::new(900.0, 450.0), scale: 0.5, viewport: Rect::NOTHING }
     }
 
-    pub fn to_screen(&self, p: Vec2) -> Pos2 {
+    pub fn to_screen(self, p: Vec2) -> Pos2 {
         let c = self.viewport.center();
-        Pos2::new(
-            c.x + ((p.x - self.center.x) * self.scale) as f32,
-            c.y - ((p.y - self.center.y) * self.scale) as f32,
-        )
+        Pos2::new(c.x + ((p.x - self.center.x) * self.scale) as f32, c.y - ((p.y - self.center.y) * self.scale) as f32)
     }
 
-    pub fn to_world(&self, p: Pos2) -> Vec2 {
+    pub fn to_world(self, p: Pos2) -> Vec2 {
         let c = self.viewport.center();
-        Vec2::new(
-            self.center.x + (p.x - c.x) as f64 / self.scale,
-            self.center.y - (p.y - c.y) as f64 / self.scale,
-        )
+        Vec2::new(self.center.x + (p.x - c.x) as f64 / self.scale, self.center.y - (p.y - c.y) as f64 / self.scale)
     }
 
     /// Screen length of a world length.

@@ -78,16 +78,16 @@ pub fn draw_part(painter: &Painter, cam: &Camera, def: &PartDef, t: &Pose, look:
     }
 
     // bumper stop block
-    if def.kind == catalog::PartKind::Bumper {
-        if let Some(Segment::Line { a: p0, b: p1 }) = segs.first() {
-            let dir = (*p1 - *p0).normalized();
-            let end = *p1 - dir * (gauge * 0.4);
-            let n = dir.perp() * (gauge * 0.9);
-            painter.line_segment(
-                [cam.to_screen(end + n), cam.to_screen(end - n)],
-                Stroke::new(cam.len(gauge * 0.5).max(2.0), fade(pal.error, a)),
-            );
-        }
+    if def.kind == catalog::PartKind::Bumper
+        && let Some(Segment::Line { a: p0, b: p1 }) = segs.first()
+    {
+        let dir = (*p1 - *p0).normalized();
+        let end = *p1 - dir * (gauge * 0.4);
+        let n = dir.perp() * (gauge * 0.9);
+        painter.line_segment(
+            [cam.to_screen(end + n), cam.to_screen(end - n)],
+            Stroke::new(cam.len(gauge * 0.5).max(2.0), fade(pal.error, a)),
+        );
     }
 }
 
@@ -97,7 +97,9 @@ pub fn draw_thumbnail(painter: &Painter, rect: Rect, def: &PartDef, pal: &Palett
     cam.viewport = rect;
     let b = def.bounds().expand(catalog::gauge_mm(&def.scale) * 1.3);
     cam.fit(b, 2.0);
-    cam.scale = cam.scale.min(0.9); // keep short pieces from looking huge
+    // One shared scale for the whole catalogue, so pieces compare at a glance.
+    cam.scale = cam.scale.min(rect.width() as f64 / 250.0);
+    cam.center = b.center();
     let painter = painter.with_clip_rect(rect);
     draw_part(&painter, &cam, def, &Pose::IDENTITY, &PartLook::NORMAL, pal);
 }
