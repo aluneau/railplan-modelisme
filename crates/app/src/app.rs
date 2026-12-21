@@ -938,7 +938,9 @@ impl RailApp {
         // --- navigation: trackpad scroll pans, pinch / ⌘-scroll zooms
         let hover = resp.hover_pos();
         self.pointer_world = hover.map(|p| self.cam.to_world(p));
-        if let Some(hp) = hover {
+        // Navigate whenever the pointer is over the canvas, even above overlays like the start card.
+        let nav_pos = ctx.pointer_hover_pos().filter(|_| resp.contains_pointer());
+        if let Some(hp) = nav_pos {
             let (scroll, zoom) = ctx.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
             if zoom != 1.0 {
                 self.cam.zoom_at(hp, zoom as f64);
