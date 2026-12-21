@@ -11,6 +11,8 @@ use std::f64::consts::PI;
 /// Ends closer than this but not joined are reported as gaps (mm).
 pub const GAP_DISTANCE: f64 = 25.0;
 const GAP_ANGLE: f64 = 0.35; // ~20°
+/// Parts shorter than this (mm) are joint accessories.
+pub const ACCESSORY_LENGTH: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EndRef {
@@ -36,6 +38,15 @@ pub struct BomLine {
     pub description: String,
     pub kind: PartKind,
     pub count: usize,
+    /// Total track length of these parts (mm).
+    pub length: f64,
+}
+
+impl BomLine {
+    /// Flex track is bought by the metre: all its pieces share one line.
+    pub fn is_flex(&self) -> bool {
+        self.system == crate::FLEX_SYSTEM
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -58,6 +69,16 @@ impl Analysis {
     pub fn part_count(&self) -> usize {
         self.bom.iter().map(|b| b.count).sum()
     }
+    /// Open ends that are not part of an imperfect joint: truly free track ends.
+    pub fn free_ends(&self) -> impl Iterator<Item = &(EndRef, Pose)> {
+        self.open.iter().filter(|(e, _)| !self.gaps.iter().any(|g| g.a == *e || g.b == *e))
+    }
+
+    /// Number of physical parts to buy (flex track counts as one item).
+    pub fn item_count(&self) -> usize {
+        self.bom.iter().map(|b| if b.is_flex() { 0 } else { b.count }).sum()
+    }
+
     /// True when every end is joined (a closed circuit, possibly with bumpers).
     pub fn is_closed(&self) -> bool {
         self.open.is_empty() && !self.joints.is_empty()
@@ -71,6 +92,11 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
     let cell = GAP_DISTANCE;
     let mut ends: Vec<(EndRef, Pose)> = Vec::new();
     for p in &layout.parts {
+        // Joint accessories (insulators, contact clips < 1 mm) sit on a joint: they are in
+        // the parts list but take no part in connectivity.
+        if layout.def_of(p).length() < ACCESSORY_LENGTH {
+            continue;
+        }
         for (i, e) in layout.world_ends(p).into_iter().enumerate() {
             ends.push((EndRef { part: p.id, end: i }, e));
         }
@@ -81,8 +107,9 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
         grid.entry(key(e.pos)).or_default().push(i);
     }
 
-    let mut joined = vec![false; ends.len()];
-    let mut near: Vec<(usize, usize, f64, f64)> = Vec::new();
+    // Candidate pairs, then greedy matching closest-first: a tiny piece (e.g. a 0.25 mm
+    // insulator) between two tracks must join both of them, not let them join each other.
+    let mut candidates: Vec<(usize, usize, f64, f64)> = Vec::new();
     for i in 0..ends.len() {
         let (ri, ei) = ends[i];
         let (cx, cy) = key(ei.pos);
@@ -96,21 +123,28 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
                     let ej = ends[j].1;
                     let d = ei.pos.distance(ej.pos);
                     let ang = angle_diff(ei.heading, ej.heading + PI);
-                    if d <= JOIN_DISTANCE && ang <= JOIN_ANGLE {
-                        if !joined[i] && !joined[j] {
-                            joined[i] = true;
-                            joined[j] = true;
-                            a.joints.push((ri, ends[j].0, ei.pos.lerp(ej.pos, 0.5)));
-                        }
-                    } else if d <= GAP_DISTANCE && ang <= GAP_ANGLE {
-                        near.push((i, j, d, ang));
+                    if d <= GAP_DISTANCE && ang <= GAP_ANGLE {
+                        candidates.push((i, j, d, ang));
                     }
                 }
             }
         }
     }
-    for (i, j, d, ang) in near {
-        if !joined[i] && !joined[j] {
+    // distance first; the angle (radians, scaled to ~mm) breaks ties
+    candidates.sort_by(|x, y| (x.2 + x.3 * 10.0).total_cmp(&(y.2 + y.3 * 10.0)));
+    let mut joined = vec![false; ends.len()];
+    for &(i, j, d, ang) in &candidates {
+        if d <= JOIN_DISTANCE && ang <= JOIN_ANGLE && !joined[i] && !joined[j] {
+            joined[i] = true;
+            joined[j] = true;
+            a.joints.push((ends[i].0, ends[j].0, ends[i].1.pos.lerp(ends[j].1.pos, 0.5)));
+        }
+    }
+    let mut in_gap = vec![false; ends.len()];
+    for &(i, j, d, ang) in &candidates {
+        if !joined[i] && !joined[j] && !in_gap[i] && !in_gap[j] {
+            in_gap[i] = true;
+            in_gap[j] = true;
             a.gaps.push(Gap {
                 a: ends[i].0,
                 b: ends[j].0,
@@ -133,18 +167,21 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
             a.off_table.push(p.id);
         }
         a.bounds = a.bounds.union(b);
-        bom.entry(&p.def)
-            .or_insert_with(|| BomLine {
-                def: def.id.clone(),
-                system: def.system.clone(),
-                article: def.article.clone(),
-                description: def.description.clone(),
-                kind: def.kind,
-                count: 0,
-            })
-            .count += 1;
+        let flex = def.system == crate::FLEX_SYSTEM;
+        let key: &str = if flex { crate::FLEX_SYSTEM } else { &p.def };
+        let line = bom.entry(key).or_insert_with(|| BomLine {
+            def: if flex { crate::FLEX_SYSTEM.into() } else { def.id.clone() },
+            system: def.system.clone(),
+            article: def.article.clone(),
+            description: if flex { "Voie flexible".into() } else { def.description.clone() },
+            kind: if flex { PartKind::Other } else { def.kind },
+            count: 0,
+            length: 0.0,
+        });
+        line.count += 1;
+        line.length += def.length();
     }
     a.bom = bom.into_values().collect();
-    a.bom.sort_by(|x, y| (x.kind as u8, &x.article).cmp(&(y.kind as u8, &y.article)));
+    a.bom.sort_by(|x, y| (x.is_flex(), x.kind as u8, &x.article).cmp(&(y.is_flex(), y.kind as u8, &y.article)));
     a
 }

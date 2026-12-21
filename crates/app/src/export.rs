@@ -97,19 +97,17 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         s,
         r##"<text x="{margin}" y="{y:.1}" font-size="12" font-weight="bold" fill="#1f2328">{} — {} pièces, {:.2} m de voie</text>"##,
         esc(&layout.name),
-        analysis.part_count(),
+        analysis.item_count(),
         analysis.track_length / 1000.0
     );
     y += 18.0;
     for b in &analysis.bom {
-        let _ = writeln!(
-            s,
-            r##"<text x="{margin}" y="{y:.1}" font-size="9" fill="#1f2328">{}×  {}  {} ({})</text>"##,
-            b.count,
-            esc(&b.article),
-            esc(&describe_fr(&b.description)),
-            esc(&b.system)
-        );
+        let text = if b.is_flex() {
+            format!("{:.2} m  voie flexible ({} tronçons)", b.length / 1000.0, b.count)
+        } else {
+            format!("{}×  {}  {} ({})", b.count, b.article, describe_fr(&b.description), b.system)
+        };
+        let _ = writeln!(s, r##"<text x="{margin}" y="{y:.1}" font-size="9" fill="#1f2328">{}</text>"##, esc(&text));
         y += 14.0;
     }
     s.push_str("</svg>\n");

@@ -1,0 +1,438 @@
+//! Import XTrackCAD layout files (`.xtc`).
+//!
+//! Supported: sectional parts (`TURNOUT`, which XTrackCAD uses for every
+//! library piece, straights and curves included), flex track (`STRAIGHT`,
+//! `CURVE`, and `CORNU`/`BZRTRK` through their stored sub-segments), the room
+//! size and title. Easements (`JOINT`) are approximated by a smooth cubic between
+//! their ends. Turntables, structures and drawings are counted and left out.
+
+use crate::{Layout, Table};
+use catalog::{MM_PER_INCH, PartDef, PartKind, Route, segment_from_tokens, tokenize, xtc_angle_to_rad};
+use geom::{Pose, Segment, Vec2, angle_diff, wrap_angle};
+use std::collections::BTreeMap;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
+
+/// System name given to flex track pieces (grouped in the parts list).
+pub const FLEX: &str = crate::FLEX_SYSTEM;
+
+/// Cubic Hermite curve from `a` (leaving against its outward heading) to `b`
+/// (arriving along its outward heading), as `n` line segments.
+fn hermite(a: Pose, b: Pose, n: usize) -> Vec<Segment> {
+    let l = a.pos.distance(b.pos);
+    let c1 = a.pos + Vec2::from_angle(a.heading + PI) * (l / 3.0);
+    let c2 = b.pos - Vec2::from_angle(b.heading) * (l / 3.0);
+    let at = |t: f64| {
+        let u = 1.0 - t;
+        a.pos * (u * u * u) + c1 * (3.0 * u * u * t) + c2 * (3.0 * u * t * t) + b.pos * (t * t * t)
+    };
+    (0..n).map(|i| Segment::Line { a: at(i as f64 / n as f64), b: at((i + 1) as f64 / n as f64) }).collect()
+}
+
+/// What happened during an import.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct XtcReport {
+    /// Sectional parts imported.
+    pub parts: usize,
+    /// Flex track pieces imported.
+    pub flex: usize,
+    /// Easements drawn as a smooth approximation.
+    pub approximated: usize,
+    /// Track records not supported, by kind (French label → count).
+    pub skipped: BTreeMap<String, usize>,
+}
+
+impl XtcReport {
+    pub fn skipped_total(&self) -> usize {
+        self.skipped.values().sum()
+    }
+}
+
+fn num(t: &[String], i: usize) -> Option<f64> {
+    t.get(i)?.parse().ok()
+}
+
+fn mm(x: f64, y: f64) -> Vec2 {
+    Vec2::new(x * MM_PER_INCH, y * MM_PER_INCH)
+}
+
+/// `T idx x y angle …` (connected) or `E x y angle …` (free) endpoint, in world mm.
+/// Files from XTrackCAD 5.2+ write `T4` / `E4` with extra trailing fields.
+fn endpoint(t: &[String]) -> Option<Pose> {
+    let first = match t.first()?.as_str() {
+        "T" | "T4" => 2,
+        "E" | "E4" => 1,
+        _ => return None,
+    };
+    let (x, y, a) = (num(t, first)?, num(t, first + 1)?, num(t, first + 2)?);
+    Some(Pose::new(mm(x, y), xtc_angle_to_rad(a)))
+}
+
+fn approx_same(a: &PartDef, b: &PartDef) -> bool {
+    let close = |p: Vec2, q: Vec2| p.distance(q) < 0.01;
+    a.ends.len() == b.ends.len()
+        && a.segments.len() == b.segments.len()
+        && a.ends.iter().zip(&b.ends).all(|(x, y)| close(x.pos, y.pos) && angle_diff(x.heading, y.heading) < 1e-4)
+        && a.segments
+            .iter()
+            .zip(&b.segments)
+            .all(|(x, y)| close(x.start_point(), y.start_point()) && close(x.end_point(), y.end_point()))
+}
+
+struct Importer {
+    layout: Layout,
+    report: XtcReport,
+    defs_by_title: BTreeMap<String, Vec<Arc<PartDef>>>,
+}
+
+impl Importer {
+    /// Reuse an identical definition already seen, so the parts list groups them.
+    fn intern(&mut self, mut def: PartDef) -> Arc<PartDef> {
+        let same = self.defs_by_title.entry(def.id.clone()).or_default();
+        if let Some(d) = same.iter().find(|d| approx_same(d, &def)) {
+            return d.clone();
+        }
+        if !same.is_empty() {
+            def.id = format!("{}#{}", def.id, same.len() + 1);
+        }
+        let d = Arc::new(def);
+        same.push(d.clone());
+        d
+    }
+
+    fn turnout(&mut self, header: &[String], body: &[Vec<String>]) -> Option<()> {
+        // TURNOUT index layer options position lineType scale visible x y elev angle "title"
+        let scale = header.get(6)?.clone();
+        let orig = mm(num(header, 8)?, num(header, 9)?);
+        // v9+: … x y elev angle "title"; older files may omit elev. The title is the first
+        // non-numeric token after the position, and the angle the one just before it.
+        let ti = (10..header.len()).find(|&i| header[i].parse::<f64>().is_err()).unwrap_or(header.len());
+        let angle = num(header, ti - 1)?;
+        let title = header.get(ti).cloned().unwrap_or_default();
+        let place = Pose::new(orig, wrap_angle(-angle.to_radians()));
+
+        let mut segments = Vec::new();
+        let mut ends = Vec::new();
+        let mut routes = Vec::new();
+        for t in body {
+            if let Some(s) = segment_from_tokens(t) {
+                segments.push(s);
+            } else if let Some(e) = endpoint(t) {
+                ends.push(Pose::new(place.inverse_apply(e.pos), wrap_angle(e.heading - place.heading)));
+            } else if t.first().is_some_and(|k| k == "P") {
+                let idx: Vec<usize> = t
+                    .iter()
+                    .skip(2)
+                    .filter_map(|s| s.parse::<usize>().ok())
+                    .filter(|&k| k > 0 && k <= 4096)
+                    .map(|k| k - 1)
+                    .collect();
+                routes.push(Route { name: t.get(1).cloned().unwrap_or_default(), segments: idx });
+            }
+        }
+        if segments.is_empty() || ends.is_empty() {
+            return None;
+        }
+        routes.iter_mut().for_each(|r| r.segments.retain(|&i| i < segments.len()));
+        routes.retain(|r| !r.segments.is_empty());
+        if routes.is_empty() {
+            routes.push(Route { name: "Normal".into(), segments: (0..segments.len()).collect() });
+        }
+        let mut fields = title.split('\t').map(str::trim);
+        let system = fields.next().unwrap_or_default().to_owned();
+        let description = fields.next().unwrap_or_default().to_owned();
+        let article = fields.next().unwrap_or_default().to_owned();
+        let kind = catalog::classify(ends.len(), &segments);
+        let id = if article.is_empty() { format!("{system}/{description}") } else { format!("{system}/{article}") };
+        let def = self.intern(PartDef {
+            id,
+            scale,
+            system,
+            description,
+            article,
+            category: "Import XTrackCAD".into(),
+            kind,
+            segments,
+            routes,
+            ends,
+        });
+        self.layout.add_part(&def, place);
+        self.report.parts += 1;
+        Some(())
+    }
+
+    fn flex(&mut self, scale: &str, local: Segment, description: String, kind: PartKind, place: Pose) {
+        let ends = match local {
+            Segment::Line { b, .. } => vec![Pose::new(Vec2::ZERO, PI), Pose::new(b, 0.0)],
+            Segment::Arc { sweep, .. } => vec![Pose::new(Vec2::ZERO, PI), Pose::new(local.end_point(), sweep)],
+        };
+        let def = self.intern(PartDef {
+            id: format!("Voie flexible/{description}"),
+            scale: scale.to_owned(),
+            system: FLEX.into(),
+            description,
+            article: String::new(),
+            category: "Import XTrackCAD".into(),
+            kind,
+            segments: vec![local],
+            routes: vec![Route { name: "Normal".into(), segments: vec![0] }],
+            ends,
+        });
+        self.layout.add_part(&def, place);
+        self.report.flex += 1;
+    }
+
+    /// Flex track given in world coordinates between two world ends.
+    fn flex_world(&mut self, scale: &str, world: &[Segment], e0: Pose, e1: Pose, description: String) {
+        let place = Pose::new(e0.pos, wrap_angle(e0.heading - PI));
+        let inv = place.inverse();
+        let segments: Vec<Segment> = world.iter().map(|s| s.transformed(&inv)).collect();
+        let ends = vec![Pose::new(Vec2::ZERO, PI), inv.apply_pose(e1)];
+        let kind = catalog::classify(2, &segments);
+        let def = self.intern(PartDef {
+            id: format!("Voie flexible/{description}"),
+            scale: scale.to_owned(),
+            system: FLEX.into(),
+            description,
+            article: String::new(),
+            category: "Import XTrackCAD".into(),
+            kind,
+            routes: vec![Route { name: "Normal".into(), segments: (0..segments.len()).collect() }],
+            segments,
+            ends,
+        });
+        self.layout.add_part(&def, place);
+        self.report.flex += 1;
+    }
+
+    /// Cornu / Bézier track: XTrackCAD stores its exact arcs and lines as sub-segments.
+    fn subsegs(&mut self, header: &[String], body: &[Vec<String>]) -> Option<()> {
+        let scale = header.get(6)?.clone();
+        let ends: Vec<Pose> = body.iter().filter_map(|t| endpoint(t)).collect();
+        let [e0, e1] = ends[..] else { return None };
+        let world: Vec<Segment> = body.iter().filter_map(|t| segment_from_tokens(t)).collect();
+        if world.is_empty() {
+            return self.joint(header, body);
+        }
+        let len: f64 = world.iter().map(Segment::length).sum();
+        self.flex_world(&scale, &world, e0, e1, format!("Courbe libre {len:.1}mm"));
+        Some(())
+    }
+
+    /// Easement (spiral transition): approximated by a smooth cubic between its two ends,
+    /// leaving and arriving along the end headings.
+    fn joint(&mut self, header: &[String], body: &[Vec<String>]) -> Option<()> {
+        let scale = header.get(6)?.clone();
+        let ends: Vec<Pose> = body.iter().filter_map(|t| endpoint(t)).collect();
+        let [e0, e1] = ends[..] else { return None };
+        let world = hermite(e0, e1, 24);
+        let len: f64 = world.iter().map(Segment::length).sum();
+        self.flex_world(&scale, &world, e0, e1, format!("Transition {len:.1}mm"));
+        self.report.approximated += 1;
+        Some(())
+    }
+
+    fn straight(&mut self, header: &[String], body: &[Vec<String>]) -> Option<()> {
+        let scale = header.get(6)?.clone();
+        let ends: Vec<Pose> = body.iter().filter_map(|t| endpoint(t)).collect();
+        let [a, b] = ends[..] else { return None };
+        let len = a.pos.distance(b.pos);
+        if len < 0.01 {
+            return None;
+        }
+        let local = Segment::Line { a: Vec2::ZERO, b: Vec2::new(len, 0.0) };
+        let place = Pose::new(a.pos, (b.pos - a.pos).angle());
+        self.flex(&scale, local, format!("Droite {len:.1}mm"), PartKind::Straight, place);
+        Some(())
+    }
+
+    fn curve(&mut self, header: &[String], body: &[Vec<String>]) -> Option<()> {
+        // CURVE index layer options 0 0 scale visible cx cy elev radius …
+        let scale = header.get(6)?.clone();
+        let center = mm(num(header, 8)?, num(header, 9)?);
+        let ends: Vec<Pose> = body.iter().filter_map(|t| endpoint(t)).collect();
+        let [e0, e1] = ends[..] else { return None };
+        // Walk counter-clockwise from `a` to `b`.
+        let ccw_from_e0 = angle_diff(e0.heading + PI, (e0.pos - center).angle() + FRAC_PI_2) < FRAC_PI_2;
+        let (a, b) = if ccw_from_e0 { (e0, e1) } else { (e1, e0) };
+        let radius = (a.pos.distance(center) + b.pos.distance(center)) / 2.0;
+        let sweep = ((b.pos - center).angle() - (a.pos - center).angle()).rem_euclid(TAU);
+        if radius < 1.0 || sweep < 1e-6 {
+            return None;
+        }
+        let local = Segment::Arc { center: Vec2::new(0.0, radius), radius, start: -FRAC_PI_2, sweep };
+        let place = Pose::mating_transform(Pose::new(Vec2::ZERO, PI), a.reversed());
+        let desc = format!("Courbe R={radius:.1}mm {:.1}°", sweep.to_degrees());
+        self.flex(&scale, local, desc, PartKind::Curve, place);
+        Some(())
+    }
+}
+
+/// Import the text of an `.xtc` file.
+pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
+    let mut imp = Importer { layout: Layout::default(), report: XtcReport::default(), defs_by_title: BTreeMap::new() };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    let mut table_set = false;
+    while i < lines.len() {
+        let line = lines[i];
+        i += 1;
+        if line.starts_with([' ', '\t']) || line.trim().is_empty() {
+            continue;
+        }
+        let header = tokenize(line);
+        let mut body = Vec::new();
+        while i < lines.len() && lines[i].starts_with([' ', '\t']) {
+            let t = lines[i].trim();
+            i += 1;
+            if t == "END" {
+                break;
+            }
+            body.push(tokenize(t));
+        }
+        let kind = header.first().map(String::as_str).unwrap_or("");
+        match kind {
+            "TITLE1" => {
+                let name = line.trim_start_matches("TITLE1").trim();
+                if !name.is_empty() {
+                    imp.layout.name = name.to_owned();
+                }
+            }
+            "ROOMSIZE" if !table_set => {
+                // ROOMSIZE w x h
+                if let (Some(w), Some(h)) = (num(&header, 1), num(&header, 3)) {
+                    imp.layout.table = Table { width: w * MM_PER_INCH, depth: h * MM_PER_INCH };
+                    table_set = true;
+                }
+            }
+            "TURNOUT" | "STRAIGHT" | "CURVE" | "JOINT" | "CORNU" | "BZRTRK" => {
+                let ok = match kind {
+                    "TURNOUT" => imp.turnout(&header, &body),
+                    "STRAIGHT" => imp.straight(&header, &body),
+                    "CURVE" => imp.curve(&header, &body),
+                    "JOINT" => imp.joint(&header, &body),
+                    _ => imp.subsegs(&header, &body),
+                };
+                if ok.is_none() {
+                    *imp.report.skipped.entry("pièces illisibles".into()).or_default() += 1;
+                }
+            }
+            "TURNTABLE" => *imp.report.skipped.entry("plaques tournantes".into()).or_default() += 1,
+            _ => {}
+        }
+    }
+    (imp.layout, imp.report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixtures() -> Vec<(String, String)> {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/xtc");
+        let mut v: Vec<_> = std::fs::read_dir(&dir)
+            .expect("fixtures")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "xtc"))
+            .map(|p| {
+                (p.file_name().unwrap().to_string_lossy().into_owned(), catalog::decode(&std::fs::read(&p).unwrap()))
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Free ends (`E` lines) declared in the imported track records of a file.
+    fn declared_free_ends(text: &str) -> usize {
+        let mut n = 0;
+        let mut inside = false;
+        for l in text.lines() {
+            if !l.starts_with([' ', '\t']) {
+                inside = ["TURNOUT", "STRAIGHT", "CURVE", "JOINT", "CORNU", "BZRTRK"].iter().any(|k| l.starts_with(k));
+            } else if inside && (l.trim_start().starts_with("E ") || l.trim_start().starts_with("E4 ")) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn imports_every_example_without_losing_joints() {
+        let files = fixtures();
+        assert!(files.len() >= 40, "{} fixtures", files.len());
+        let mut fully_checked = 0;
+        for (name, text) in &files {
+            let (layout, report) = import_xtc(text);
+            assert_eq!(report.skipped.get("pièces illisibles"), None, "{name}");
+            let a = layout.analyze();
+            if report.skipped_total() == 0 && report.parts + report.flex > 0 {
+                // Every joint XTrackCAD recorded is found again: either exact, or reported
+                // as an imperfect joint when the file itself has a gap (XTrackCAD tolerates them).
+                let unexplained = a.open.iter().filter(|(e, _)| !a.gaps.iter().any(|g| g.a == *e || g.b == *e)).count();
+                let declared = declared_free_ends(text);
+                assert!(unexplained <= declared, "{name}: {unexplained} open ends, {declared} free in the file");
+                assert!(a.open.len() >= declared, "{name}");
+                fully_checked += 1;
+            }
+        }
+        assert!(fully_checked >= 10, "only {fully_checked} files fully checked");
+    }
+
+    #[test]
+    fn marklin_example_matches_its_parts() {
+        let (name, text) =
+            fixtures().into_iter().find(|(n, _)| n.starts_with("2oval8_mrklnhomde")).expect("Märklin example");
+        let (layout, report) = import_xtc(&text);
+        let turnouts = text.lines().filter(|l| l.starts_with("TURNOUT")).count();
+        assert_eq!(report.parts, turnouts, "{name}");
+        assert!(layout.table.width > 1000.0);
+        let a = layout.analyze();
+        // the file has 10 connections with 1.5–5.3 mm play; they show up as imperfect joints
+        assert_eq!(a.gaps.len(), 10);
+        assert!(a.gaps.iter().all(|g| g.distance < 6.0 && g.angle < 1e-6));
+        // identical library pieces are grouped in the parts list
+        assert!(a.bom.len() < report.parts);
+    }
+
+    fn turntable_links(text: &str) -> usize {
+        let mut inside = false;
+        let mut n = 0;
+        for l in text.lines() {
+            if !l.starts_with([' ', '\t']) {
+                inside = l.starts_with("TURNTABLE");
+            } else if inside && matches!(l.split_whitespace().next(), Some("T" | "T4")) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn easements_and_cornu_are_imported_and_connected() {
+        let (_, text) = fixtures().into_iter().find(|(n, _)| n == "cascade.xtc").expect("cascade");
+        let (layout, report) = import_xtc(&text);
+        assert!(report.approximated > 50, "{report:?}");
+        let a = layout.analyze();
+        let free = a.open.iter().filter(|(e, _)| !a.gaps.iter().any(|g| g.a == *e || g.b == *e)).count();
+        // free in the file, plus tracks that were connected to the (unsupported) turntable
+        let bound = declared_free_ends(&text) + turntable_links(&text);
+        assert!(free <= bound, "{free} free ends, at most {bound} expected");
+    }
+
+    #[test]
+    fn flex_curve_follows_its_endpoints() {
+        let text = "VERSION 12 5.2.0\nCURVE 1 0 0 0 0 HO 2 0.0 0.0 0 10.0 0 0 0\n\tE 10.0 0.0 180.0\n\tE 0.0 10.0 270.0\n\tEND\n";
+        let (layout, report) = import_xtc(text);
+        assert_eq!(report.flex, 1);
+        let p = &layout.parts[0];
+        let ends = layout.world_ends(p);
+        let want = [mm(10.0, 0.0), mm(0.0, 10.0)];
+        for w in want {
+            assert!(ends.iter().any(|e| e.pos.distance(w) < 1e-6), "{ends:?}");
+        }
+        let def = layout.def_of(p);
+        assert!((def.length() - 254.0 * FRAC_PI_2).abs() < 1e-6, "quarter circle of R=254mm");
+    }
+}

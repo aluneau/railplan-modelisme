@@ -122,6 +122,11 @@ impl Pose {
         Pose::new(self.apply(p.pos), wrap_angle(p.heading + self.heading))
     }
 
+    /// The inverse rigid transform.
+    pub fn inverse(&self) -> Pose {
+        Pose::new((-self.pos).rotate(-self.heading), wrap_angle(-self.heading))
+    }
+
     /// Transform a world point back into this pose's local frame.
     pub fn inverse_apply(&self, p: Vec2) -> Vec2 {
         (p - self.pos).rotate(-self.heading)
@@ -383,6 +388,14 @@ mod tests {
             let t = Pose::new(Vec2::new(x, y), h);
             let p = Vec2::new(px, py);
             prop_assert!(t.inverse_apply(t.apply(p)).distance(p) < 1e-6);
+        }
+
+        #[test]
+        fn inverse_undoes(x in -1e4..1e4f64, y in -1e4..1e4f64, h in -10.0..10.0f64,
+                          px in -1e3..1e3f64, py in -1e3..1e3f64) {
+            let t = Pose::new(Vec2::new(x, y), h);
+            let p = Vec2::new(px, py);
+            prop_assert!(t.inverse().apply(t.apply(p)).distance(p) < 1e-6);
         }
 
         #[test]

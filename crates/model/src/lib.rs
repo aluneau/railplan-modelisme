@@ -4,6 +4,7 @@
 mod analysis;
 mod history;
 pub mod templates;
+pub mod xtc;
 
 pub use analysis::{Analysis, BomLine, EndRef, Gap};
 pub use history::History;
@@ -23,6 +24,9 @@ pub const JOIN_ANGLE: f64 = 0.017_453_3;
 pub const FORMAT_VERSION: u32 = 1;
 
 pub type PartId = u64;
+
+/// System name of flex track pieces; they are grouped as one line in the parts list.
+pub const FLEX_SYSTEM: &str = "Voie flexible";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlacedPart {

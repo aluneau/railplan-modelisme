@@ -150,10 +150,13 @@ impl RailApp {
                 }
                 "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
                 "help" => self.show_help = true,
+                s if s.starts_with("open:") => self.open_path(std::path::Path::new(&s[5..])),
                 _ => {}
             }
         }
-        self.toast = None;
+        if !spec.contains("open:") {
+            self.toast = None;
+        }
     }
 
     // ------------------------------------------------------------------ state
@@ -386,22 +389,60 @@ impl RailApp {
         if !self.confirm_discard() {
             return;
         }
-        let Some(path) = self.file_dialog().pick_file() else { return };
-        match Layout::load(&path) {
-            Ok(l) => {
-                self.layout = l;
-                self.history.clear();
-                self.rev += 1;
-                self.saved_rev = self.rev;
-                self.settings.last_dir = path.parent().map(Into::into);
-                self.file = Some(path);
-                self.selection.clear();
-                self.active_end = None;
-                self.last_attach = None;
-                self.fit_pending = true;
-            }
-            Err(e) => self.notify(format!("Ouverture impossible : {e}"), ToastKind::Error),
+        let mut d = rfd::FileDialog::new()
+            .add_filter("Réseaux (railplan, XTrackCAD)", &["json", "xtc"])
+            .add_filter("Réseau railplan", &["json"])
+            .add_filter("Réseau XTrackCAD", &["xtc"]);
+        if let Some(dir) = &self.settings.last_dir {
+            d = d.set_directory(dir);
         }
+        let Some(path) = d.pick_file() else { return };
+        self.open_path(&path);
+    }
+
+    /// Open a native `.json` layout, or import an XTrackCAD `.xtc` one.
+    fn open_path(&mut self, path: &std::path::Path) {
+        let is_xtc = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xtc"));
+        let loaded = if is_xtc {
+            std::fs::read(path).map_err(|e| e.to_string()).map(|b| model::xtc::import_xtc(&catalog::decode(&b)))
+        } else {
+            Layout::load(path).map(|l| (l, Default::default())).map_err(|e| e.to_string())
+        };
+        let (layout, report) = match loaded {
+            Ok(x) => x,
+            Err(e) => {
+                self.notify(format!("Ouverture impossible : {e}"), ToastKind::Error);
+                return;
+            }
+        };
+        if is_xtc && layout.parts.is_empty() {
+            self.notify("Aucune voie importable dans ce fichier", ToastKind::Error);
+            return;
+        }
+        self.layout = layout;
+        self.history.clear();
+        self.rev += 1;
+        self.settings.last_dir = path.parent().map(Into::into);
+        if is_xtc {
+            // an import is a new document: saving writes railplan's own format
+            self.file = None;
+            let mut msg = format!("Importé : {} pièces, {} tronçons de voie flexible", report.parts, report.flex);
+            if report.approximated > 0 {
+                msg += &format!(" ({} transitions approchées)", report.approximated);
+            }
+            if report.skipped_total() > 0 {
+                let what: Vec<String> = report.skipped.iter().map(|(k, n)| format!("{n} {k}")).collect();
+                msg += &format!(" — non pris en charge : {}", what.join(", "));
+            }
+            self.notify(msg, if report.skipped_total() > 0 { ToastKind::Info } else { ToastKind::Success });
+        } else {
+            self.saved_rev = self.rev;
+            self.file = Some(path.to_owned());
+        }
+        self.selection.clear();
+        self.active_end = None;
+        self.last_attach = None;
+        self.fit_pending = true;
     }
 
     fn save(&mut self, save_as: bool) {
@@ -463,7 +504,11 @@ impl RailApp {
         let a = self.analysis().clone();
         let mut s = String::from("Quantité\tRéférence\tDésignation\n");
         for b in &a.bom {
-            s += &format!("{}\t{}\t{}\n", b.count, b.article, describe_fr(&b.description));
+            if b.is_flex() {
+                s += &format!("{:.2} m\t\tVoie flexible\n", b.length / 1000.0);
+            } else {
+                s += &format!("{}\t{}\t{}\n", b.count, b.article, describe_fr(&b.description));
+            }
         }
         s
     }
@@ -822,8 +867,10 @@ impl RailApp {
                 if a.is_closed() {
                     badge(ui, pal.ok, "✔", "Circuit fermé, tout est raccordé".into());
                 } else {
-                    let n = a.open.len();
-                    badge(ui, pal.warn, "●", format!("{n} extrémité{} libre{}", plural(n), plural(n)));
+                    let n = a.free_ends().count();
+                    if n > 0 {
+                        badge(ui, pal.warn, "●", format!("{n} extrémité{} libre{}", plural(n), plural(n)));
+                    }
                 }
                 if !a.gaps.is_empty() {
                     let worst = a.gaps.iter().map(|g| g.distance).fold(0.0, f64::max);
@@ -850,17 +897,24 @@ impl RailApp {
             } else {
                 egui::Grid::new("bom").num_columns(3).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
                     for b in &a.bom {
-                        ui.label(bold(format!("{}×", b.count)));
-                        ui.label(RichText::new(&b.article).monospace());
-                        ui.label(RichText::new(describe_fr(&b.description)).small().color(pal.text_weak));
+                        if b.is_flex() {
+                            ui.label(bold(format!("{:.2} m", b.length / 1000.0)));
+                            ui.label(RichText::new("flexible").monospace());
+                            let t = format!("Voie flexible ({} tronçon{})", b.count, plural(b.count));
+                            ui.label(RichText::new(t).small().color(pal.text_weak));
+                        } else {
+                            ui.label(bold(format!("{}×", b.count)));
+                            ui.label(RichText::new(&b.article).monospace());
+                            ui.label(RichText::new(describe_fr(&b.description)).small().color(pal.text_weak));
+                        }
                         ui.end_row();
                     }
                 });
                 ui.add_space(4.0);
                 ui.label(bold(format!(
                     "{} pièce{} · {:.2} m de voie",
-                    a.part_count(),
-                    plural(a.part_count()),
+                    a.item_count(),
+                    plural(a.item_count()),
                     a.track_length / 1000.0
                 )));
                 if ui.small_button("Copier la liste").clicked() {
@@ -1097,7 +1151,7 @@ impl RailApp {
         // open ends
         let t = ctx.input(|i| i.time);
         let pulse = ((t * 2.2).sin() * 0.5 + 0.5) as f32;
-        for (r, e) in &a.open {
+        for (r, e) in a.free_ends() {
             let active = self.active_end == Some(*r);
             if !active {
                 render::draw_open_end(&painter, &self.cam, e, false, 0.0, &pal);

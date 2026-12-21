@@ -6,7 +6,7 @@
 
 mod xtp;
 
-pub use xtp::{ParseError, parse_xtp, tokenize};
+pub use xtp::{MM_PER_INCH, ParseError, parse_xtp, segment_from_tokens, tokenize, xtc_angle_to_rad};
 
 use geom::{Bounds, Pose, Segment};
 use serde::{Deserialize, Serialize};
@@ -200,3 +200,17 @@ pub fn gauge_mm(scale: &str) -> f64 {
 mod tests;
 
 pub mod trix;
+
+/// Kind of a part from its number of ends and whether it has curved track.
+pub fn classify(ends: usize, segments: &[Segment]) -> PartKind {
+    let has_arc = segments.iter().any(|s| matches!(s, Segment::Arc { .. }));
+    match ends {
+        1 => PartKind::Bumper,
+        2 if has_arc => PartKind::Curve,
+        2 => PartKind::Straight,
+        3 => PartKind::Turnout,
+        4 if has_arc => PartKind::Turnout,
+        4 => PartKind::Crossing,
+        _ => PartKind::Other,
+    }
+}

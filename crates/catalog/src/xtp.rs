@@ -3,11 +3,11 @@
 //! File conventions (XTrackCAD): lengths in inches, y-up, angles in degrees
 //! measured clockwise from north. We convert to mm and radians CCW from +x.
 
-use crate::{Catalog, PartDef, PartKind, Route};
+use crate::{Catalog, PartDef, Route};
 use geom::{Pose, Segment, Vec2, wrap_angle};
 use std::fmt;
 
-const MM_PER_INCH: f64 = 25.4;
+pub const MM_PER_INCH: f64 = 25.4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ParseError {
@@ -65,7 +65,8 @@ pub fn tokenize(line: &str) -> Vec<String> {
     out
 }
 
-fn xtc_angle_to_rad(deg: f64) -> f64 {
+/// XTrackCAD angle (degrees, clockwise from north) → radians CCW from +x.
+pub fn xtc_angle_to_rad(deg: f64) -> f64 {
     wrap_angle((90.0 - deg).to_radians())
 }
 
@@ -76,6 +77,24 @@ fn nums(tokens: &[String], from: usize, n: usize) -> Option<Vec<f64>> {
 
 fn pt(x: f64, y: f64) -> Vec2 {
     Vec2::new(x * MM_PER_INCH, y * MM_PER_INCH)
+}
+
+/// A track segment record (`S …` straight or `C …` arc), converted to mm.
+pub fn segment_from_tokens(t: &[String]) -> Option<Segment> {
+    match t.first()?.as_str() {
+        "S" => nums(t, 3, 4).map(|v| Segment::Line { a: pt(v[0], v[1]), b: pt(v[2], v[3]) }),
+        // C color width radius cx cy a0 sweep   (sweep clockwise from a0)
+        "C" => nums(t, 3, 5).map(|v| {
+            let (a0, sw) = (v[3], v[4]);
+            Segment::Arc {
+                center: pt(v[1], v[2]),
+                radius: v[0].abs() * MM_PER_INCH,
+                start: (90.0 - a0 - sw).to_radians(),
+                sweep: sw.abs().to_radians(),
+            }
+        }),
+        _ => None,
+    }
 }
 
 /// Parse the text of one `.xtp` file.
@@ -155,23 +174,7 @@ fn parse_turnout(header: &str, body: &[&str], category: &str) -> Result<PartDef,
                     ends.push(Pose::new(pt(v[0], v[1]), xtc_angle_to_rad(v[2])));
                 }
             }
-            "S" => {
-                if let Some(v) = nums(&t, 3, 4) {
-                    segments.push(Segment::Line { a: pt(v[0], v[1]), b: pt(v[2], v[3]) });
-                }
-            }
-            "C" => {
-                // C color width radius cx cy a0 sweep   (sweep clockwise from a0)
-                if let Some(v) = nums(&t, 3, 5) {
-                    let (r, a0, sw) = (v[0].abs() * MM_PER_INCH, v[3], v[4]);
-                    segments.push(Segment::Arc {
-                        center: pt(v[1], v[2]),
-                        radius: r,
-                        start: (90.0 - a0 - sw).to_radians(),
-                        sweep: sw.abs().to_radians(),
-                    });
-                }
-            }
+            "S" | "C" => segments.extend(segment_from_tokens(&t)),
             "P" => {
                 let name = t.get(1).cloned().unwrap_or_default();
                 let idx = t.iter().skip(2).filter_map(|s| s.parse::<i64>().ok()).collect();
@@ -212,16 +215,7 @@ fn parse_turnout(header: &str, body: &[&str], category: &str) -> Result<PartDef,
         routes.push(Route { name: "Normal".into(), segments: (0..segments.len()).collect() });
     }
 
-    let has_arc = segments.iter().any(|s| matches!(s, Segment::Arc { .. }));
-    let kind = match ends.len() {
-        1 => PartKind::Bumper,
-        2 if has_arc => PartKind::Curve,
-        2 => PartKind::Straight,
-        3 => PartKind::Turnout,
-        4 if has_arc => PartKind::Turnout,
-        4 => PartKind::Crossing,
-        _ => PartKind::Other,
-    };
+    let kind = crate::classify(ends.len(), &segments);
 
     let id = if article.is_empty() { format!("{system}/{description}") } else { format!("{system}/{article}") };
     Ok(PartDef { id, scale, system, description, article, category: category.to_owned(), kind, segments, routes, ends })
