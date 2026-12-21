@@ -2,6 +2,7 @@
 //! and analysis (connections, open ends, gaps, bill of materials).
 
 mod analysis;
+pub mod decor;
 pub mod dxf;
 pub mod elevation;
 pub mod flex;
@@ -41,6 +42,8 @@ pub struct PlacedPart {
     pub def: String,
     /// Local → world transform.
     pub transform: Pose,
+    #[serde(default)]
+    pub layer: usize,
 }
 
 /// The baseboard, in mm, with its lower-left corner at the origin.
@@ -88,6 +91,15 @@ pub struct Layout {
     pub heights: Vec<elevation::HeightMark>,
     #[serde(default)]
     pub relief: elevation::ReliefSettings,
+    #[serde(default)]
+    pub decor: Vec<decor::Decor>,
+    #[serde(default = "decor::default_layers")]
+    pub layers: Vec<decor::Layer>,
+    /// Layer new parts and decor go on.
+    #[serde(default)]
+    pub current_layer: usize,
+    #[serde(default)]
+    pub background: Option<decor::Background>,
     next_id: PartId,
 }
 
@@ -102,6 +114,10 @@ impl Default for Layout {
             signals: Vec::new(),
             heights: Vec::new(),
             relief: elevation::ReliefSettings::default(),
+            decor: Vec::new(),
+            layers: decor::default_layers(),
+            current_layer: 0,
+            background: None,
             next_id: 1,
         }
     }
@@ -224,7 +240,7 @@ impl Layout {
         self.register(def);
         let id = self.next_id;
         self.next_id += 1;
-        self.parts.push(PlacedPart { id, def: def.id.clone(), transform });
+        self.parts.push(PlacedPart { id, def: def.id.clone(), transform, layer: self.current_layer });
         id
     }
 
@@ -285,6 +301,7 @@ impl Layout {
         self.defs.clear();
         self.signals.clear();
         self.heights.clear();
+        self.decor.clear();
     }
 
     fn prune_defs(&mut self) {
