@@ -1,0 +1,208 @@
+//! Track part catalogues.
+//!
+//! Reads XTrackCAD parameter files (`.xtp`): every `TURNOUT` block is a sectional
+//! part (straights and curves included). Drawing-only records are ignored: the
+//! app renders track itself from the centreline geometry.
+
+mod xtp;
+
+pub use xtp::{ParseError, parse_xtp, tokenize};
+
+use geom::{Bounds, Pose, Segment};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// What a part is, for icons, filtering and keyboard shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PartKind {
+    Straight,
+    Curve,
+    Turnout,
+    Crossing,
+    Bumper,
+    Other,
+}
+
+impl PartKind {
+    pub fn label_fr(self) -> &'static str {
+        match self {
+            PartKind::Straight => "Droites",
+            PartKind::Curve => "Courbes",
+            PartKind::Turnout => "Aiguillages",
+            PartKind::Crossing => "Croisements",
+            PartKind::Bumper => "Heurtoirs",
+            PartKind::Other => "Divers",
+        }
+    }
+    pub const ALL: [PartKind; 6] = [
+        PartKind::Straight,
+        PartKind::Curve,
+        PartKind::Turnout,
+        PartKind::Crossing,
+        PartKind::Bumper,
+        PartKind::Other,
+    ];
+}
+
+/// One route through a part (a turnout has two or more).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Route {
+    pub name: String,
+    /// Indices into [`PartDef::segments`].
+    pub segments: Vec<usize>,
+}
+
+/// A sectional track part, in its own local frame (millimetres).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartDef {
+    /// Unique key: `"<system>/<article>"`, or `"<system>/<description>"` without article.
+    pub id: String,
+    /// Model scale as written in the file (`HO`, `N`, `Z`, …).
+    pub scale: String,
+    /// Track system / manufacturer, e.g. `"Trix C-Track"`.
+    pub system: String,
+    pub description: String,
+    /// Manufacturer article number, e.g. `"62188"` (may be empty).
+    pub article: String,
+    /// Section in the file (`SUBCONTENTS`).
+    pub category: String,
+    pub kind: PartKind,
+    pub segments: Vec<Segment>,
+    pub routes: Vec<Route>,
+    /// Connection points, headings pointing outward.
+    pub ends: Vec<Pose>,
+}
+
+impl PartDef {
+    pub fn bounds(&self) -> Bounds {
+        self.segments.iter().fold(Bounds::EMPTY, |b, s| b.union(s.bounds()))
+    }
+
+    /// Track length of the longest route (mm).
+    pub fn length(&self) -> f64 {
+        self.routes
+            .iter()
+            .map(|r| r.segments.iter().filter_map(|&i| self.segments.get(i)).map(Segment::length).sum())
+            .fold(0.0, f64::max)
+    }
+
+    /// Smallest arc radius in the part, if any (mm).
+    pub fn min_radius(&self) -> Option<f64> {
+        self.segments
+            .iter()
+            .filter_map(|s| match s {
+                Segment::Arc { radius, .. } => Some(*radius),
+                _ => None,
+            })
+            .reduce(f64::min)
+    }
+
+    /// Text used by catalogue search.
+    pub fn search_text(&self) -> String {
+        format!("{} {} {} {}", self.article, self.description, self.category, self.system).to_lowercase()
+    }
+}
+
+/// One parameter file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Catalog {
+    /// Title from the `CONTENTS` line.
+    pub name: String,
+    /// File name it was loaded from.
+    pub source: String,
+    pub parts: Vec<PartDef>,
+    /// Parts that could not be used, with the reason.
+    pub skipped: Vec<String>,
+}
+
+impl Catalog {
+    pub fn load(path: &Path) -> Result<Catalog, ParseError> {
+        let bytes = std::fs::read(path).map_err(|e| ParseError::Io(e.to_string()))?;
+        let text = decode(&bytes);
+        let source = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        parse_xtp(&text, &source)
+    }
+
+    pub fn part(&self, id: &str) -> Option<&PartDef> {
+        self.parts.iter().find(|p| p.id == id)
+    }
+
+    /// Scales present in this catalogue.
+    pub fn scales(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.parts.iter().map(|p| p.scale.clone()).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+}
+
+/// Decode a parameter file: UTF-8, falling back to Windows-1252 (old files).
+pub fn decode(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_owned(),
+        Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
+    }
+}
+
+/// Quick header scan: the `CONTENTS` title and the scales of a file, without
+/// parsing its geometry. Used to list hundreds of catalogues instantly.
+pub fn peek(path: &Path) -> Option<(String, Vec<String>, usize)> {
+    let bytes = std::fs::read(path).ok()?;
+    let text = decode(&bytes);
+    let mut title = None;
+    let mut scales: Vec<String> = Vec::new();
+    let mut count = 0;
+    for line in text.lines() {
+        if title.is_none() {
+            if let Some(t) = line.strip_prefix("CONTENTS") {
+                title = Some(t.trim().to_owned());
+            }
+        }
+        if line.starts_with("TURNOUT") {
+            count += 1;
+            if let Some(s) = line.split_whitespace().nth(1) {
+                if !scales.iter().any(|x| x == s) {
+                    scales.push(s.to_owned());
+                }
+            }
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let title = title.unwrap_or_else(|| path.file_stem().unwrap_or_default().to_string_lossy().into_owned());
+    Some((title, scales, count))
+}
+
+/// Track gauge in mm for a scale name (used for drawing).
+pub fn gauge_mm(scale: &str) -> f64 {
+    let s = scale.to_ascii_uppercase().replace('0', "O");
+    let starts = |p: &str| s.starts_with(p);
+    if starts("HOM") {
+        12.0
+    } else if starts("HOE") || starts("HON") {
+        9.0
+    } else if starts("HO") || s == "OO" || s == "EM" || s == "P4" {
+        16.5
+    } else if starts("TT") {
+        12.0
+    } else if starts("N") {
+        9.0
+    } else if starts("Z") {
+        6.5
+    } else if starts("S") {
+        22.5
+    } else if starts("O") {
+        32.0
+    } else if starts("G") || s == "1" {
+        45.0
+    } else {
+        16.5
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+pub mod trix;

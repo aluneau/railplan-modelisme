@@ -1,0 +1,150 @@
+//! Derived facts about a layout. Connections are computed from geometry, so
+//! they can never go stale: two ends are joined when they coincide and face
+//! each other.
+
+use crate::{JOIN_ANGLE, JOIN_DISTANCE, Layout, PartId};
+use catalog::PartKind;
+use geom::{Bounds, Pose, Vec2, angle_diff};
+use std::collections::HashMap;
+use std::f64::consts::PI;
+
+/// Ends closer than this but not joined are reported as gaps (mm).
+pub const GAP_DISTANCE: f64 = 25.0;
+const GAP_ANGLE: f64 = 0.35; // ~20°
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EndRef {
+    pub part: PartId,
+    pub end: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gap {
+    pub a: EndRef,
+    pub b: EndRef,
+    pub at: Vec2,
+    pub distance: f64,
+    /// Kink in radians (0 = perfectly aligned).
+    pub angle: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BomLine {
+    pub def: String,
+    pub system: String,
+    pub article: String,
+    pub description: String,
+    pub kind: PartKind,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Analysis {
+    pub joints: Vec<(EndRef, EndRef, Vec2)>,
+    pub open: Vec<(EndRef, Pose)>,
+    pub gaps: Vec<Gap>,
+    pub bom: Vec<BomLine>,
+    /// Sum of the longest route of every part (mm).
+    pub track_length: f64,
+    pub bounds: Bounds,
+    /// Parts that stick out of the table.
+    pub off_table: Vec<PartId>,
+}
+
+impl Analysis {
+    pub fn is_open(&self, r: EndRef) -> bool {
+        self.open.iter().any(|(o, _)| *o == r)
+    }
+    pub fn part_count(&self) -> usize {
+        self.bom.iter().map(|b| b.count).sum()
+    }
+    /// True when every end is joined (a closed circuit, possibly with bumpers).
+    pub fn is_closed(&self) -> bool {
+        self.open.is_empty() && !self.joints.is_empty()
+    }
+}
+
+pub(crate) fn analyze(layout: &Layout) -> Analysis {
+    let mut a = Analysis { bounds: Bounds::EMPTY, ..Default::default() };
+
+    // Collect ends and bucket them on a coarse grid.
+    let cell = GAP_DISTANCE;
+    let mut ends: Vec<(EndRef, Pose)> = Vec::new();
+    for p in &layout.parts {
+        for (i, e) in layout.world_ends(p).into_iter().enumerate() {
+            ends.push((EndRef { part: p.id, end: i }, e));
+        }
+    }
+    let key = |v: Vec2| ((v.x / cell).floor() as i64, (v.y / cell).floor() as i64);
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (i, (_, e)) in ends.iter().enumerate() {
+        grid.entry(key(e.pos)).or_default().push(i);
+    }
+
+    let mut joined = vec![false; ends.len()];
+    let mut near: Vec<(usize, usize, f64, f64)> = Vec::new();
+    for i in 0..ends.len() {
+        let (ri, ei) = ends[i];
+        let (cx, cy) = key(ei.pos);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let Some(bucket) = grid.get(&(cx + dx, cy + dy)) else { continue };
+                for &j in bucket {
+                    if j <= i || ends[j].0.part == ri.part {
+                        continue;
+                    }
+                    let ej = ends[j].1;
+                    let d = ei.pos.distance(ej.pos);
+                    let ang = angle_diff(ei.heading, ej.heading + PI);
+                    if d <= JOIN_DISTANCE && ang <= JOIN_ANGLE {
+                        if !joined[i] && !joined[j] {
+                            joined[i] = true;
+                            joined[j] = true;
+                            a.joints.push((ri, ends[j].0, ei.pos.lerp(ej.pos, 0.5)));
+                        }
+                    } else if d <= GAP_DISTANCE && ang <= GAP_ANGLE {
+                        near.push((i, j, d, ang));
+                    }
+                }
+            }
+        }
+    }
+    for (i, j, d, ang) in near {
+        if !joined[i] && !joined[j] {
+            a.gaps.push(Gap {
+                a: ends[i].0,
+                b: ends[j].0,
+                at: ends[i].1.pos.lerp(ends[j].1.pos, 0.5),
+                distance: d,
+                angle: ang,
+            });
+        }
+    }
+    a.open = ends.iter().zip(&joined).filter(|(_, j)| !**j).map(|(e, _)| *e).collect();
+
+    // Bill of materials and extents.
+    let mut bom: HashMap<&str, BomLine> = HashMap::new();
+    let table = layout.table.bounds().expand(0.5);
+    for p in &layout.parts {
+        let def = layout.def_of(p);
+        a.track_length += def.length();
+        let b = layout.part_bounds(p);
+        if !(table.contains(b.min) && table.contains(b.max)) {
+            a.off_table.push(p.id);
+        }
+        a.bounds = a.bounds.union(b);
+        bom.entry(&p.def)
+            .or_insert_with(|| BomLine {
+                def: def.id.clone(),
+                system: def.system.clone(),
+                article: def.article.clone(),
+                description: def.description.clone(),
+                kind: def.kind,
+                count: 0,
+            })
+            .count += 1;
+    }
+    a.bom = bom.into_values().collect();
+    a.bom.sort_by(|x, y| (x.kind as u8, &x.article).cmp(&(y.kind as u8, &y.article)));
+    a
+}

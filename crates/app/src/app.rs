@@ -1,0 +1,1291 @@
+//! The railplan window: catalogue (left), canvas (centre), inspector (right).
+
+use crate::camera::Camera;
+use crate::library::{Library, describe_fr};
+use crate::render::{self, PartLook};
+use crate::theme::{self, Palette};
+use catalog::{PartDef, PartKind};
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Key, Layout as ULayout, Margin, Modifiers, Pos2, Rect, RichText,
+    Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2 as UVec2,
+};
+use geom::{Bounds, Pose, Vec2};
+use model::templates::{self, Template};
+use model::{Analysis, EndRef, History, Layout, PartId};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const SNAP_PX: f64 = 18.0;
+const SNAP_ANGLE: f64 = 0.35;
+const ROTATE_STEP: f64 = std::f64::consts::PI / 12.0; // 15°
+
+#[derive(Serialize, Deserialize, Default)]
+struct Settings {
+    dark: bool,
+    catalog: Option<String>,
+    last_dir: Option<PathBuf>,
+}
+
+/// The joint the last placed part hangs from, so Tab can flip it.
+#[derive(Clone, Copy)]
+struct LastAttach {
+    part: PartId,
+    via: usize,
+    target: Pose,
+}
+
+enum Drag {
+    Move { moved: bool, snap: Option<Pose> },
+    Pan,
+    Box { start: Pos2 },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+pub struct RailApp {
+    pal: Palette,
+    settings: Settings,
+
+    lib: Library,
+    cat_idx: Option<usize>,
+    cat_query: String,
+    search: String,
+    kind_filter: Option<PartKind>,
+
+    layout: Layout,
+    history: History,
+    rev: u64,
+    saved_rev: u64,
+    analysis: Analysis,
+    analysis_rev: u64,
+    file: Option<PathBuf>,
+
+    cam: Camera,
+    fit_pending: bool,
+    selection: Vec<PartId>,
+    active_end: Option<EndRef>,
+    last_attach: Option<LastAttach>,
+    hovered_card: Option<Arc<PartDef>>,
+    context_part: Option<PartId>,
+    drag: Option<Drag>,
+    toast: Option<(String, f64, ToastKind)>,
+    show_help: bool,
+    pointer_world: Option<Vec2>,
+}
+
+impl RailApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
+        let pal = theme::palette(settings.dark);
+        theme::apply(&cc.egui_ctx, &pal);
+        let lib = Library::scan();
+        let cat_idx = settings
+            .catalog
+            .as_deref()
+            .and_then(|t| lib.entries.iter().position(|e| e.title == t))
+            .or_else(|| lib.find("Trix C-Track"))
+            .or(if lib.entries.is_empty() { None } else { Some(0) });
+        let mut app = RailApp {
+            pal,
+            settings,
+            lib,
+            cat_idx,
+            cat_query: String::new(),
+            search: String::new(),
+            kind_filter: None,
+            layout: Layout::default(),
+            history: History::default(),
+            rev: 0,
+            saved_rev: 0,
+            analysis: Analysis::default(),
+            analysis_rev: u64::MAX,
+            file: None,
+            cam: Camera::new(),
+            fit_pending: true,
+            selection: Vec::new(),
+            active_end: None,
+            last_attach: None,
+            hovered_card: None,
+            context_part: None,
+            drag: None,
+            toast: None,
+            show_help: false,
+            pointer_world: None,
+        };
+        if app.lib.entries.is_empty() {
+            app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
+        }
+        app
+    }
+
+    // ------------------------------------------------------------------ state
+
+    fn analysis(&mut self) -> &Analysis {
+        if self.analysis_rev != self.rev {
+            self.analysis = self.layout.analyze();
+            self.analysis_rev = self.rev;
+            if let Some(e) = self.active_end {
+                if !self.analysis.is_open(e) {
+                    self.active_end = None;
+                }
+            }
+            self.selection.retain(|id| self.layout.part(*id).is_some());
+        }
+        &self.analysis
+    }
+
+    /// Run a change to the document, with undo.
+    fn edit<R>(&mut self, f: impl FnOnce(&mut Layout) -> R) -> R {
+        self.history.record(&self.layout);
+        let r = f(&mut self.layout);
+        self.rev += 1;
+        r
+    }
+
+    fn dirty(&self) -> bool {
+        self.rev != self.saved_rev
+    }
+
+    fn notify(&mut self, msg: impl Into<String>, kind: ToastKind) {
+        self.toast = Some((msg.into(), f64::NAN, kind));
+    }
+
+    fn catalog_parts(&mut self) -> Vec<Arc<PartDef>> {
+        match self.cat_idx.map(|i| self.lib.get(i)) {
+            Some(Ok(l)) => l.parts.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The part a quick key stands for, in the current catalogue.
+    fn quick_part(&mut self, key: char) -> Option<Arc<PartDef>> {
+        let parts = self.catalog_parts();
+        let by_article = |suffix: &str| parts.iter().find(|p| p.article.ends_with(suffix)).cloned();
+        let by_kind = |k: PartKind, word: &str| {
+            parts.iter().find(|p| p.kind == k && p.description.to_lowercase().contains(word)).cloned()
+        };
+        let c_track = parts.iter().any(|p| p.system.contains("C-Track"));
+        match key {
+            'S' if c_track => by_article("188"),
+            'C' if c_track => by_article("130"),
+            'G' if c_track => by_article("611"),
+            'D' if c_track => by_article("612"),
+            'S' => parts.iter().find(|p| p.kind == PartKind::Straight).cloned(),
+            'C' => parts.iter().find(|p| p.kind == PartKind::Curve).cloned(),
+            'G' => by_kind(PartKind::Turnout, "left").or_else(|| by_kind(PartKind::Turnout, "links")),
+            'D' => by_kind(PartKind::Turnout, "right").or_else(|| by_kind(PartKind::Turnout, "rechts")),
+            _ => None,
+        }
+    }
+
+    // ------------------------------------------------------------------ editing
+
+    /// The end of a freshly attached part where building should continue.
+    fn continuation(&mut self, part: PartId, via: usize) {
+        let n = self.layout.part(part).map_or(0, |p| self.layout.def_of(p).ends.len());
+        let order: Vec<usize> = match (n, via) {
+            (3, 0) => vec![1, 2],
+            (3, _) => vec![0, 1, 2],
+            _ => (0..n).filter(|&e| e != via).collect(),
+        };
+        self.analysis();
+        self.active_end = order
+            .into_iter()
+            .filter(|&e| e != via)
+            .map(|end| EndRef { part, end })
+            .find(|r| self.analysis.is_open(*r));
+    }
+
+    fn place_part(&mut self, def: Arc<PartDef>) {
+        self.analysis();
+        let target = self.active_end.and_then(|e| self.layout.world_end(e.part, e.end));
+        let closed_before = self.analysis.is_closed();
+        let id = if let Some(target) = target {
+            let id = self.edit(|l| l.attach_part(&def, 0, target));
+            self.last_attach = Some(LastAttach { part: id, via: 0, target });
+            id
+        } else {
+            let anchor = if self.layout.parts.is_empty() {
+                let t = self.layout.table;
+                Vec2::new(t.width * 0.3, t.depth * 0.15)
+            } else {
+                self.cam.center
+            };
+            let b = def.bounds();
+            let t = Pose::new(anchor - b.center() + Vec2::new(b.center().x, 0.0), 0.0);
+            self.last_attach = None;
+            self.edit(|l| l.add_part(&def, t))
+        };
+        self.selection = vec![id];
+        self.continuation(id, 0);
+        self.after_place(closed_before);
+    }
+
+    fn after_place(&mut self, closed_before: bool) {
+        let (closed, any_open) = {
+            let a = self.analysis();
+            (a.is_closed(), !a.open.is_empty())
+        };
+        if closed && !closed_before {
+            self.notify("Circuit fermé ✔", ToastKind::Success);
+        } else if self.active_end.is_none() && any_open && self.last_attach.is_some() {
+            self.notify("Raccordé ✔", ToastKind::Success);
+        }
+    }
+
+    /// Tab: flip the last placed part by connecting it through its next end.
+    fn cycle_orientation(&mut self) {
+        let Some(mut la) = self.last_attach else {
+            self.notify("Tab change le sens de la dernière pièce posée", ToastKind::Info);
+            return;
+        };
+        let Some(n) = self.layout.part(la.part).map(|p| self.layout.def_of(p).ends.len()) else { return };
+        if n < 2 {
+            return;
+        }
+        let closed_before = self.analysis().is_closed();
+        la.via = (la.via + 1) % n;
+        self.edit(|l| l.reattach(la.part, la.via, la.target));
+        self.last_attach = Some(la);
+        self.continuation(la.part, la.via);
+        self.after_place(closed_before);
+    }
+
+    fn delete_selection(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        // Keep building from where the deleted track was attached.
+        let a = self.analysis().clone();
+        let sel = self.selection.clone();
+        let reopen = a.joints.iter().rev().find_map(|(x, y, _)| match (sel.contains(&x.part), sel.contains(&y.part)) {
+            (true, false) => Some(*y),
+            (false, true) => Some(*x),
+            _ => None,
+        });
+        self.edit(|l| l.remove(&sel));
+        self.selection.clear();
+        self.last_attach = None;
+        self.active_end = reopen;
+        self.analysis();
+        if let Some(r) = reopen {
+            self.active_end = Some(r);
+        }
+    }
+
+    fn rotate_selection(&mut self, angle: f64) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let sel = self.selection.clone();
+        let b = sel.iter().filter_map(|id| self.layout.part(*id)).fold(Bounds::EMPTY, |b, p| b.union(self.layout.part_bounds(p)));
+        self.edit(|l| l.rotate(&sel, b.center(), angle));
+        self.last_attach = None;
+    }
+
+    fn apply_template(&mut self, t: Template) {
+        let parts = self.catalog_parts();
+        let parts = if parts.iter().any(|p| p.system.contains("C-Track") && p.article.ends_with("188")) {
+            parts
+        } else if let Some(i) = self.lib.find("Trix C-Track") {
+            self.cat_idx = Some(i);
+            self.catalog_parts()
+        } else {
+            parts
+        };
+        let res = self.edit(|l| templates::build(l, t, |k| parts.iter().find(|p| p.article.ends_with(k)).cloned()));
+        match res {
+            Ok(()) => {
+                self.selection.clear();
+                self.active_end = None;
+                self.last_attach = None;
+                self.fit_pending = true;
+                self.notify(format!("Modèle « {} » créé", t.title_fr()), ToastKind::Success);
+            }
+            Err(e) => self.notify(e, ToastKind::Error),
+        }
+    }
+
+    // ------------------------------------------------------------------ files
+
+    fn confirm_discard(&self) -> bool {
+        !self.dirty()
+            || self.layout.parts.is_empty()
+            || rfd::MessageDialog::new()
+                .set_title("Modifications non enregistrées")
+                .set_description("Le réseau actuel n'est pas enregistré. Continuer quand même ?")
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                == rfd::MessageDialogResult::Yes
+    }
+
+    fn new_layout(&mut self) {
+        if !self.confirm_discard() {
+            return;
+        }
+        let table = self.layout.table;
+        self.layout = Layout::default();
+        self.layout.table = table;
+        self.history.clear();
+        self.file = None;
+        self.rev += 1;
+        self.saved_rev = self.rev;
+        self.selection.clear();
+        self.active_end = None;
+        self.last_attach = None;
+        self.fit_pending = true;
+    }
+
+    fn file_dialog(&self) -> rfd::FileDialog {
+        let d = rfd::FileDialog::new().add_filter("Réseau railplan", &["json"]);
+        match &self.settings.last_dir {
+            Some(dir) => d.set_directory(dir),
+            None => d,
+        }
+    }
+
+    fn open(&mut self) {
+        if !self.confirm_discard() {
+            return;
+        }
+        let Some(path) = self.file_dialog().pick_file() else { return };
+        match Layout::load(&path) {
+            Ok(l) => {
+                self.layout = l;
+                self.history.clear();
+                self.rev += 1;
+                self.saved_rev = self.rev;
+                self.settings.last_dir = path.parent().map(Into::into);
+                self.file = Some(path);
+                self.selection.clear();
+                self.active_end = None;
+                self.last_attach = None;
+                self.fit_pending = true;
+            }
+            Err(e) => self.notify(format!("Ouverture impossible : {e}"), ToastKind::Error),
+        }
+    }
+
+    fn save(&mut self, save_as: bool) {
+        let path = match (&self.file, save_as) {
+            (Some(p), false) => p.clone(),
+            _ => {
+                let name = format!("{}.railplan.json", self.layout.name);
+                match self.file_dialog().set_file_name(name).save_file() {
+                    Some(p) => p,
+                    None => return,
+                }
+            }
+        };
+        match self.layout.save(&path) {
+            Ok(()) => {
+                self.settings.last_dir = path.parent().map(Into::into);
+                self.file = Some(path);
+                self.saved_rev = self.rev;
+                self.notify("Enregistré", ToastKind::Success);
+            }
+            Err(e) => self.notify(format!("Enregistrement impossible : {e}"), ToastKind::Error),
+        }
+    }
+
+    fn open_catalog_file(&mut self) {
+        let Some(path) = rfd::FileDialog::new().add_filter("Catalogue XTrackCAD", &["xtp"]).pick_file() else { return };
+        match self.lib.add_path(&path) {
+            Some(i) => match self.lib.get(i) {
+                Ok(l) => {
+                    self.cat_idx = Some(i);
+                    self.notify(format!("Catalogue « {} » : {} pièces", l.name, l.parts.len()), ToastKind::Success);
+                }
+                Err(e) => self.notify(e, ToastKind::Error),
+            },
+            None => self.notify("Ce fichier ne contient aucune pièce de voie", ToastKind::Error),
+        }
+    }
+
+    fn bom_text(&mut self) -> String {
+        let a = self.analysis().clone();
+        let mut s = String::from("Quantité\tRéférence\tDésignation\n");
+        for b in &a.bom {
+            s += &format!("{}\t{}\t{}\n", b.count, b.article, describe_fr(&b.description));
+        }
+        s
+    }
+
+    // ------------------------------------------------------------------ keyboard
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let cmd = Modifiers::COMMAND;
+        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        let take = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        if take(cmd_shift, Key::Z) || take(cmd, Key::Y) {
+            if self.history.redo(&mut self.layout) {
+                self.rev += 1;
+            }
+        }
+        if take(cmd, Key::Z) && self.history.undo(&mut self.layout) {
+            self.rev += 1;
+            self.last_attach = None;
+        }
+        if take(cmd_shift, Key::S) {
+            self.save(true);
+        }
+        if take(cmd, Key::S) {
+            self.save(false);
+        }
+        if take(cmd, Key::O) {
+            self.open();
+        }
+        if take(cmd, Key::N) {
+            self.new_layout();
+        }
+        if take(cmd, Key::A) {
+            self.selection = self.layout.parts.iter().map(|p| p.id).collect();
+        }
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let none = Modifiers::NONE;
+        if take(none, Key::Tab) {
+            self.cycle_orientation();
+        }
+        if take(none, Key::Delete) || take(none, Key::Backspace) {
+            self.delete_selection();
+        }
+        if take(none, Key::Escape) {
+            self.selection.clear();
+            self.active_end = None;
+            self.last_attach = None;
+        }
+        if take(Modifiers::SHIFT, Key::R) {
+            self.rotate_selection(-ROTATE_STEP);
+        }
+        if take(none, Key::R) {
+            self.rotate_selection(ROTATE_STEP);
+        }
+        if take(none, Key::F) {
+            self.fit_pending = true;
+        }
+        for (key, c) in [(Key::S, 'S'), (Key::C, 'C'), (Key::G, 'G'), (Key::D, 'D')] {
+            if take(none, key) {
+                if let Some(def) = self.quick_part(c) {
+                    self.place_part(def);
+                }
+            }
+        }
+        if take(none, Key::Questionmark) || take(none, Key::H) {
+            self.show_help = !self.show_help;
+        }
+    }
+
+    // ------------------------------------------------------------------ panels
+
+    fn top_bar(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        ui.horizontal_centered(|ui| {
+            ui.label(RichText::new("◆").size(20.0).color(pal.accent));
+            ui.label(RichText::new("railplan").size(17.0).strong());
+            ui.add_space(14.0);
+            if ui.button("Nouveau").on_hover_text("⌘N").clicked() {
+                self.new_layout();
+            }
+            if ui.button("Ouvrir…").on_hover_text("⌘O").clicked() {
+                self.open();
+            }
+            if ui.button("Enregistrer").on_hover_text("⌘S · ⇧⌘S : enregistrer sous").clicked() {
+                self.save(false);
+            }
+            ui.separator();
+            if ui.add_enabled(self.history.can_undo(), egui::Button::new("↶")).on_hover_text("Annuler (⌘Z)").clicked()
+                && self.history.undo(&mut self.layout)
+            {
+                self.rev += 1;
+            }
+            if ui.add_enabled(self.history.can_redo(), egui::Button::new("↷")).on_hover_text("Rétablir (⇧⌘Z)").clicked()
+                && self.history.redo(&mut self.layout)
+            {
+                self.rev += 1;
+            }
+            ui.separator();
+            ui.menu_button("Modèles ▾", |ui| {
+                ui.set_min_width(300.0);
+                for t in Template::ALL {
+                    let r = ui.add(egui::Button::new(
+                        two_tone(&format!("{}\n", t.title_fr()), t.description_fr(), &pal),
+                    ));
+                    if r.clicked() {
+                        if self.layout.parts.is_empty() || self.confirm_discard() {
+                            self.apply_template(t);
+                        }
+                        ui.close();
+                    }
+                }
+            });
+            ui.with_layout(ULayout::right_to_left(Align::Center), |ui| {
+                let icon = if pal.dark { "☀" } else { "🌙" };
+                if ui.button(icon).on_hover_text("Thème clair / sombre").clicked() {
+                    self.settings.dark = !self.settings.dark;
+                    self.pal = theme::palette(self.settings.dark);
+                    theme::apply(ui.ctx(), &self.pal);
+                }
+                if ui.button("?").on_hover_text("Raccourcis clavier (H)").clicked() {
+                    self.show_help = !self.show_help;
+                }
+                ui.separator();
+                if ui.button("Ajuster").on_hover_text("Voir tout le réseau (F)").clicked() {
+                    self.fit_pending = true;
+                }
+                let anchor = self.cam.viewport.center();
+                if ui.button("+").clicked() {
+                    self.cam.zoom_at(anchor, 1.25);
+                }
+                if ui.button("−").clicked() {
+                    self.cam.zoom_at(anchor, 0.8);
+                }
+            });
+        });
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let empty = self.layout.parts.is_empty();
+        ui.horizontal_centered(|ui| {
+            let hint = if self.active_end.is_some() {
+                "Cliquez une pièce du catalogue — ou S droite · C courbe · G/D aiguillage · Tab : changer le sens · ⌫ : retirer"
+            } else if empty {
+                "Choisissez un modèle, ou cliquez une pièce du catalogue pour commencer"
+            } else {
+                "Cliquez un point orange pour prolonger la voie · glissez une pièce pour la déplacer · ⇧ + glisser : sélection"
+            };
+            ui.label(RichText::new(hint).color(pal.text_weak).small());
+            ui.with_layout(ULayout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(format!("{:.0} %", self.cam.scale * 100.0 / 0.5)).small().color(pal.text_weak));
+                if let Some(p) = self.pointer_world {
+                    ui.label(
+                        RichText::new(format!("x {:.1} cm   y {:.1} cm", p.x / 10.0, p.y / 10.0))
+                            .small()
+                            .monospace()
+                            .color(pal.text_weak),
+                    );
+                }
+                if self.dirty() && !empty {
+                    ui.label(RichText::new("● non enregistré").small().color(pal.warn));
+                }
+            });
+        });
+    }
+
+    fn catalog_panel(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        ui.add_space(6.0);
+        ui.label(RichText::new("Catalogue").heading());
+        ui.add_space(2.0);
+
+        // catalogue chooser
+        let current = self.cat_idx.and_then(|i| self.lib.entries.get(i)).map_or("—".to_owned(), |e| e.title.clone());
+        let mut chosen = None;
+        egui::ComboBox::from_id_salt("catalog")
+            .selected_text(current)
+            .width(ui.available_width())
+            .height(420.0)
+            .show_ui(ui, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.cat_query).hint_text("Filtrer les marques…"));
+                let q = self.cat_query.to_lowercase();
+                for (i, e) in self.lib.entries.iter().enumerate() {
+                    if !q.is_empty() && !e.title.to_lowercase().contains(&q) {
+                        continue;
+                    }
+                    let label = two_tone(&e.title, &format!("   {} · {} pièces", e.scales.join(", "), e.count), &pal);
+                    if ui.selectable_label(Some(i) == self.cat_idx, label).clicked() {
+                        chosen = Some(i);
+                    }
+                }
+            });
+        if let Some(i) = chosen {
+            self.cat_idx = Some(i);
+            self.kind_filter = None;
+            self.settings.catalog = self.lib.entries.get(i).map(|e| e.title.clone());
+        }
+        if ui.small_button("Ouvrir un catalogue .xtp…").clicked() {
+            self.open_catalog_file();
+        }
+        ui.add_space(6.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .hint_text("🔍  62188, R2, aiguillage…")
+                .desired_width(f32::INFINITY),
+        );
+
+        let parts = match self.cat_idx.map(|i| self.lib.get(i)) {
+            Some(Ok(l)) => {
+                if l.skipped > 0 {
+                    ui.label(RichText::new(format!("{} pièce(s) non lisible(s) ignorée(s)", l.skipped)).small().color(pal.text_weak));
+                }
+                l.parts.clone()
+            }
+            Some(Err(e)) => {
+                ui.colored_label(pal.error, e);
+                return;
+            }
+            None => return,
+        };
+        let kinds: Vec<PartKind> = PartKind::ALL.into_iter().filter(|k| parts.iter().any(|p| p.kind == *k)).collect();
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if ui.selectable_label(self.kind_filter.is_none(), "Tout").clicked() {
+                self.kind_filter = None;
+            }
+            for k in &kinds {
+                if ui.selectable_label(self.kind_filter == Some(*k), k.label_fr()).clicked() {
+                    self.kind_filter = if self.kind_filter == Some(*k) { None } else { Some(*k) };
+                }
+            }
+        });
+        ui.add_space(4.0);
+
+        let q = self.search.to_lowercase();
+        let words: Vec<&str> = q.split_whitespace().collect();
+        let visible: Vec<&Arc<PartDef>> = parts
+            .iter()
+            .filter(|p| self.kind_filter.is_none_or(|k| p.kind == k))
+            .filter(|p| {
+                let hay = format!("{} {}", p.search_text(), describe_fr(&p.description).to_lowercase());
+                words.iter().all(|w| hay.contains(w))
+            })
+            .collect();
+
+        let mut hovered = None;
+        let mut clicked = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            if visible.is_empty() {
+                ui.add_space(20.0);
+                ui.vertical_centered(|ui| ui.label(RichText::new("Aucune pièce ne correspond").color(pal.text_weak)));
+            }
+            for kind in &kinds {
+                let group: Vec<_> = visible.iter().filter(|p| p.kind == *kind).collect();
+                if group.is_empty() {
+                    continue;
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new(kind.label_fr().to_uppercase()).small().strong().color(pal.text_weak));
+                for p in group {
+                    let r = self.part_card(ui, p);
+                    if r.hovered() {
+                        hovered = Some((*p).clone());
+                    }
+                    if r.clicked() {
+                        clicked = Some((*p).clone());
+                    }
+                }
+            }
+        });
+        self.hovered_card = hovered;
+        if let Some(p) = clicked {
+            self.place_part(p);
+        }
+    }
+
+    fn part_card(&self, ui: &mut Ui, p: &PartDef) -> egui::Response {
+        let pal = &self.pal;
+        let w = ui.available_width();
+        let (rect, resp) = ui.allocate_exact_size(UVec2::new(w, 58.0), Sense::click());
+        let fill = if resp.hovered() { pal.card_hover } else { pal.card };
+        let stroke = if resp.hovered() { pal.accent } else { pal.border };
+        ui.painter().rect(rect, CornerRadius::same(10), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+        let thumb = Rect::from_min_size(rect.min + UVec2::new(6.0, 6.0), UVec2::new(76.0, 46.0));
+        ui.painter().rect_filled(thumb, CornerRadius::same(6), pal.bg);
+        render::draw_thumbnail(ui.painter(), thumb.shrink(3.0), p, pal);
+        let x = thumb.max.x + 10.0;
+        let title = if p.article.is_empty() { "—".to_owned() } else { p.article.clone() };
+        ui.painter().text(
+            Pos2::new(x, rect.min.y + 12.0),
+            Align2::LEFT_TOP,
+            title,
+            FontId::proportional(14.0),
+            pal.text,
+        );
+        let desc = describe_fr(&p.description);
+        let max_chars = ((rect.max.x - x - 8.0) / 6.2) as usize;
+        let desc = if desc.chars().count() > max_chars {
+            format!("{}…", desc.chars().take(max_chars.saturating_sub(1)).collect::<String>())
+        } else {
+            desc
+        };
+        ui.painter().text(
+            Pos2::new(x, rect.min.y + 32.0),
+            Align2::LEFT_TOP,
+            desc,
+            FontId::proportional(11.5),
+            pal.text_weak,
+        );
+        ui.add_space(4.0);
+        let tip = if self.active_end.is_some() {
+            "Cliquer : ajouter à l'extrémité active"
+        } else {
+            "Cliquer : poser la pièce"
+        };
+        resp.on_hover_text(format!("{}\n{}\n{}", describe_fr(&p.description), p.system, tip))
+    }
+
+    fn section(ui: &mut Ui, pal: &Palette, title: &str) {
+        ui.add_space(10.0);
+        ui.label(RichText::new(title.to_uppercase()).small().strong().color(pal.text_weak));
+        ui.add_space(2.0);
+    }
+
+    fn inspector(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let a = self.analysis().clone();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            Self::section(ui, &pal, "Vérification");
+            if self.layout.parts.is_empty() {
+                ui.label(RichText::new("Aucune voie pour l'instant").color(pal.text_weak));
+            } else {
+                let badge = |ui: &mut Ui, color: Color32, icon: &str, text: String| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(icon).color(color).strong());
+                        ui.label(text);
+                    });
+                };
+                if a.is_closed() {
+                    badge(ui, pal.ok, "✔", "Circuit fermé, tout est raccordé".into());
+                } else {
+                    let n = a.open.len();
+                    badge(ui, pal.warn, "●", format!("{n} extrémité{} libre{}", plural(n), plural(n)));
+                }
+                if !a.gaps.is_empty() {
+                    let worst = a.gaps.iter().map(|g| g.distance).fold(0.0, f64::max);
+                    let n = a.gaps.len();
+                    badge(ui, pal.error, "✖", format!("{n} raccord{} imparfait{} (jusqu'à {worst:.1} mm)", plural(n), plural(n)));
+                }
+                if !a.off_table.is_empty() {
+                    let n = a.off_table.len();
+                    badge(ui, pal.error, "✖", format!("{n} pièce{} hors de la table", plural(n)));
+                }
+                if a.gaps.is_empty() && a.off_table.is_empty() {
+                    badge(ui, pal.ok, "✔", "Aucun défaut de raccord".into());
+                }
+            }
+
+            Self::section(ui, &pal, "Liste des pièces");
+            if a.bom.is_empty() {
+                ui.label(RichText::new("La liste se remplit au fil du tracé").color(pal.text_weak));
+            } else {
+                egui::Grid::new("bom").num_columns(3).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
+                    for b in &a.bom {
+                        ui.label(RichText::new(format!("{}×", b.count)).strong());
+                        ui.label(RichText::new(&b.article).monospace());
+                        ui.label(RichText::new(describe_fr(&b.description)).small().color(pal.text_weak));
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("{} pièces · {:.2} m de voie", a.part_count(), a.track_length / 1000.0))
+                        .strong(),
+                );
+                if ui.small_button("Copier la liste").clicked() {
+                    let t = self.bom_text();
+                    ui.ctx().copy_text(t);
+                    self.notify("Liste copiée dans le presse-papiers", ToastKind::Info);
+                }
+            }
+
+            if !self.selection.is_empty() {
+                Self::section(ui, &pal, "Sélection");
+                if let [id] = self.selection[..] {
+                    if let Some(p) = self.layout.part(id) {
+                        let d = self.layout.def_of(p);
+                        ui.label(RichText::new(format!("{}  {}", d.article, describe_fr(&d.description))).strong());
+                        ui.label(RichText::new(&d.system).small().color(pal.text_weak));
+                        let mut info = format!("Longueur {:.1} mm", d.length());
+                        if let Some(r) = d.min_radius() {
+                            info += &format!(" · rayon {r:.1} mm");
+                        }
+                        ui.label(RichText::new(info).small().color(pal.text_weak));
+                    }
+                } else {
+                    ui.label(format!("{} pièces sélectionnées", self.selection.len()));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("⟲ 15°").on_hover_text("R").clicked() {
+                        self.rotate_selection(ROTATE_STEP);
+                    }
+                    if ui.button("⟳ 15°").on_hover_text("⇧R").clicked() {
+                        self.rotate_selection(-ROTATE_STEP);
+                    }
+                    if ui.button(RichText::new("Supprimer").color(pal.error)).on_hover_text("⌫").clicked() {
+                        self.delete_selection();
+                    }
+                });
+            }
+
+            Self::section(ui, &pal, "Table");
+            let mut t = self.layout.table;
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                let mut w = t.width / 10.0;
+                let mut d = t.depth / 10.0;
+                ui.label("Largeur");
+                changed |= ui.add(egui::DragValue::new(&mut w).range(30.0..=2000.0).suffix(" cm").speed(1.0)).changed();
+                ui.label("Profondeur");
+                changed |= ui.add(egui::DragValue::new(&mut d).range(30.0..=2000.0).suffix(" cm").speed(1.0)).changed();
+                t.width = w * 10.0;
+                t.depth = d * 10.0;
+            });
+            if changed {
+                self.edit(|l| l.table = t);
+            }
+            if !self.layout.parts.is_empty() && ui.small_button("Centrer le réseau sur la table").clicked() {
+                self.edit(|l| l.center_on_table());
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ canvas
+
+    fn canvas(&mut self, ui: &mut Ui) {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+        self.cam.viewport = resp.rect;
+        let ctx = ui.ctx().clone();
+        let pal = self.pal;
+
+        if self.fit_pending && resp.rect.width() > 10.0 {
+            let b = self.layout.table.bounds().union(self.layout.bounds()).expand(60.0);
+            self.cam.fit(b, 30.0);
+            self.fit_pending = false;
+        }
+
+        // --- navigation: trackpad scroll pans, pinch / ⌘-scroll zooms
+        let hover = resp.hover_pos();
+        self.pointer_world = hover.map(|p| self.cam.to_world(p));
+        if let Some(hp) = hover {
+            let (scroll, zoom) = ctx.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
+            if zoom != 1.0 {
+                self.cam.zoom_at(hp, zoom as f64);
+            } else if scroll != UVec2::ZERO {
+                self.cam.pan(scroll);
+            }
+        }
+
+        self.analysis();
+        let a = self.analysis.clone();
+        let world = hover.map(|p| self.cam.to_world(p));
+        let end_under = |me: &Self, p: Pos2| -> Option<EndRef> {
+            a.open
+                .iter()
+                .map(|(r, e)| (r, me.cam.to_screen(e.pos).distance(p)))
+                .filter(|(_, d)| *d < 11.0)
+                .min_by(|x, y| x.1.total_cmp(&y.1))
+                .map(|(r, _)| *r)
+        };
+        let pick_tol = (14.0 / self.cam.scale).max(8.0);
+        let hovered_end = hover.and_then(|p| end_under(self, p));
+        let hovered_part = if hovered_end.is_none() { world.and_then(|w| self.layout.pick(w, pick_tol)) } else { None };
+
+        // --- clicks
+        if resp.clicked() {
+            let shift = ctx.input(|i| i.modifiers.shift);
+            if let Some(e) = hovered_end {
+                self.active_end = Some(e);
+                self.last_attach = None;
+            } else if let Some(id) = hovered_part {
+                if shift {
+                    if let Some(i) = self.selection.iter().position(|s| *s == id) {
+                        self.selection.remove(i);
+                    } else {
+                        self.selection.push(id);
+                    }
+                } else {
+                    self.selection = vec![id];
+                }
+            } else {
+                self.selection.clear();
+            }
+        }
+        if resp.secondary_clicked() {
+            self.context_part = hovered_part;
+            if let Some(id) = hovered_part {
+                if !self.selection.contains(&id) {
+                    self.selection = vec![id];
+                }
+            }
+        }
+
+        // --- drags
+        if resp.drag_started() {
+            let shift = ctx.input(|i| i.modifiers.shift);
+            let press = ctx.input(|i| i.pointer.press_origin()).or(hover);
+            let on_part = press.and_then(|p| self.layout.pick(self.cam.to_world(p), pick_tol));
+            self.drag = Some(if shift {
+                Drag::Box { start: press.unwrap_or_default() }
+            } else if let Some(id) = on_part {
+                if !self.selection.contains(&id) {
+                    self.selection = vec![id];
+                }
+                Drag::Move { moved: false, snap: None }
+            } else {
+                Drag::Pan
+            });
+        }
+        if resp.dragged() {
+            let delta = resp.drag_delta();
+            match &mut self.drag {
+                Some(Drag::Pan) => self.cam.pan(delta),
+                Some(Drag::Move { moved, snap }) => {
+                    if !*moved {
+                        self.history.record(&self.layout);
+                        *moved = true;
+                    }
+                    let d = Vec2::new(delta.x as f64 / self.cam.scale, -delta.y as f64 / self.cam.scale);
+                    let sel = self.selection.clone();
+                    self.layout.translate(&sel, d);
+                    *snap = self.layout.find_snap(&sel, SNAP_PX / self.cam.scale, SNAP_ANGLE);
+                    self.rev += 1;
+                    self.last_attach = None;
+                }
+                _ => {}
+            }
+        }
+        if resp.drag_stopped() {
+            match self.drag.take() {
+                Some(Drag::Move { moved: true, snap }) => {
+                    if let Some(m) = snap {
+                        let sel = self.selection.clone();
+                        self.layout.transform_group(&sel, m);
+                        self.rev += 1;
+                        self.notify("Raccordé ✔", ToastKind::Success);
+                    }
+                }
+                Some(Drag::Box { start }) => {
+                    if let Some(end) = hover.or(ctx.input(|i| i.pointer.latest_pos())) {
+                        let mut b = Bounds::EMPTY;
+                        b.include(self.cam.to_world(start));
+                        b.include(self.cam.to_world(end));
+                        self.selection = self.layout.parts_in(b);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let a = self.analysis().clone();
+
+        // --- drawing
+        painter.rect_filled(resp.rect, 0.0, pal.canvas);
+        self.draw_backdrop(&painter);
+
+        let hl_part = if self.drag.is_none() { hovered_part } else { None };
+        for p in &self.layout.parts {
+            let def = self.layout.def_of(p);
+            let look = if self.selection.contains(&p.id) {
+                PartLook { halo: Some(pal.accent.gamma_multiply(0.45)), alpha: 1.0 }
+            } else if hl_part == Some(p.id) {
+                PartLook { halo: Some(pal.accent.gamma_multiply(0.18)), alpha: 1.0 }
+            } else {
+                PartLook::NORMAL
+            };
+            render::draw_part(&painter, &self.cam, def, &p.transform, &look, &pal);
+        }
+
+        // ghost preview of the catalogue card under the mouse
+        if let (Some(def), Some(e)) = (&self.hovered_card, self.active_end) {
+            if let Some(target) = self.layout.world_end(e.part, e.end) {
+                let t = Pose::mating_transform(def.ends[0], target);
+                render::draw_part(&painter, &self.cam, def, &t, &PartLook { halo: Some(pal.accent.gamma_multiply(0.25)), alpha: 0.55 }, &pal);
+            }
+        }
+
+        // gaps
+        for g in &a.gaps {
+            let c = self.cam.to_screen(g.at);
+            painter.circle_stroke(c, 11.0, Stroke::new(2.5, pal.error));
+            painter.text(
+                c + UVec2::new(14.0, -14.0),
+                Align2::LEFT_BOTTOM,
+                format!("{:.1} mm · {:.1}°", g.distance, g.angle.to_degrees()),
+                FontId::proportional(11.5),
+                pal.error,
+            );
+        }
+
+        // open ends
+        let t = ctx.input(|i| i.time);
+        let pulse = ((t * 2.2).sin() * 0.5 + 0.5) as f32;
+        for (r, e) in &a.open {
+            let active = self.active_end == Some(*r);
+            if !active {
+                render::draw_open_end(&painter, &self.cam, e, false, 0.0, &pal);
+                if hovered_end == Some(*r) {
+                    painter.circle_stroke(self.cam.to_screen(e.pos), 9.0, Stroke::new(2.0, pal.accent));
+                }
+            }
+        }
+        if let Some(e) = self.active_end.and_then(|e| self.layout.world_end(e.part, e.end)) {
+            render::draw_open_end(&painter, &self.cam, &e, true, pulse, &pal);
+            ctx.request_repaint();
+        }
+
+        // snap preview while dragging
+        if let Some(Drag::Move { snap: Some(m), .. }) = &self.drag {
+            let sel = self.selection.clone();
+            if let Some(&(_, e)) = a.open.iter().find(|(r, e)| {
+                sel.contains(&r.part) && a.open.iter().any(|(o, oe)| !sel.contains(&o.part) && m.apply_pose(*e).mates_with(oe, 0.5, 0.02))
+            }) {
+                let c = self.cam.to_screen(m.apply_pose(e).pos);
+                painter.circle_stroke(c, 12.0, Stroke::new(3.0, pal.ok));
+            }
+        }
+
+        if let Some(Drag::Box { start }) = &self.drag {
+            if let Some(h) = hover {
+                let r = Rect::from_two_pos(*start, h);
+                painter.rect_filled(r, 4.0, pal.accent_soft);
+                painter.rect_stroke(r, 4.0, Stroke::new(1.0, pal.accent), StrokeKind::Inside);
+            }
+        }
+
+        // tooltip-like label for hovered part
+        if let (Some(id), Some(hp), None) = (hl_part, hover, &self.drag) {
+            if let Some(p) = self.layout.part(id) {
+                let d = self.layout.def_of(p);
+                let text = format!("{}  {}", d.article, describe_fr(&d.description));
+                let pos = hp + UVec2::new(14.0, 18.0);
+                let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), pal.text);
+                let r = Rect::from_min_size(pos, galley.size()).expand2(UVec2::new(8.0, 5.0));
+                painter.rect(r, 6.0, pal.card, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+                painter.galley(pos, galley, pal.text);
+            }
+        }
+
+        // context menu
+        let ctx_part = self.context_part;
+        resp.context_menu(|ui| {
+            if ctx_part.is_none() {
+                ui.label(RichText::new("Aucune pièce ici").color(pal.text_weak));
+                if ui.button("Ajuster la vue").clicked() {
+                    self.fit_pending = true;
+                    ui.close();
+                }
+                return;
+            }
+            if ui.button("Pivoter de 15° ⟲").clicked() {
+                self.rotate_selection(ROTATE_STEP);
+                ui.close();
+            }
+            if ui.button("Pivoter de 15° ⟳").clicked() {
+                self.rotate_selection(-ROTATE_STEP);
+                ui.close();
+            }
+            if ui.button("Faire demi-tour (180°)").clicked() {
+                self.rotate_selection(std::f64::consts::PI);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button(RichText::new("Supprimer").color(pal.error)).clicked() {
+                self.delete_selection();
+                ui.close();
+            }
+        });
+
+        if self.layout.parts.is_empty() {
+            self.empty_state(ui, resp.rect);
+        }
+        self.draw_toast(&painter, resp.rect, t);
+    }
+
+    fn draw_backdrop(&self, painter: &egui::Painter) {
+        let pal = &self.pal;
+        let cam = &self.cam;
+        // dot grid every 10 cm (or 1 m when zoomed out)
+        let step = if cam.len(100.0) >= 14.0 { 100.0 } else { 1000.0 };
+        let vis = cam.visible_world();
+        let (x0, x1) = ((vis.min.x / step).floor() as i64, (vis.max.x / step).ceil() as i64);
+        let (y0, y1) = ((vis.min.y / step).floor() as i64, (vis.max.y / step).ceil() as i64);
+        if (x1 - x0) * (y1 - y0) < 40_000 {
+            for i in x0..=x1 {
+                for j in y0..=y1 {
+                    painter.circle_filled(cam.to_screen(Vec2::new(i as f64 * step, j as f64 * step)), 1.1, pal.canvas_dots);
+                }
+            }
+        }
+        // the table
+        let t = self.layout.table;
+        let r = Rect::from_two_pos(cam.to_screen(Vec2::ZERO), cam.to_screen(Vec2::new(t.width, t.depth)));
+        painter.rect_filled(r.translate(UVec2::new(0.0, 4.0)), 6.0, Color32::from_black_alpha(if pal.dark { 60 } else { 18 }));
+        painter.rect_filled(r, 6.0, pal.table);
+        if cam.len(100.0) >= 12.0 {
+            let mut x = 100.0;
+            while x < t.width {
+                let s = cam.to_screen(Vec2::new(x, 0.0)).x;
+                painter.vline(s, r.y_range(), Stroke::new(1.0, pal.table_grid));
+                x += 100.0;
+            }
+            let mut y = 100.0;
+            while y < t.depth {
+                let s = cam.to_screen(Vec2::new(0.0, y)).y;
+                painter.hline(r.x_range(), s, Stroke::new(1.0, pal.table_grid));
+                y += 100.0;
+            }
+        }
+        painter.rect_stroke(r, 6.0, Stroke::new(1.5, pal.table_edge), StrokeKind::Inside);
+        painter.text(
+            r.left_top() + UVec2::new(2.0, -6.0),
+            Align2::LEFT_BOTTOM,
+            format!("Table {:.0} × {:.0} cm", t.width / 10.0, t.depth / 10.0),
+            FontId::proportional(12.0),
+            pal.text_weak,
+        );
+    }
+
+    fn empty_state(&mut self, ui: &mut Ui, canvas: Rect) {
+        let pal = self.pal;
+        let size = UVec2::new(420.0, 250.0);
+        let rect = Rect::from_center_size(canvas.center(), size);
+        let mut chosen = None;
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+            egui::Frame::new()
+                .fill(pal.card)
+                .stroke(Stroke::new(1.0, pal.border))
+                .corner_radius(14)
+                .inner_margin(Margin::same(20))
+                .shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(30) })
+                .show(ui, |ui| {
+                    ui.set_width(size.x - 40.0);
+                    ui.label(RichText::new("Commencez votre réseau").heading().strong());
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new("Partez d'un modèle, ou cliquez une pièce du catalogue : elle se pose, puis les suivantes s'enchaînent toutes seules.")
+                            .color(pal.text_weak),
+                    );
+                    ui.add_space(10.0);
+                    for t in Template::ALL {
+                        let b = egui::Button::new(two_tone(t.title_fr(), &format!("  —  {}", t.description_fr()), &pal))
+                            .min_size(UVec2::new(ui.available_width(), 30.0));
+                        if ui.add(b).clicked() {
+                            chosen = Some(t);
+                        }
+                    }
+                });
+        });
+        if let Some(t) = chosen {
+            self.apply_template(t);
+        }
+    }
+
+    fn draw_toast(&mut self, painter: &egui::Painter, canvas: Rect, now: f64) {
+        let Some((msg, born, kind)) = &mut self.toast else { return };
+        if born.is_nan() {
+            *born = now;
+        }
+        let age = now - *born;
+        if age > 2.6 {
+            self.toast = None;
+            return;
+        }
+        let alpha = (1.0 - ((age - 2.1).max(0.0) / 0.5)) as f32;
+        let pal = &self.pal;
+        let color = match kind {
+            ToastKind::Info => pal.text,
+            ToastKind::Success => pal.ok,
+            ToastKind::Error => pal.error,
+        };
+        let galley = painter.layout_no_wrap(msg.clone(), FontId::proportional(13.5), color.gamma_multiply(alpha));
+        let pos = Pos2::new(canvas.center().x - galley.size().x / 2.0, canvas.max.y - 56.0);
+        let r = Rect::from_min_size(pos, galley.size()).expand2(UVec2::new(14.0, 8.0));
+        painter.rect(r, 18.0, pal.card.gamma_multiply(alpha), Stroke::new(1.0, pal.border.gamma_multiply(alpha)), StrokeKind::Inside);
+        painter.galley(pos, galley, color);
+        painter.ctx().request_repaint();
+    }
+
+    fn help_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_help;
+        egui::Window::new("Raccourcis")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::RIGHT_TOP, UVec2::new(-300.0, 60.0))
+            .show(ctx, |ui| {
+                egui::Grid::new("keys").num_columns(2).spacing([18.0, 6.0]).show(ui, |ui| {
+                    let rows = [
+                        ("S", "Droite (62188)"),
+                        ("C", "Courbe R1 30° (62130)"),
+                        ("G / D", "Aiguillage gauche / droit"),
+                        ("Tab", "Changer le sens de la dernière pièce"),
+                        ("⌫", "Supprimer (et reprendre à l'extrémité)"),
+                        ("R / ⇧R", "Pivoter de 15°"),
+                        ("Échap", "Tout désélectionner"),
+                        ("F", "Voir tout le réseau"),
+                        ("⌘Z / ⇧⌘Z", "Annuler / rétablir"),
+                        ("⌘S / ⌘O / ⌘N", "Enregistrer / ouvrir / nouveau"),
+                        ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
+                        ("⇧ + glisser", "Sélection rectangle"),
+                        ("Pincer / ⌘ molette", "Zoom"),
+                    ];
+                    for (k, v) in rows {
+                        ui.label(RichText::new(k).monospace().strong());
+                        ui.label(v);
+                        ui.end_row();
+                    }
+                });
+            });
+        self.show_help = open;
+    }
+}
+
+/// A strong label followed by a weaker one, in one widget.
+fn two_tone(main: &str, weak: &str, pal: &Palette) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let fmt = |size: f32, color: Color32| egui::TextFormat { font_id: FontId::proportional(size), color, ..Default::default() };
+    job.append(main, 0.0, fmt(13.5, pal.text));
+    job.append(weak, 0.0, fmt(12.0, pal.text_weak));
+    job
+}
+
+fn plural(n: usize) -> &'static str {
+    if n > 1 { "s" } else { "" }
+}
+
+impl eframe::App for RailApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.shortcuts(&ctx);
+        let pal = self.pal;
+
+        let title = format!(
+            "{}{} — railplan",
+            if self.dirty() && !self.layout.parts.is_empty() { "● " } else { "" },
+            self.file.as_ref().and_then(|p| p.file_name()).map_or("Sans titre".into(), |n| n.to_string_lossy().into_owned())
+        );
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+
+        egui::Panel::top("top")
+            .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 8)).stroke(Stroke::new(1.0, pal.border)))
+            .show(ui, |ui| self.top_bar(ui));
+        egui::Panel::bottom("status")
+            .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 4)))
+            .show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("catalog")
+            .default_size(300.0)
+            .size_range(240.0..=460.0)
+            .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 6)))
+            .show(ui, |ui| self.catalog_panel(ui));
+        egui::Panel::right("inspector")
+            .default_size(290.0)
+            .size_range(240.0..=420.0)
+            .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(14, 6)))
+            .show(ui, |ui| self.inspector(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| self.canvas(ui));
+
+        self.help_window(&ctx);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, "settings", &self.settings);
+    }
+}

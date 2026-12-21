@@ -1,0 +1,302 @@
+//! The layout document: placed track parts, the table, editing operations,
+//! and analysis (connections, open ends, gaps, bill of materials).
+
+mod analysis;
+mod history;
+pub mod templates;
+
+pub use analysis::{Analysis, BomLine, EndRef, Gap};
+pub use history::History;
+
+use catalog::PartDef;
+use geom::{Bounds, Pose, Segment, Vec2};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// Two ends are joined when closer than this (mm)…
+pub const JOIN_DISTANCE: f64 = 0.5;
+/// …and their headings are opposite within this (radians, 1°).
+pub const JOIN_ANGLE: f64 = 0.017_453_3;
+
+/// File format version of the native `.railplan.json` document.
+pub const FORMAT_VERSION: u32 = 1;
+
+pub type PartId = u64;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacedPart {
+    pub id: PartId,
+    /// Key into [`Layout::defs`].
+    pub def: String,
+    /// Local → world transform.
+    pub transform: Pose,
+}
+
+/// The baseboard, in mm, with its lower-left corner at the origin.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Table {
+    pub width: f64,
+    pub depth: f64,
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Table { width: 1800.0, depth: 900.0 }
+    }
+}
+
+impl Table {
+    pub fn bounds(&self) -> Bounds {
+        Bounds { min: Vec2::ZERO, max: Vec2::new(self.width, self.depth) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Layout {
+    pub format: u32,
+    pub name: String,
+    pub table: Table,
+    pub parts: Vec<PlacedPart>,
+    /// Definitions of every part used, so a file opens even without its catalogue.
+    pub defs: BTreeMap<String, Arc<PartDef>>,
+    next_id: PartId,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Layout {
+            format: FORMAT_VERSION,
+            name: "Nouveau réseau".into(),
+            table: Table::default(),
+            parts: Vec::new(),
+            defs: BTreeMap::new(),
+            next_id: 1,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum FileError {
+    Io(std::io::Error),
+    Format(serde_json::Error),
+    TooNew(u32),
+}
+
+impl std::fmt::Display for FileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FileError::Io(e) => write!(f, "{e}"),
+            FileError::Format(e) => write!(f, "fichier invalide : {e}"),
+            FileError::TooNew(v) => write!(f, "fichier créé par une version plus récente (format {v})"),
+        }
+    }
+}
+
+impl std::error::Error for FileError {}
+
+impl Layout {
+    // ---------- persistence ----------
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("layout serialises")
+    }
+
+    pub fn from_json(s: &str) -> Result<Layout, FileError> {
+        let mut l: Layout = serde_json::from_str(s).map_err(FileError::Format)?;
+        if l.format > FORMAT_VERSION {
+            return Err(FileError::TooNew(l.format));
+        }
+        l.next_id = l.parts.iter().map(|p| p.id + 1).max().unwrap_or(1).max(l.next_id);
+        l.parts.retain(|p| l.defs.contains_key(&p.def));
+        Ok(l)
+    }
+
+    pub fn save(&self, path: &std::path::Path) -> Result<(), FileError> {
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, self.to_json()).map_err(FileError::Io)?;
+        std::fs::rename(&tmp, path).map_err(FileError::Io)
+    }
+
+    pub fn load(path: &std::path::Path) -> Result<Layout, FileError> {
+        Layout::from_json(&std::fs::read_to_string(path).map_err(FileError::Io)?)
+    }
+
+    // ---------- queries ----------
+
+    pub fn part(&self, id: PartId) -> Option<&PlacedPart> {
+        self.parts.iter().find(|p| p.id == id)
+    }
+
+    pub fn def_of(&self, p: &PlacedPart) -> &PartDef {
+        &self.defs[&p.def]
+    }
+
+    /// World poses of a part's ends.
+    pub fn world_ends(&self, p: &PlacedPart) -> Vec<Pose> {
+        self.def_of(p).ends.iter().map(|e| p.transform.apply_pose(*e)).collect()
+    }
+
+    pub fn world_end(&self, id: PartId, end: usize) -> Option<Pose> {
+        let p = self.part(id)?;
+        self.def_of(p).ends.get(end).map(|e| p.transform.apply_pose(*e))
+    }
+
+    pub fn world_segments(&self, p: &PlacedPart) -> Vec<Segment> {
+        self.def_of(p).segments.iter().map(|s| s.transformed(&p.transform)).collect()
+    }
+
+    pub fn part_bounds(&self, p: &PlacedPart) -> Bounds {
+        self.world_segments(p).iter().fold(Bounds::EMPTY, |b, s| b.union(s.bounds()))
+    }
+
+    pub fn bounds(&self) -> Bounds {
+        self.parts.iter().fold(Bounds::EMPTY, |b, p| b.union(self.part_bounds(p)))
+    }
+
+    /// Closest part whose centreline is within `tol` of `at`.
+    pub fn pick(&self, at: Vec2, tol: f64) -> Option<PartId> {
+        self.parts
+            .iter()
+            .filter_map(|p| {
+                let d = self.world_segments(p).iter().map(|s| s.distance_to(at)).fold(f64::INFINITY, f64::min);
+                (d <= tol).then_some((d, p.id))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    /// Parts entirely inside a rectangle.
+    pub fn parts_in(&self, rect: Bounds) -> Vec<PartId> {
+        self.parts
+            .iter()
+            .filter(|p| {
+                let b = self.part_bounds(p);
+                rect.contains(b.min) && rect.contains(b.max)
+            })
+            .map(|p| p.id)
+            .collect()
+    }
+
+    pub fn analyze(&self) -> Analysis {
+        analysis::analyze(self)
+    }
+
+    // ---------- editing ----------
+
+    fn register(&mut self, def: &Arc<PartDef>) {
+        self.defs.entry(def.id.clone()).or_insert_with(|| def.clone());
+    }
+
+    pub fn add_part(&mut self, def: &Arc<PartDef>, transform: Pose) -> PartId {
+        self.register(def);
+        let id = self.next_id;
+        self.next_id += 1;
+        self.parts.push(PlacedPart { id, def: def.id.clone(), transform });
+        id
+    }
+
+    /// Add `def` with its end `via` mated to the world pose `target`.
+    pub fn attach_part(&mut self, def: &Arc<PartDef>, via: usize, target: Pose) -> PartId {
+        let t = Pose::mating_transform(def.ends[via.min(def.ends.len() - 1)], target);
+        self.add_part(def, t)
+    }
+
+    /// Re-attach an existing part to `target` through another of its ends.
+    pub fn reattach(&mut self, id: PartId, via: usize, target: Pose) {
+        let Some(idx) = self.parts.iter().position(|p| p.id == id) else { return };
+        let def = self.defs[&self.parts[idx].def].clone();
+        self.parts[idx].transform = Pose::mating_transform(def.ends[via % def.ends.len()], target);
+    }
+
+    /// Swap a placed part for another definition, keeping the joint at `keep_end`.
+    pub fn replace_def(&mut self, id: PartId, def: &Arc<PartDef>, keep_end: usize) {
+        let Some(target) = self.world_end(id, keep_end).map(|e| e.reversed()) else { return };
+        self.register(def);
+        if let Some(p) = self.parts.iter_mut().find(|p| p.id == id) {
+            p.def = def.id.clone();
+            p.transform = Pose::mating_transform(def.ends[keep_end.min(def.ends.len() - 1)], target);
+        }
+        self.prune_defs();
+    }
+
+    pub fn remove(&mut self, ids: &[PartId]) {
+        self.parts.retain(|p| !ids.contains(&p.id));
+        self.prune_defs();
+    }
+
+    pub fn clear(&mut self) {
+        self.parts.clear();
+        self.defs.clear();
+    }
+
+    fn prune_defs(&mut self) {
+        let used: std::collections::HashSet<&String> = self.parts.iter().map(|p| &p.def).collect();
+        self.defs.retain(|k, _| used.contains(k));
+    }
+
+    pub fn translate(&mut self, ids: &[PartId], delta: Vec2) {
+        for p in self.parts.iter_mut().filter(|p| ids.contains(&p.id)) {
+            p.transform.pos = p.transform.pos + delta;
+        }
+    }
+
+    pub fn rotate(&mut self, ids: &[PartId], pivot: Vec2, angle: f64) {
+        for p in self.parts.iter_mut().filter(|p| ids.contains(&p.id)) {
+            p.transform = p.transform.rotated_about(pivot, angle);
+        }
+    }
+
+    /// Apply a rigid motion to a group of parts.
+    pub fn transform_group(&mut self, ids: &[PartId], motion: Pose) {
+        for p in self.parts.iter_mut().filter(|p| ids.contains(&p.id)) {
+            p.transform = motion.compose(&p.transform);
+        }
+    }
+
+    /// Find the best snap for a group being moved: one of its free ends close to
+    /// a free end outside the group, roughly facing it. Returns the rigid motion
+    /// that makes them join exactly.
+    pub fn find_snap(&self, ids: &[PartId], radius: f64, max_angle: f64) -> Option<Pose> {
+        let analysis = self.analyze();
+        let free: Vec<&(EndRef, Pose)> = analysis.open.iter().collect();
+        let (inside, outside): (Vec<_>, Vec<_>) = free.into_iter().partition(|(r, _)| ids.contains(&r.part));
+        let mut best: Option<(f64, Pose)> = None;
+        for (_, g) in &inside {
+            for (_, o) in &outside {
+                let d = g.pos.distance(o.pos);
+                if d <= radius && geom::angle_diff(g.heading, o.heading + std::f64::consts::PI) <= max_angle {
+                    if best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, Pose::mating_transform(*g, *o)));
+                    }
+                }
+            }
+        }
+        best.map(|(_, m)| m)
+    }
+
+    /// Snap a group in place if a free end is close enough. Returns true if it snapped.
+    pub fn snap(&mut self, ids: &[PartId], radius: f64, max_angle: f64) -> bool {
+        match self.find_snap(ids, radius, max_angle) {
+            Some(m) => {
+                self.transform_group(ids, m);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Centre the whole layout on the table.
+    pub fn center_on_table(&mut self) {
+        let b = self.bounds();
+        if b.is_empty() {
+            return;
+        }
+        let delta = self.table.bounds().center() - b.center();
+        let ids: Vec<PartId> = self.parts.iter().map(|p| p.id).collect();
+        self.translate(&ids, delta);
+    }
+}
+
+#[cfg(test)]
+mod tests;
