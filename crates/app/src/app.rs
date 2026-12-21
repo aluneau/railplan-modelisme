@@ -123,6 +123,7 @@ pub struct RailApp {
     flex_tool: bool,
     flex_from: Option<EndRef>,
     context_world: Option<Vec2>,
+    show_order: bool,
 }
 
 impl RailApp {
@@ -180,6 +181,7 @@ impl RailApp {
             flex_tool: false,
             flex_from: None,
             context_world: None,
+            show_order: false,
         };
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
@@ -1119,6 +1121,13 @@ impl RailApp {
                     plural(a.item_count()),
                     a.track_length / 1000.0
                 )));
+                if ui
+                    .button("Commander…")
+                    .on_hover_text("Liens de recherche par article, demande pour un assistant IA")
+                    .clicked()
+                {
+                    self.show_order = true;
+                }
                 if ui.small_button("Copier la liste").clicked() {
                     let t = self.bom_text();
                     ui.ctx().copy_text(t);
@@ -1708,6 +1717,7 @@ impl eframe::App for RailApp {
         });
 
         self.help_window(&ctx);
+        self.order_window(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1717,6 +1727,7 @@ impl eframe::App for RailApp {
 
 mod flex_tool;
 mod operate;
+mod order;
 mod relief;
 #[cfg(test)]
 mod ui_tests;
