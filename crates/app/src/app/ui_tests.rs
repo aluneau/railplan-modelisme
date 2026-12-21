@@ -333,3 +333,129 @@ fn every_bundled_catalogue_can_be_browsed_and_built_with() {
     }
     assert!(used > 200, "{used} catalogues exercised");
 }
+
+// ---------------------------------------------------------------- operating mode
+
+fn click_canvas(h: &mut Harness<'_, RailApp>, pos: Pos2) {
+    h.hover_at(pos);
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(1);
+}
+
+fn operate(h: &mut Harness<'_, RailApp>, t: Template) {
+    h.state_mut().apply_template(t);
+    h.run_steps(3);
+    h.get_by_label("▶ Exploiter").click();
+    h.run_steps(3);
+    assert_eq!(h.state().mode, Mode::Operate);
+}
+
+/// Screen point on the first segment of a part.
+fn on_part(h: &Harness<'_, RailApp>, id: PartId, along: f64) -> Pos2 {
+    let app = h.state();
+    let p = app.layout.part(id).unwrap();
+    app.cam.to_screen(app.layout.world_segments(p)[0].point_at(along))
+}
+
+#[test]
+fn place_a_train_set_its_speed_and_run_it() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.get_by_label_contains("Ajouter un train").click();
+    h.run_steps(2);
+    assert_eq!(h.state().tool, Tool::PlaceTrain);
+    let id = h.state().layout.parts[3].id;
+    let at = on_part(&h, id, 50.0);
+    click_canvas(&mut h, at);
+    assert_eq!(h.state().sim.trains.len(), 1, "a train was placed");
+    assert_eq!(h.state().tool, Tool::Drive);
+    // throttle with the keyboard, then start
+    for _ in 0..6 {
+        press(&mut h, Key::ArrowUp);
+    }
+    let t = &h.state().sim.trains[0];
+    assert!((t.kmh(t.set_speed) - 60.0).abs() < 1e-6);
+    press(&mut h, Key::Space);
+    assert!(h.state().playing);
+    h.run_steps(120);
+    let t = &h.state().sim.trains[0];
+    assert!(t.odometer > 50.0, "the train moved: {}", t.odometer);
+    screenshot(&mut h, "20_operate");
+    // R turns it round (the head goes to the other end), ⌫ removes it
+    let net = h.state_mut().network().clone();
+    let t = &h.state().sim.trains[0];
+    let (head, len) = (t.point_behind(&net, 0.0).unwrap().0, t.length());
+    press(&mut h, Key::R);
+    let new_head = h.state().sim.trains[0].point_behind(&net, 0.0).unwrap().0;
+    assert!(new_head.distance(head) > len * 0.7, "head moved to the other end");
+    press(&mut h, Key::Backspace);
+    assert!(h.state().sim.trains.is_empty());
+    // back to building stops the clock
+    h.get_by_label("✏ Construire").click();
+    h.run_steps(2);
+    assert!(!h.state().playing);
+}
+
+#[test]
+fn clicking_a_turnout_throws_it() {
+    let mut h = harness();
+    operate(&mut h, Template::OvalWithPassingLoop);
+    let net = h.state_mut().network().clone();
+    let id = *net.nodes.iter().find(|(_, n)| n.positions > 1).unwrap().0;
+    assert_eq!(h.state().sim.position(id), 0);
+    let at = on_part(&h, id, 60.0);
+    click_canvas(&mut h, at);
+    assert_eq!(h.state().sim.position(id), 1);
+    click_canvas(&mut h, at);
+    assert_eq!(h.state().sim.position(id), 0);
+}
+
+#[test]
+fn signals_are_placed_on_the_side_clicked_and_removed_again() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.get_by_label("Poser / retirer des signaux").click();
+    h.run_steps(2);
+    let a = h.state_mut().analysis().clone();
+    let (ea, _, at) = a.joints[4];
+    let heading = h.state().layout.world_end(ea.part, ea.end).unwrap().heading;
+    // a little way back into part `ea`
+    let w = at - Vec2::from_angle(heading) * 12.0;
+    let pos = h.state().cam.to_screen(w);
+    click_canvas(&mut h, pos);
+    let sigs = h.state().layout.signals.clone();
+    assert_eq!(sigs.len(), 1);
+    assert_eq!((sigs[0].part, sigs[0].end), (ea.part, ea.end));
+    assert!(h.state().history.can_undo(), "placing a signal can be undone");
+    // click the signal itself to take it away
+    let (foot, _) = model::sim::signal_marker(&h.state().layout, &sigs[0]).unwrap();
+    let pos = h.state().cam.to_screen(foot);
+    click_canvas(&mut h, pos);
+    assert!(h.state().layout.signals.is_empty());
+}
+
+#[test]
+fn trains_stop_at_a_closed_signal() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().demo_trains();
+    h.run_steps(2);
+    for s in &mut h.state_mut().layout.signals {
+        s.closed = true;
+    }
+    h.state_mut().time_factor = 4.0;
+    h.run_steps(900);
+    let app = h.state();
+    assert!(app.sim.trains.iter().all(|t| t.speed == 0.0), "everyone waits at a red signal");
+    assert!(app.sim.trains.iter().all(|t| t.status == model::sim::Status::AtSignal));
+    screenshot(&mut h, "21_closed_signals");
+}

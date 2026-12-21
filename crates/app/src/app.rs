@@ -11,8 +11,11 @@ use egui::{
     Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2 as UVec2,
 };
 use geom::{Bounds, Pose, Vec2};
+use model::network::Network;
+use model::sim::Sim;
 use model::templates::{self, Template};
 use model::{Analysis, EndRef, History, Layout, PartId};
+use operate::{Mode, Tool};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -78,6 +81,17 @@ pub struct RailApp {
     toast: Option<(String, f64, ToastKind)>,
     show_help: bool,
     pointer_world: Option<Vec2>,
+
+    // operating mode
+    mode: Mode,
+    tool: Tool,
+    sim: Sim,
+    net: Network,
+    net_rev: u64,
+    playing: bool,
+    time_factor: f64,
+    new_train_cars: usize,
+    selected_train: Option<u32>,
 }
 
 impl RailApp {
@@ -119,6 +133,15 @@ impl RailApp {
             toast: None,
             show_help: false,
             pointer_world: None,
+            mode: Mode::Build,
+            tool: Tool::Drive,
+            sim: Sim::default(),
+            net: Network::default(),
+            net_rev: u64::MAX,
+            playing: false,
+            time_factor: 1.0,
+            new_train_cars: 3,
+            selected_train: None,
         };
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
@@ -150,6 +173,7 @@ impl RailApp {
                 }
                 "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
                 "help" => self.show_help = true,
+                "trains" => self.demo_trains(),
                 s if s.starts_with("open:") => self.open_path(std::path::Path::new(&s[5..])),
                 _ => {}
             }
@@ -564,6 +588,13 @@ impl RailApp {
             return;
         }
         let none = Modifiers::NONE;
+        if self.mode == Mode::Operate {
+            self.operate_shortcuts(ctx);
+            if take(none, Key::Questionmark) || take(none, Key::H) {
+                self.show_help = !self.show_help;
+            }
+            return;
+        }
         if take(none, Key::Tab) {
             self.cycle_orientation();
         }
@@ -642,6 +673,15 @@ impl RailApp {
                 self.export(false);
             }
             ui.separator();
+            for (m, label, tip) in [
+                (Mode::Build, "✏ Construire", "Poser et modifier la voie"),
+                (Mode::Operate, "▶ Exploiter", "Faire rouler des trains, manœuvrer aiguillages et signaux"),
+            ] {
+                if ui.selectable_label(self.mode == m, bold(label)).on_hover_text(tip).clicked() && self.mode != m {
+                    self.set_mode(m);
+                }
+            }
+            ui.separator();
             ui.menu_button("Modèles ▾", |ui| {
                 ui.set_min_width(300.0);
                 for t in Template::ALL {
@@ -684,7 +724,10 @@ impl RailApp {
         let pal = self.pal;
         let empty = self.layout.parts.is_empty();
         ui.horizontal_centered(|ui| {
-            let hint = if self.active_end.is_some() {
+            let operate_hint = (self.mode == Mode::Operate).then(|| self.operate_status());
+            let hint = if let Some(h) = &operate_hint {
+                h.as_str()
+            } else if self.active_end.is_some() {
                 "Cliquez une pièce du catalogue — ou S droite · C courbe · G/D aiguillage · Tab : changer le sens · ⌫ : retirer"
             } else if empty {
                 "Choisissez un modèle, ou cliquez une pièce du catalogue pour commencer"
@@ -1143,6 +1186,13 @@ impl RailApp {
             render::draw_part(&painter, &self.cam, def, &p.transform, &look, &pal);
         }
 
+        for s in &self.layout.signals {
+            if let Some((p, dir)) = model::sim::signal_marker(&self.layout, s) {
+                let aspect = if s.closed { model::sim::Aspect::Stop } else { model::sim::Aspect::Clear };
+                self.draw_signal(&painter, p, dir, aspect, false, 0.8);
+            }
+        }
+
         // ghost preview of the catalogue card under the mouse
         if let (Some(def), Some(e)) = (&self.hovered_card, self.active_end)
             && let Some(target) = self.layout.world_end(e.part, e.end)
@@ -1400,6 +1450,13 @@ impl RailApp {
                         ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
                         ("⇧ + glisser", "Sélection rectangle"),
                         ("Pincer / ⌘ molette", "Zoom"),
+                        ("", ""),
+                        ("Mode Exploiter", ""),
+                        ("Espace", "Marche / pause des trains"),
+                        ("↑ / ↓", "Vitesse du train sélectionné (±10 km/h)"),
+                        ("R", "Inverser le train sélectionné"),
+                        ("⌫", "Retirer le train sélectionné"),
+                        ("Clic", "Basculer un aiguillage, fermer/ouvrir un signal"),
                     ];
                     for (k, v) in rows {
                         ui.label(RichText::new(k).monospace().strong());
@@ -1465,13 +1522,22 @@ impl eframe::App for RailApp {
             .default_size(300.0)
             .size_range(240.0..=460.0)
             .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 6)))
-            .show(ui, |ui| self.catalog_panel(ui));
+            .show(ui, |ui| match self.mode {
+                Mode::Build => self.catalog_panel(ui),
+                Mode::Operate => {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.operate_panel(ui));
+                }
+            });
         egui::Panel::right("inspector")
             .default_size(290.0)
             .size_range(240.0..=420.0)
             .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(14, 6)))
             .show(ui, |ui| self.inspector(ui));
-        egui::CentralPanel::no_frame().show(ui, |ui| self.canvas(ui));
+        self.tick(&ctx);
+        egui::CentralPanel::no_frame().show(ui, |ui| match self.mode {
+            Mode::Build => self.canvas(ui),
+            Mode::Operate => self.operate_canvas(ui),
+        });
 
         self.help_window(&ctx);
     }
@@ -1481,5 +1547,6 @@ impl eframe::App for RailApp {
     }
 }
 
+mod operate;
 #[cfg(test)]
 mod ui_tests;

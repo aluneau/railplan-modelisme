@@ -3,6 +3,8 @@
 
 mod analysis;
 mod history;
+pub mod network;
+pub mod sim;
 pub mod templates;
 pub mod xtc;
 
@@ -56,6 +58,17 @@ impl Table {
     }
 }
 
+/// A lineside signal at one end of a part. It protects the track beyond that
+/// end, for trains leaving the part through it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Signal {
+    pub part: PartId,
+    pub end: usize,
+    /// Held at danger by the operator.
+    #[serde(default)]
+    pub closed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub format: u32,
@@ -64,6 +77,8 @@ pub struct Layout {
     pub parts: Vec<PlacedPart>,
     /// Definitions of every part used, so a file opens even without its catalogue.
     pub defs: BTreeMap<String, Arc<PartDef>>,
+    #[serde(default)]
+    pub signals: Vec<Signal>,
     next_id: PartId,
 }
 
@@ -75,6 +90,7 @@ impl Default for Layout {
             table: Table::default(),
             parts: Vec::new(),
             defs: BTreeMap::new(),
+            signals: Vec::new(),
             next_id: 1,
         }
     }
@@ -113,6 +129,7 @@ impl Layout {
         }
         l.next_id = l.parts.iter().map(|p| p.id + 1).max().unwrap_or(1).max(l.next_id);
         l.parts.retain(|p| l.defs.contains_key(&p.def));
+        l.prune_signals();
         Ok(l)
     }
 
@@ -227,11 +244,34 @@ impl Layout {
     pub fn remove(&mut self, ids: &[PartId]) {
         self.parts.retain(|p| !ids.contains(&p.id));
         self.prune_defs();
+        self.prune_signals();
+    }
+
+    /// Drop signals whose part is gone.
+    fn prune_signals(&mut self) {
+        let parts = &self.parts;
+        self.signals.retain(|s| parts.iter().any(|p| p.id == s.part));
+    }
+
+    pub fn signal_at(&self, part: PartId, end: usize) -> Option<&Signal> {
+        self.signals.iter().find(|s| s.part == part && s.end == end)
+    }
+
+    /// Add a signal, or remove the one already there. Returns true if added.
+    pub fn toggle_signal(&mut self, part: PartId, end: usize) -> bool {
+        if let Some(i) = self.signals.iter().position(|s| s.part == part && s.end == end) {
+            self.signals.remove(i);
+            false
+        } else {
+            self.signals.push(Signal { part, end, closed: false });
+            true
+        }
     }
 
     pub fn clear(&mut self) {
         self.parts.clear();
         self.defs.clear();
+        self.signals.clear();
     }
 
     fn prune_defs(&mut self) {

@@ -169,6 +169,31 @@ pub fn peek(path: &Path) -> Option<(String, Vec<String>, usize)> {
     Some((title, scales, count))
 }
 
+/// Scale ratio (87 for H0) for a scale name, to convert model speeds to scale km/h.
+pub fn scale_ratio(scale: &str) -> f64 {
+    let s = scale.to_ascii_uppercase().replace('0', "O");
+    let starts = |p: &str| s.starts_with(p);
+    if starts("HO") || s == "EM" || s == "P4" {
+        87.0
+    } else if s == "OO" {
+        76.2
+    } else if starts("TT") {
+        120.0
+    } else if starts("N") {
+        160.0
+    } else if starts("Z") {
+        220.0
+    } else if starts("S") {
+        64.0
+    } else if starts("O") {
+        43.5
+    } else if starts("G") || starts("F") || s == "A" || s == "B" {
+        22.5
+    } else {
+        87.0
+    }
+}
+
 /// Track gauge in mm for a scale name (used for drawing).
 pub fn gauge_mm(scale: &str) -> f64 {
     let s = scale.to_ascii_uppercase().replace('0', "O");

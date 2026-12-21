@@ -1,0 +1,678 @@
+//! Running trains on the layout.
+//!
+//! Trains follow the track network, take turnouts as they are set (and throw a
+//! turnout they trail through), stop at buffers and at signals showing danger,
+//! and keep their distance from the train ahead. Signals work as automatic
+//! block signals: a signal shows danger while the track up to the next signal
+//! is occupied, caution when the next signal shows danger, clear otherwise.
+
+use crate::network::{Network, Step};
+use crate::{EndRef, Layout, PartId, Signal};
+use geom::Vec2;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::f64::consts::FRAC_PI_2;
+
+/// Model acceleration and braking (mm/s²), for an H0 train: 0 → 80 km/h in about 4 s.
+const ACCEL: f64 = 65.0;
+const BRAKE: f64 = 110.0;
+/// Where a train stops before a red signal, a buffer or the train ahead (mm).
+const SIGNAL_MARGIN: f64 = 18.0;
+const BUFFER_MARGIN: f64 = 4.0;
+const TRAIN_MARGIN: f64 = 40.0;
+/// How far a train looks ahead (mm), and how far a block is followed.
+const HORIZON: f64 = 4000.0;
+const BLOCK_STEPS: usize = 400;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aspect {
+    Clear,
+    Caution,
+    Stop,
+}
+
+impl Aspect {
+    pub fn label_fr(self) -> &'static str {
+        match self {
+            Aspect::Clear => "voie libre",
+            Aspect::Caution => "avertissement",
+            Aspect::Stop => "arrêt",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Running,
+    /// Speed set to zero by the driver.
+    Stopped,
+    /// Waiting at a red signal.
+    AtSignal,
+    /// At a buffer or the end of the track.
+    AtBuffer,
+    /// Waiting behind another train.
+    Blocked,
+}
+
+impl Status {
+    pub fn label_fr(self) -> &'static str {
+        match self {
+            Status::Running => "en marche",
+            Status::Stopped => "à l'arrêt",
+            Status::AtSignal => "arrêté au signal",
+            Status::AtBuffer => "en bout de voie",
+            Status::Blocked => "attend le train qui précède",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Train {
+    pub id: u32,
+    pub name: String,
+    pub color: [u8; 3],
+    pub cars: usize,
+    /// Length of the locomotive and of each car (mm).
+    pub loco_length: f64,
+    pub car_length: f64,
+    pub gauge: f64,
+    /// Scale ratio (87 for H0), for speeds in scale km/h.
+    pub ratio: f64,
+    /// Speed asked by the driver and actual speed (model mm/s).
+    pub set_speed: f64,
+    pub speed: f64,
+    /// Steps covered by the train, head first. The head is `head_s` into the first one.
+    pub trail: VecDeque<Step>,
+    pub head_s: f64,
+    pub status: Status,
+    /// Distance run since placed (mm).
+    pub odometer: f64,
+}
+
+impl Train {
+    pub fn length(&self) -> f64 {
+        self.loco_length + self.cars as f64 * self.car_length + self.cars as f64 * self.coupling()
+    }
+    fn coupling(&self) -> f64 {
+        self.gauge * 0.35
+    }
+    pub fn kmh(&self, model_mm_s: f64) -> f64 {
+        model_mm_s * self.ratio * 3.6 / 1000.0
+    }
+    pub fn mm_s(&self, kmh: f64) -> f64 {
+        kmh * 1000.0 / 3.6 / self.ratio
+    }
+    pub fn speed_kmh(&self) -> f64 {
+        self.kmh(self.speed)
+    }
+
+    /// World position and direction of travel at `d` mm behind the head.
+    pub fn point_behind(&self, net: &Network, d: f64) -> Option<(Vec2, Vec2)> {
+        let mut left = d;
+        for (i, &st) in self.trail.iter().enumerate() {
+            let avail = if i == 0 { self.head_s } else { net.length(st) };
+            if left <= avail || i + 1 == self.trail.len() {
+                let s = (avail - left).max(0.0);
+                let node = net.nodes.get(&st.part)?;
+                return Some(node.point_at(st.path, st.forward, s));
+            }
+            left -= avail;
+        }
+        None
+    }
+
+    /// Each vehicle as (front point, rear point, is locomotive).
+    pub fn vehicles(&self, net: &Network) -> Vec<(Vec2, Vec2, bool)> {
+        let mut out = Vec::new();
+        let mut d = 0.0;
+        for k in 0..=self.cars {
+            let len = if k == 0 { self.loco_length } else { self.car_length };
+            if let (Some((a, _)), Some((b, _))) = (self.point_behind(net, d), self.point_behind(net, d + len)) {
+                out.push((a, b, k == 0));
+            }
+            d += len + self.coupling();
+        }
+        out
+    }
+
+    /// Covered length: from the head back to the far end of the last step.
+    fn covered(&self, net: &Network) -> f64 {
+        self.head_s + self.trail.iter().skip(1).map(|&s| net.length(s)).sum::<f64>()
+    }
+
+    /// Drop steps the tail has left.
+    fn trim(&mut self, net: &Network) {
+        let len = self.length();
+        let mut total = self.covered(net);
+        while self.trail.len() > 1 {
+            let back = net.length(*self.trail.back().unwrap());
+            if total - back >= len {
+                total -= back;
+                self.trail.pop_back();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Turn the train round: the tail becomes the head.
+    pub fn reverse(&mut self, net: &Network) {
+        let back = *self.trail.back().unwrap();
+        let back_len = net.length(back);
+        // distance of the tail into the last step, in the direction of travel
+        let tail_s = if self.trail.len() == 1 {
+            (self.head_s - self.length()).max(0.0)
+        } else {
+            (self.covered(net) - self.length()).max(0.0)
+        };
+        self.trail = self.trail.iter().rev().map(|s| s.reversed()).collect();
+        self.head_s = (back_len - tail_s).max(0.0);
+        self.speed = 0.0;
+        self.trim(net);
+    }
+
+    /// Parts under the train.
+    pub fn parts(&self) -> impl Iterator<Item = PartId> + '_ {
+        self.trail.iter().map(|s| s.part)
+    }
+}
+
+const COLORS: [[u8; 3]; 6] =
+    [[200, 40, 40], [37, 99, 235], [22, 140, 80], [230, 140, 20], [130, 60, 190], [40, 40, 48]];
+const NAMES: [&str; 6] = ["Rouge", "Bleu", "Vert", "Orange", "Violet", "Noir"];
+
+/// Everything that moves: trains, turnout positions, signal aspects.
+#[derive(Debug, Clone, Default)]
+pub struct Sim {
+    pub trains: Vec<Train>,
+    /// Route set on each turnout (0 when absent).
+    pub positions: HashMap<PartId, usize>,
+    /// Current aspect of each signal, by the end it stands at.
+    pub aspects: HashMap<EndRef, Aspect>,
+    next_id: u32,
+}
+
+impl Sim {
+    pub fn position(&self, part: PartId) -> usize {
+        self.positions.get(&part).copied().unwrap_or(0)
+    }
+
+    /// Throw a turnout to its next position. Refused while a train stands on it.
+    pub fn throw(&mut self, net: &Network, part: PartId) -> Result<usize, &'static str> {
+        let n = net.nodes.get(&part).map_or(1, |n| n.positions);
+        if n < 2 {
+            return Err("cette pièce n'est pas un aiguillage");
+        }
+        if self.trains.iter().any(|t| t.parts().any(|p| p == part)) {
+            return Err("un train est sur l'aiguillage");
+        }
+        let next = (self.position(part) + 1) % n;
+        self.positions.insert(part, next);
+        Ok(next)
+    }
+
+    /// Put a train with `cars` cars on the track nearest `at`, heading the way the track was laid.
+    pub fn place(&mut self, net: &Network, at: Vec2, cars: usize) -> Result<u32, &'static str> {
+        let (step, s) = net.locate(at, 25.0).ok_or("cliquez sur une voie")?;
+        let node = &net.nodes[&step.part];
+        self.next_id += 1;
+        let k = (self.next_id as usize - 1) % COLORS.len();
+        let gauge = node.gauge;
+        let mut train = Train {
+            id: self.next_id,
+            name: format!("Train {}", NAMES[k]),
+            color: COLORS[k],
+            cars,
+            loco_length: gauge * 11.0,
+            car_length: gauge * 10.0,
+            gauge,
+            ratio: catalog::scale_ratio(&node.def.scale),
+            set_speed: 0.0,
+            speed: 0.0,
+            trail: VecDeque::from([step.reversed()]),
+            head_s: net.length(step) - s,
+            status: Status::Stopped,
+            odometer: 0.0,
+        };
+        // lay the train out behind the clicked point, then face it forward
+        let len = train.length();
+        let positions = self.positions.clone();
+        advance(&mut train, net, &mut self.positions, len);
+        self.positions = positions;
+        train.reverse(net);
+        let mine: HashSet<PartId> = train.parts().collect();
+        if self.trains.iter().any(|t| t.parts().any(|p| mine.contains(&p))) {
+            self.next_id -= 1;
+            return Err("il y a déjà un train à cet endroit");
+        }
+        // turnouts under the train are set the way it stands
+        for st in &train.trail {
+            if net.nodes[&st.part].positions > 1 {
+                self.positions.insert(st.part, net.path(*st).unwrap().route);
+            }
+        }
+        self.trains.push(train);
+        Ok(self.next_id)
+    }
+
+    pub fn train_mut(&mut self, id: u32) -> Option<&mut Train> {
+        self.trains.iter_mut().find(|t| t.id == id)
+    }
+
+    pub fn remove(&mut self, id: u32) {
+        self.trains.retain(|t| t.id != id);
+    }
+
+    /// Forget trains and turnout positions that no longer match the track.
+    pub fn sync(&mut self, net: &Network) {
+        self.trains.retain(|t| t.trail.iter().all(|s| net.path(*s).is_some()));
+        self.positions.retain(|p, r| net.nodes.get(p).is_some_and(|n| *r < n.positions));
+    }
+
+    fn occupancy(&self) -> HashMap<PartId, Vec<u32>> {
+        let mut occ: HashMap<PartId, Vec<u32>> = HashMap::new();
+        for t in &self.trains {
+            for p in t.parts() {
+                occ.entry(p).or_default().push(t.id);
+            }
+        }
+        occ
+    }
+
+    /// Recompute signal aspects from occupancy and turnout positions.
+    pub fn update_signals(&mut self, net: &Network, signals: &[Signal]) {
+        let occ = self.occupancy();
+        let at: HashMap<EndRef, &Signal> = signals.iter().map(|s| (EndRef { part: s.part, end: s.end }, s)).collect();
+        let pos = |p: PartId| self.position(p);
+        // first pass: danger or not, and which signal comes next
+        let mut first: HashMap<EndRef, (bool, Option<EndRef>)> = HashMap::new();
+        for (&here, sig) in &at {
+            let mut red = sig.closed;
+            let mut next_sig = None;
+            match net.links.get(&here).and_then(|&into| net.enter(into, &pos)) {
+                None => red = true,
+                Some((mut step, _)) => {
+                    for _ in 0..BLOCK_STEPS {
+                        if occ.contains_key(&step.part) {
+                            red = true;
+                            break;
+                        }
+                        let Some(exit) = net.exit(step) else { break };
+                        if at.contains_key(&exit) {
+                            next_sig = Some(exit);
+                            break;
+                        }
+                        match net.next(step, &pos) {
+                            Some((s, _)) => step = s,
+                            None => break,
+                        }
+                    }
+                }
+            }
+            first.insert(here, (red, next_sig));
+        }
+        self.aspects = first
+            .iter()
+            .map(|(&e, &(red, next))| {
+                let a = if red {
+                    Aspect::Stop
+                } else if next.is_some_and(|n| first.get(&n).is_some_and(|f| f.0)) {
+                    Aspect::Caution
+                } else {
+                    Aspect::Clear
+                };
+                (e, a)
+            })
+            .collect();
+    }
+
+    pub fn aspect(&self, part: PartId, end: usize) -> Aspect {
+        self.aspects.get(&EndRef { part, end }).copied().unwrap_or(Aspect::Clear)
+    }
+
+    /// Advance the simulation by `dt` seconds.
+    pub fn step(&mut self, net: &Network, signals: &[Signal], dt: f64) {
+        self.update_signals(net, signals);
+        let occ = self.occupancy();
+        for i in 0..self.trains.len() {
+            let (limit, why) = look_ahead(&self.trains[i], net, &self.positions, &self.aspects, &occ);
+            let t = &mut self.trains[i];
+            let cap = (2.0 * BRAKE * limit.max(0.0)).sqrt();
+            let target = t.set_speed.min(cap);
+            t.speed = if t.speed < target {
+                (t.speed + ACCEL * dt).min(target)
+            } else {
+                (t.speed - 2.5 * BRAKE * dt).max(target)
+            };
+            if limit <= 0.5 {
+                t.speed = 0.0;
+            }
+            let dist = (t.speed * dt).min(limit.max(0.0));
+            let mut positions = std::mem::take(&mut self.positions);
+            let run = advance(t, net, &mut positions, dist);
+            self.positions = positions;
+            t.odometer += run;
+            t.status = if t.set_speed <= 0.0 {
+                Status::Stopped
+            } else if t.speed < 1.0 && limit < 60.0 {
+                why
+            } else {
+                Status::Running
+            };
+        }
+    }
+}
+
+/// Move the head forward by `dist` (mm). Throws turnouts trailed through.
+/// Returns the distance actually run (less at the end of the track).
+fn advance(t: &mut Train, net: &Network, positions: &mut HashMap<PartId, usize>, dist: f64) -> f64 {
+    let start = t.head_s;
+    let mut run = 0.0;
+    t.head_s += dist;
+    loop {
+        let front = t.trail[0];
+        let len = net.length(front);
+        if t.head_s <= len {
+            break;
+        }
+        let pos = |p: PartId| positions.get(&p).copied().unwrap_or(0);
+        match net.next(front, &pos) {
+            Some((st, thrown)) => {
+                if let Some(r) = thrown {
+                    positions.insert(st.part, r);
+                }
+                t.head_s -= len;
+                run += len;
+                t.trail.push_front(st);
+            }
+            None => {
+                t.head_s = len;
+                break;
+            }
+        }
+    }
+    run += t.head_s - start;
+    t.trim(net);
+    run.max(0.0)
+}
+
+/// Distance the train may still run, and why it must stop there.
+fn look_ahead(
+    t: &Train,
+    net: &Network,
+    positions: &HashMap<PartId, usize>,
+    aspects: &HashMap<EndRef, Aspect>,
+    occ: &HashMap<PartId, Vec<u32>>,
+) -> (f64, Status) {
+    let pos = |p: PartId| positions.get(&p).copied().unwrap_or(0);
+    let mut step = t.trail[0];
+    let mut d = net.length(step) - t.head_s;
+    let mut seen = 0;
+    while d < HORIZON && seen < BLOCK_STEPS {
+        seen += 1;
+        let Some(exit) = net.exit(step) else { return (d - BUFFER_MARGIN, Status::AtBuffer) };
+        if aspects.get(&exit) == Some(&Aspect::Stop) {
+            return (d - SIGNAL_MARGIN, Status::AtSignal);
+        }
+        let Some((next, _)) = net.next(step, &pos) else { return (d - BUFFER_MARGIN, Status::AtBuffer) };
+        if occ.get(&next.part).is_some_and(|ids| ids.iter().any(|&id| id != t.id)) {
+            return (d - TRAIN_MARGIN, Status::Blocked);
+        }
+        d += net.length(next);
+        step = next;
+    }
+    (f64::INFINITY, Status::Running)
+}
+
+/// Where to draw a signal: the foot of its post beside the track, and the
+/// direction of travel it faces.
+pub fn signal_marker(layout: &Layout, sig: &Signal) -> Option<(Vec2, Vec2)> {
+    let end = layout.world_end(sig.part, sig.end)?;
+    let gauge = catalog::gauge_mm(&layout.def_of(layout.part(sig.part)?).scale);
+    let dir = Vec2::from_angle(end.heading);
+    let right = Vec2::from_angle(end.heading - FRAC_PI_2);
+    Some((end.pos - dir * (gauge * 0.8) + right * (gauge * 1.9), dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::templates::{Template, build};
+    use catalog::{Catalog, PartDef};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn layout(t: Template) -> Layout {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/params/HO-Trix C-Track.xtp");
+        let cat = Catalog::load(&p).unwrap();
+        let mut l = Layout::default();
+        let find = |k: &str| -> Option<Arc<PartDef>> {
+            cat.parts.iter().find(|p| p.article.ends_with(k)).cloned().map(Arc::new)
+        };
+        build(&mut l, t, find).unwrap();
+        l
+    }
+
+    fn net(l: &Layout) -> Network {
+        Network::build(l, &l.analyze())
+    }
+
+    fn run(sim: &mut Sim, net: &Network, l: &Layout, secs: f64) {
+        for _ in 0..(secs * 50.0) as usize {
+            sim.step(net, &l.signals, 0.02);
+        }
+    }
+
+    fn on_track(l: &Layout) -> Vec2 {
+        let p = &l.parts[2];
+        l.world_segments(p)[0].point_at(10.0)
+    }
+
+    #[test]
+    fn every_part_has_a_way_through() {
+        let l = layout(Template::OvalWithPassingLoop);
+        let n = net(&l);
+        for (id, node) in &n.nodes {
+            assert!(!node.paths.is_empty(), "{id}");
+            let ways = if node.positions > 1 { node.positions } else { 1 };
+            assert_eq!(node.paths.len(), ways, "{}", node.def.description);
+        }
+    }
+
+    #[test]
+    fn a_train_runs_round_the_oval_at_its_speed() {
+        let l = layout(Template::Oval);
+        let n = net(&l);
+        let mut sim = Sim::default();
+        let id = sim.place(&n, on_track(&l), 3).unwrap();
+        let t = sim.train_mut(id).unwrap();
+        assert!((t.covered(&n) - t.length()).abs() < 1.0 || t.trail.len() > 1);
+        t.set_speed = t.mm_s(60.0);
+        let v = t.set_speed;
+        run(&mut sim, &n, &l, 60.0);
+        let t = &sim.trains[0];
+        assert_eq!(t.status, Status::Running);
+        assert!((t.speed - v).abs() < 1e-6);
+        // 60 s at 60 km/h scale, minus the run-up
+        let expect = v * 60.0 - v * v / (2.0 * ACCEL);
+        assert!((t.odometer - expect).abs() < v * 0.02, "{} vs {expect}", t.odometer); // one time step
+        // the train still covers exactly its length
+        assert!(t.covered(&n) >= t.length() - 1e-6);
+        assert!(t.covered(&n) - n.length(*t.trail.back().unwrap()) < t.length() + 1e-6);
+    }
+
+    #[test]
+    fn reversing_twice_puts_the_train_back() {
+        let l = layout(Template::Oval);
+        let n = net(&l);
+        let mut sim = Sim::default();
+        let id = sim.place(&n, on_track(&l), 2).unwrap();
+        let t = sim.train_mut(id).unwrap();
+        let head = t.point_behind(&n, 0.0).unwrap().0;
+        let tail = t.point_behind(&n, t.length()).unwrap().0;
+        t.reverse(&n);
+        assert!(t.point_behind(&n, 0.0).unwrap().0.distance(tail) < 1e-6);
+        t.reverse(&n);
+        assert!(t.point_behind(&n, 0.0).unwrap().0.distance(head) < 1e-6);
+    }
+
+    #[test]
+    fn trains_stop_at_the_buffer() {
+        let l = layout(Template::OvalWithSiding);
+        let n = net(&l);
+        // the bumper and the track just before it
+        let bumper = l.parts.iter().find(|p| l.def_of(p).ends.len() == 1).unwrap();
+        let joint = l.world_end(bumper.id, 0).unwrap();
+        let mut sim = Sim::default();
+        // place a short train on the siding, heading for the bumper
+        let at = joint.pos + Vec2::from_angle(joint.heading) * 150.0;
+        let id = sim.place(&n, at, 0).unwrap();
+        let t = sim.train_mut(id).unwrap();
+        let (_, dir) = t.point_behind(&n, 0.0).unwrap();
+        if dir.dot(Vec2::from_angle(joint.heading)) > 0.0 {
+            t.reverse(&n); // was heading away from the bumper
+        }
+        t.set_speed = t.mm_s(40.0);
+        run(&mut sim, &n, &l, 30.0);
+        let t = &sim.trains[0];
+        assert_eq!(t.status, Status::AtBuffer);
+        assert_eq!(t.speed, 0.0);
+        assert_eq!(t.trail[0].part, bumper.id);
+    }
+
+    #[test]
+    fn turnouts_send_trains_their_way_and_trailing_throws_them() {
+        let l = layout(Template::OvalWithPassingLoop);
+        let n = net(&l);
+        let turnouts: Vec<PartId> = n.nodes.iter().filter(|(_, n)| n.positions > 1).map(|(&id, _)| id).collect();
+        assert_eq!(turnouts.len(), 2);
+        for position in [0, 1] {
+            let mut sim = Sim::default();
+            let id = sim.place(&n, on_track(&l), 1).unwrap();
+            for &t in &turnouts {
+                sim.positions.insert(t, position);
+            }
+            sim.train_mut(id).unwrap().set_speed = 200.0;
+            let mut routes_taken = HashSet::new();
+            for _ in 0..3000 {
+                sim.step(&n, &[], 0.02);
+                let head = sim.trains[0].trail[0];
+                // from the second turnout on: the train no longer stands where it was put
+                if turnouts.contains(&head.part) && sim.trains[0].odometer > 1500.0 {
+                    routes_taken.insert(n.path(head).unwrap().route);
+                }
+            }
+            // facing the points: the set route; trailing: the turnout is thrown to let the train through
+            assert_eq!(routes_taken, HashSet::from([position]), "position {position}");
+            assert!(sim.trains[0].odometer > 5000.0);
+        }
+    }
+
+    #[test]
+    fn block_signals_keep_trains_apart() {
+        let mut l = layout(Template::Oval);
+        let ids: Vec<PartId> = l.parts.iter().map(|p| p.id).collect();
+        // four blocks: two trains need at least three to keep moving
+        let n0 = net(&l);
+        let exit_end = |id: PartId| n0.nodes[&id].paths[0].to.unwrap();
+        for k in [0, 5, 10, 15] {
+            l.toggle_signal(ids[k], exit_end(ids[k]));
+        }
+        let n = net(&l);
+        let mut sim = Sim::default();
+        let p1 = l.world_segments(l.part(ids[3]).unwrap())[0].point_at(20.0);
+        let p2 = l.world_segments(l.part(ids[13]).unwrap())[0].point_at(20.0);
+        let t1 = sim.place(&n, p1, 1).unwrap();
+        let t2 = sim.place(&n, p2, 1).unwrap();
+        for id in [t1, t2] {
+            let t = sim.train_mut(id).unwrap();
+            if !t.trail[0].forward {
+                t.reverse(&n);
+            }
+        }
+        sim.train_mut(t1).unwrap().set_speed = 300.0;
+        sim.train_mut(t2).unwrap().set_speed = 150.0;
+        let mut stops = 0;
+        for _ in 0..30_000 {
+            sim.step(&n, &l.signals, 0.02);
+            let occ = sim.occupancy();
+            assert!(occ.values().all(|v| v.len() == 1), "two trains on one part");
+            stops += sim.trains.iter().filter(|t| t.status == Status::AtSignal).count();
+            for t in &sim.trains {
+                assert_ne!(t.status, Status::AtBuffer);
+            }
+        }
+        assert!(stops > 0, "the fast train had to wait at a signal");
+        assert!(sim.trains.iter().all(|t| t.odometer > 10_000.0), "both trains kept moving");
+    }
+
+    #[test]
+    fn two_trains_and_two_blocks_wait_for_each_other() {
+        let mut l = layout(Template::Oval);
+        let ids: Vec<PartId> = l.parts.iter().map(|p| p.id).collect();
+        let n0 = net(&l);
+        for k in [0, 10] {
+            l.toggle_signal(ids[k], n0.nodes[&ids[k]].paths[0].to.unwrap());
+        }
+        let n = net(&l);
+        let mut sim = Sim::default();
+        for k in [3, 13] {
+            let id = sim.place(&n, l.world_segments(l.part(ids[k]).unwrap())[0].point_at(20.0), 1).unwrap();
+            let t = sim.train_mut(id).unwrap();
+            if !t.trail[0].forward {
+                t.reverse(&n);
+            }
+            t.set_speed = 200.0;
+        }
+        run(&mut sim, &n, &l, 30.0);
+        // as on a real railway: each train waits for the block the other occupies
+        assert!(sim.trains.iter().all(|t| t.status == Status::AtSignal));
+    }
+
+    #[test]
+    fn signal_aspects() {
+        let mut l = layout(Template::Oval);
+        let ids: Vec<PartId> = l.parts.iter().map(|p| p.id).collect();
+        let n0 = net(&l);
+        let to = |id: PartId| n0.nodes[&id].paths[0].to.unwrap();
+        let (s1, s2) = (ids[0], ids[10]);
+        l.toggle_signal(s1, to(s1));
+        l.toggle_signal(s2, to(s2));
+        let n = net(&l);
+        let mut sim = Sim::default();
+        sim.update_signals(&n, &l.signals);
+        assert_eq!(sim.aspect(s1, to(s1)), Aspect::Clear);
+        // a train in the block after s2 → s2 red, s1 (protecting the block before) caution
+        sim.place(&n, l.world_segments(l.part(ids[15]).unwrap())[0].point_at(30.0), 0).unwrap();
+        sim.update_signals(&n, &l.signals);
+        assert_eq!(sim.aspect(s2, to(s2)), Aspect::Stop);
+        assert_eq!(sim.aspect(s1, to(s1)), Aspect::Caution);
+        l.signals[0].closed = true;
+        sim.update_signals(&n, &l.signals);
+        assert_eq!(sim.aspect(s1, to(s1)), Aspect::Stop);
+    }
+
+    #[test]
+    fn throwing_a_turnout_under_a_train_is_refused() {
+        let l = layout(Template::OvalWithPassingLoop);
+        let n = net(&l);
+        let turnout = *n.nodes.iter().find(|(_, n)| n.positions > 1).unwrap().0;
+        let mut sim = Sim::default();
+        assert_eq!(sim.throw(&n, turnout), Ok(1));
+        assert_eq!(sim.throw(&n, turnout), Ok(0));
+        let at = l.world_segments(l.part(turnout).unwrap())[0].point_at(30.0);
+        sim.place(&n, at, 0).unwrap();
+        assert!(sim.throw(&n, turnout).is_err());
+    }
+
+    #[test]
+    fn signals_follow_their_part_and_vanish_with_it() {
+        let mut l = layout(Template::Oval);
+        let id = l.parts[0].id;
+        assert!(l.toggle_signal(id, 1));
+        assert!(signal_marker(&l, &l.signals[0]).is_some());
+        let json = l.to_json();
+        assert_eq!(Layout::from_json(&json).unwrap().signals.len(), 1);
+        l.remove(&[id]);
+        assert!(l.signals.is_empty());
+    }
+}

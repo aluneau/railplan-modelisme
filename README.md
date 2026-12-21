@@ -20,6 +20,9 @@ cargo run --release -p railplan
 - `⌘P` prints the layout at real size: a PDF with an overview page and only the A4 sheets that
   carry track (1 cm overlap, alignment crosses, a tick at every joint, a 10 cm bar to check the scale).
   Print at 100 %.
+- **▶ Exploiter** switches to operating mode: add trains (click on the track), set their speed in
+  scale km/h, throw turnouts by clicking them, place automatic block signals on joints (red: block
+  occupied, yellow: next signal red; click a signal to hold it at red). Space starts/pauses.
 - `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,
   flex track, Cornu/Bézier track; easements are approximated. Turntables and scenery are skipped.
 
