@@ -17,6 +17,11 @@ cargo run --release -p railplan
   turnout, `Tab` flip the last part, `⌫` remove it. Click any **orange** end to continue from there.
 - Drag a part to move it: it snaps onto nearby ends. Red rings show imperfect joints.
 - The right panel checks the circuit and lists the parts to buy. `⌘E` exports a 1:1 SVG plan.
+- `⌘P` prints the layout at real size: a PDF with an overview page and only the A4 sheets that
+  carry track (1 cm overlap, alignment crosses, a tick at every joint, a 10 cm bar to check the scale).
+  Print at 100 %.
+- `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,
+  flex track, Cornu/Bézier track; easements are approximated. Turntables and scenery are skipped.
 
 ## Develop
 

@@ -2659,6 +2659,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "encoding_rs",
  "geom",
  "model",
  "rfd",

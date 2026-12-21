@@ -5,6 +5,7 @@ mod camera;
 mod export;
 mod fonts;
 mod library;
+mod pdf;
 mod render;
 mod theme;
 

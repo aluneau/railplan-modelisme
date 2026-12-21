@@ -467,21 +467,34 @@ impl RailApp {
         }
     }
 
-    fn export_svg(&mut self) {
+    /// Export the plan: PDF to print at real size on A4 sheets, or a 1:1 SVG.
+    fn export(&mut self, pdf: bool) {
         if self.layout.parts.is_empty() {
             self.notify("Rien à exporter : le réseau est vide", ToastKind::Info);
             return;
         }
-        let name = format!("{}.svg", self.layout.name);
-        let mut d = rfd::FileDialog::new().add_filter("Image SVG", &["svg"]).set_file_name(name);
+        let ext = if pdf { "pdf" } else { "svg" };
+        let mut d = rfd::FileDialog::new().set_file_name(format!("{}.{ext}", self.layout.name));
+        d = if pdf {
+            d.add_filter("PDF à imprimer (A4, taille réelle)", &["pdf"]).add_filter("Image SVG 1:1", &["svg"])
+        } else {
+            d.add_filter("Image SVG 1:1", &["svg"]).add_filter("PDF à imprimer (A4, taille réelle)", &["pdf"])
+        };
         if let Some(dir) = &self.settings.last_dir {
             d = d.set_directory(dir);
         }
         let Some(path) = d.save_file() else { return };
+        let as_pdf = path.extension().map_or(pdf, |e| e.eq_ignore_ascii_case("pdf"));
         let analysis = self.analysis().clone();
-        let svg = crate::export::layout_svg(&self.layout, &analysis);
-        match std::fs::write(&path, svg) {
-            Ok(()) => self.notify("Plan exporté (SVG 1:1)", ToastKind::Success),
+        let (bytes, done) = if as_pdf {
+            let bytes = crate::pdf::layout_pdf(&self.layout, &analysis);
+            let sheets = crate::pdf::sheet_count(&self.layout, &analysis);
+            (bytes, format!("PDF prêt : aperçu + {sheets} feuille{} A4 à imprimer à 100 %", plural(sheets)))
+        } else {
+            (crate::export::layout_svg(&self.layout, &analysis).into_bytes(), "Plan exporté (SVG 1:1)".to_owned())
+        };
+        match std::fs::write(&path, bytes) {
+            Ok(()) => self.notify(done, ToastKind::Success),
             Err(e) => self.notify(format!("Export impossible : {e}"), ToastKind::Error),
         }
     }
@@ -533,7 +546,10 @@ impl RailApp {
             self.save(false);
         }
         if take(cmd, Key::E) {
-            self.export_svg();
+            self.export(false);
+        }
+        if take(cmd, Key::P) {
+            self.export(true);
         }
         if take(cmd, Key::O) {
             self.open();
@@ -614,9 +630,16 @@ impl RailApp {
             {
                 self.rev += 1;
             }
+            if ui
+                .button("Imprimer…")
+                .on_hover_text("PDF à taille réelle sur feuilles A4, à poser sur la table (⌘P)")
+                .clicked()
+            {
+                self.export(true);
+            }
             if ui.button("Exporter…").on_hover_text("Plan SVG à l'échelle 1:1, avec la liste des pièces (⌘E)").clicked()
             {
-                self.export_svg();
+                self.export(false);
             }
             ui.separator();
             ui.menu_button("Modèles ▾", |ui| {
@@ -1372,6 +1395,7 @@ impl RailApp {
                         ("F", "Voir tout le réseau"),
                         ("⌘Z / ⇧⌘Z", "Annuler / rétablir"),
                         ("⌘S / ⌘O / ⌘N", "Enregistrer / ouvrir / nouveau"),
+                        ("⌘P", "Imprimer à taille réelle (PDF, feuilles A4)"),
                         ("⌘E", "Exporter le plan (SVG 1:1)"),
                         ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
                         ("⇧ + glisser", "Sélection rectangle"),
