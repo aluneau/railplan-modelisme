@@ -23,6 +23,9 @@ cargo run --release -p railplan
 - **▶ Exploiter** switches to operating mode: add trains (click on the track), set their speed in
   scale km/h, throw turnouts by clicking them, place automatic block signals on joints (red: block
   occupied, yellow: next signal red; click a signal to hold it at red). Space starts/pauses.
+- **▲ Altitudes**: click a joint to fix its rail height; heights in between are computed for an
+  even grade. Track is coloured by grade, crossings are checked for clearance, and clicking a
+  track shows its profile. Heights are printed on the PDF sheets.
 - `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,
   flex track, Cornu/Bézier track; easements are approximated. Turntables and scenery are skipped.
 

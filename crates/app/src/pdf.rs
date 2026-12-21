@@ -289,6 +289,20 @@ fn draw_plan(
                 page.text(p.x, p.y - 1.0, 2.8, 0.5, true, &def.article);
             }
         }
+        // rail heights at the joints, to cut the risers
+        if !layout.heights.is_empty() {
+            let net = model::network::Network::build(layout, analysis);
+            let e = model::elevation::Elevations::compute(layout, &net);
+            for k in 0..e.pos.len() {
+                if e.height[k].abs() < 0.5 && !e.fixed[k] {
+                    continue;
+                }
+                let gauge = 16.5;
+                let p = to_page(e.pos[k] + Vec2::new(gauge * 1.6, gauge * 1.6));
+                let text = format!("h {:.1} cm", e.height[k] / 10.0).replace('.', ",");
+                page.text(p.x, p.y, 2.6, 0.0, e.fixed[k], &text);
+            }
+        }
     }
 }
 

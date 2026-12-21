@@ -459,3 +459,48 @@ fn trains_stop_at_a_closed_signal() {
     assert!(app.sim.trains.iter().all(|t| t.status == model::sim::Status::AtSignal));
     screenshot(&mut h, "21_closed_signals");
 }
+
+// ---------------------------------------------------------------- heights mode
+
+#[test]
+fn clicking_a_joint_sets_its_height_and_the_grade_follows() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(3);
+    h.get_by_label("▲ Altitudes").click();
+    h.run_steps(3);
+    assert_eq!(h.state().mode, Mode::Relief);
+    let e = h.state_mut().elevations().clone();
+    let at = h.state().cam.to_screen(e.pos[5]);
+    click_canvas(&mut h, at);
+    assert!(h.state().height_edit.is_some(), "the height editor opened");
+    h.get_by_label("10").click(); // quick value: 10 cm
+    h.run_steps(3);
+    assert_eq!(h.state().layout.heights.len(), 1);
+    let e = h.state_mut().elevations().clone();
+    assert!((e.top() - 100.0).abs() < 1e-9);
+    assert!(e.max_grade() > 0.0);
+    // the whole loop climbs to it: it is the only fixed point, so everything is at 10 cm
+    assert!(e.height.iter().all(|x| (x - 100.0).abs() < 1e-6));
+    // undo puts it back flat
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    assert!(h.state().layout.heights.is_empty());
+    screenshot(&mut h, "30_relief");
+}
+
+#[test]
+fn clicking_a_track_shows_its_profile() {
+    let mut h = harness();
+    h.state_mut().demo("oval,relief");
+    h.state_mut().profile_start = None;
+    h.run_steps(3);
+    let id = h.state().layout.parts[3].id;
+    let at = on_part(&h, id, 60.0);
+    click_canvas(&mut h, at);
+    assert_eq!(h.state().profile_start.map(|s| s.part), Some(id));
+    h.get_by_label_contains("Profil en long");
+    h.get_by_label("✕").click();
+    h.run_steps(2);
+    assert!(h.state().profile_start.is_none());
+}

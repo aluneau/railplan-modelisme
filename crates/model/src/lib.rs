@@ -2,6 +2,7 @@
 //! and analysis (connections, open ends, gaps, bill of materials).
 
 mod analysis;
+pub mod elevation;
 mod history;
 pub mod network;
 pub mod sim;
@@ -79,6 +80,11 @@ pub struct Layout {
     pub defs: BTreeMap<String, Arc<PartDef>>,
     #[serde(default)]
     pub signals: Vec<Signal>,
+    /// Heights fixed by the user; the others are computed.
+    #[serde(default)]
+    pub heights: Vec<elevation::HeightMark>,
+    #[serde(default)]
+    pub relief: elevation::ReliefSettings,
     next_id: PartId,
 }
 
@@ -91,6 +97,8 @@ impl Default for Layout {
             parts: Vec::new(),
             defs: BTreeMap::new(),
             signals: Vec::new(),
+            heights: Vec::new(),
+            relief: elevation::ReliefSettings::default(),
             next_id: 1,
         }
     }
@@ -251,6 +259,7 @@ impl Layout {
     fn prune_signals(&mut self) {
         let parts = &self.parts;
         self.signals.retain(|s| parts.iter().any(|p| p.id == s.part));
+        self.heights.retain(|m| parts.iter().any(|p| p.id == m.part));
     }
 
     pub fn signal_at(&self, part: PartId, end: usize) -> Option<&Signal> {
@@ -272,6 +281,7 @@ impl Layout {
         self.parts.clear();
         self.defs.clear();
         self.signals.clear();
+        self.heights.clear();
     }
 
     fn prune_defs(&mut self) {

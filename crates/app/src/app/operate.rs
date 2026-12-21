@@ -13,6 +13,7 @@ use model::{EndRef, PartId};
 pub enum Mode {
     #[default]
     Build,
+    Relief,
     Operate,
 }
 
@@ -55,7 +56,8 @@ impl RailApp {
         self.selection.clear();
         self.active_end = None;
         self.drag = None;
-        if mode == Mode::Build {
+        self.height_edit = None;
+        if mode != Mode::Operate {
             self.playing = false;
         }
     }
@@ -402,7 +404,8 @@ impl RailApp {
         // ---- drawing
         painter.rect_filled(resp.rect, 0.0, pal.canvas);
         self.draw_backdrop(&painter);
-        for p in &self.layout.parts {
+        for i in self.draw_order() {
+            let p = &self.layout.parts[i];
             let look = if turnout_under == Some(p.id) && self.tool == Tool::Drive && train_under.is_none() {
                 PartLook { halo: Some(pal.accent.gamma_multiply(0.25)), alpha: 1.0 }
             } else {

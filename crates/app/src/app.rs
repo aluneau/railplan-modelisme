@@ -11,7 +11,8 @@ use egui::{
     Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2 as UVec2,
 };
 use geom::{Bounds, Pose, Vec2};
-use model::network::Network;
+use model::elevation::Elevations;
+use model::network::{Network, Step};
 use model::sim::Sim;
 use model::templates::{self, Template};
 use model::{Analysis, EndRef, History, Layout, PartId};
@@ -92,6 +93,12 @@ pub struct RailApp {
     time_factor: f64,
     new_train_cars: usize,
     selected_train: Option<u32>,
+
+    // heights mode
+    elev: Elevations,
+    elev_rev: u64,
+    height_edit: Option<relief::HeightEdit>,
+    profile_start: Option<Step>,
 }
 
 impl RailApp {
@@ -142,6 +149,10 @@ impl RailApp {
             time_factor: 1.0,
             new_train_cars: 3,
             selected_train: None,
+            elev: Elevations::default(),
+            elev_rev: u64::MAX,
+            height_edit: None,
+            profile_start: None,
         };
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
@@ -174,6 +185,17 @@ impl RailApp {
                 "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
                 "help" => self.show_help = true,
                 "trains" => self.demo_trains(),
+                "relief" => {
+                    // a ramp: flat on one side, 6 cm up on the other
+                    let ids: Vec<PartId> = self.layout.parts.iter().map(|p| p.id).collect();
+                    if ids.len() > 12 {
+                        self.layout.set_height(ids[0], 0, 0.0, None);
+                        self.layout.set_height(ids[12], 0, 60.0, None);
+                        self.rev += 1;
+                    }
+                    self.set_mode(Mode::Relief);
+                    self.profile_start = ids.first().map(|&part| Step { part, path: 0, forward: true });
+                }
                 s if s.starts_with("open:") => self.open_path(std::path::Path::new(&s[5..])),
                 _ => {}
             }
@@ -588,6 +610,19 @@ impl RailApp {
             return;
         }
         let none = Modifiers::NONE;
+        if self.mode == Mode::Relief {
+            if take(none, Key::Escape) {
+                self.height_edit = None;
+                self.profile_start = None;
+            }
+            if take(none, Key::F) {
+                self.fit_pending = true;
+            }
+            if take(none, Key::Questionmark) || take(none, Key::H) {
+                self.show_help = !self.show_help;
+            }
+            return;
+        }
         if self.mode == Mode::Operate {
             self.operate_shortcuts(ctx);
             if take(none, Key::Questionmark) || take(none, Key::H) {
@@ -675,6 +710,7 @@ impl RailApp {
             ui.separator();
             for (m, label, tip) in [
                 (Mode::Build, "✏ Construire", "Poser et modifier la voie"),
+                (Mode::Relief, "▲ Altitudes", "Hauteurs, pentes, ponts et profil en long"),
                 (Mode::Operate, "▶ Exploiter", "Faire rouler des trains, manœuvrer aiguillages et signaux"),
             ] {
                 if ui.selectable_label(self.mode == m, bold(label)).on_hover_text(tip).clicked() && self.mode != m {
@@ -724,7 +760,13 @@ impl RailApp {
         let pal = self.pal;
         let empty = self.layout.parts.is_empty();
         ui.horizontal_centered(|ui| {
-            let operate_hint = (self.mode == Mode::Operate).then(|| self.operate_status());
+            let operate_hint = match self.mode {
+                Mode::Operate => Some(self.operate_status()),
+                Mode::Relief => Some(
+                    "Cliquez un raccord pour fixer sa hauteur · cliquez une voie pour son profil · F : tout voir".to_owned(),
+                ),
+                Mode::Build => None,
+            };
             let hint = if let Some(h) = &operate_hint {
                 h.as_str()
             } else if self.active_end.is_some() {
@@ -919,6 +961,8 @@ impl RailApp {
     fn inspector(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let a = self.analysis().clone();
+        let relief = if self.layout.heights.is_empty() { None } else { Some(self.elevations().clone()) };
+        let max_grade = self.layout.relief.max_grade;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             Self::section(ui, &pal, "Vérification");
             if self.layout.parts.is_empty() {
@@ -951,6 +995,19 @@ impl RailApp {
                 if !a.off_table.is_empty() {
                     let n = a.off_table.len();
                     badge(ui, pal.error, "✖", format!("{n} pièce{} hors de la table", plural(n)));
+                }
+                if let Some(e) = &relief {
+                    let g = e.max_grade();
+                    let text = format!("Pente maximale {:.1} %", g).replace('.', ",");
+                    if g > max_grade {
+                        badge(ui, pal.error, "✖", text);
+                    } else {
+                        badge(ui, pal.ok, "✔", text);
+                    }
+                    let low = e.crossings.iter().filter(|c| c.too_low).count();
+                    if low > 0 {
+                        badge(ui, pal.error, "✖", format!("{low} croisement{} trop bas", plural(low)));
+                    }
                 }
                 if a.gaps.is_empty() && a.off_table.is_empty() {
                     badge(ui, pal.ok, "✔", "Aucun défaut de raccord".into());
@@ -1174,7 +1231,8 @@ impl RailApp {
         self.draw_backdrop(&painter);
 
         let hl_part = if self.drag.is_none() { hovered_part } else { None };
-        for p in &self.layout.parts {
+        for i in self.draw_order() {
+            let p = &self.layout.parts[i];
             let def = self.layout.def_of(p);
             let look = if self.selection.contains(&p.id) {
                 PartLook { halo: Some(pal.accent.gamma_multiply(0.45)), alpha: 1.0 }
@@ -1524,6 +1582,9 @@ impl eframe::App for RailApp {
             .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 6)))
             .show(ui, |ui| match self.mode {
                 Mode::Build => self.catalog_panel(ui),
+                Mode::Relief => {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.relief_panel(ui));
+                }
                 Mode::Operate => {
                     egui::ScrollArea::vertical().show(ui, |ui| self.operate_panel(ui));
                 }
@@ -1534,8 +1595,17 @@ impl eframe::App for RailApp {
             .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(14, 6)))
             .show(ui, |ui| self.inspector(ui));
         self.tick(&ctx);
+        if self.has_profile() {
+            egui::Panel::bottom("profile")
+                .default_size(190.0)
+                .size_range(120.0..=400.0)
+                .resizable(true)
+                .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 8)))
+                .show(ui, |ui| self.relief_profile(ui));
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| match self.mode {
             Mode::Build => self.canvas(ui),
+            Mode::Relief => self.relief_canvas(ui),
             Mode::Operate => self.operate_canvas(ui),
         });
 
@@ -1548,5 +1618,6 @@ impl eframe::App for RailApp {
 }
 
 mod operate;
+mod relief;
 #[cfg(test)]
 mod ui_tests;

@@ -10,14 +10,14 @@ Working name: **`railplan`** (placeholder; rename anytime).
 | 1 Geometry + catalogue | ✅ 5,286 parts parsed from 337 XTrackCAD files; Trix C library generated (35 parts) |
 | 2 Minimal editor | ✅ catalogue + search, click/keyboard building, ghost preview, Tab flip, drag-to-snap, live checks & BOM, undo, JSON save/open, templates |
 | 3 Output & polish | 🟡 SVG 1:1 export, **PDF printing on A4 at real size** (only sheets with track, best orientation, overlap + alignment marks, joint ticks, scale bar), **XTrackCAD `.xtc` import**, dark mode, shortcuts window, macOS `.app` bundle done; i18n, WASM, CI to do |
-| 4–5 | 🟡 **Operating mode**: trains run on the track graph (turnouts set by click, trailed turnouts thrown, buffers, train-ahead protection), **automatic block signals** (red / yellow / green, manual hold), scale km/h throttle; the rest ⏳ |
+| 4–5 | 🟡 **Operating mode**: trains run on the track graph (turnouts set by click, trailed turnouts thrown, buffers, train-ahead protection), **automatic block signals** (red / yellow / green, manual hold), scale km/h throttle; **heights mode** (fix joint heights, even grades computed in between, grade colours and arrows, clearance check at crossings, profile view, heights printed on the PDF, upper tracks drawn on top); the rest ⏳ |
 
 Decisions taken (§11): **GPL-3.0-or-later**, **egui**, **JSON** native format, working name **railplan**.
 Implementation notes: `io` lives in `model` (JSON, `xtc.rs` import) and `app/export.rs` (SVG), `app/pdf.rs`
 (hand-written PDF, no dependency); the app uses the
 platform UI font (SF Pro / Inter / Noto) with variable-weight bold.
 
-Tests: 70 (geometry property tests, catalogue, model, and headless egui UI tests that drive
+Tests: 79 (geometry property tests, catalogue, model, and headless egui UI tests that drive
 mouse/keyboard via `egui_kittest`; all 46 XTrackCAD example layouts are imported and checked for
 lost joints). `RAILPLAN_SCREENS=<dir> cargo test -p railplan` also saves
 screenshots; `tools/shot.sh` captures the real window with `RAILPLAN_DEMO=loop,dark,…`.
