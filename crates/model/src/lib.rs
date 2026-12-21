@@ -2,6 +2,7 @@
 //! and analysis (connections, open ends, gaps, bill of materials).
 
 mod analysis;
+pub mod dxf;
 pub mod elevation;
 pub mod flex;
 mod history;
@@ -9,6 +10,7 @@ pub mod network;
 pub mod sim;
 pub mod templates;
 pub mod xtc;
+pub mod xtc_export;
 
 pub use analysis::{Analysis, BomLine, EndRef, Gap};
 pub use history::History;

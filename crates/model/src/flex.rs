@@ -74,7 +74,7 @@ pub fn biarc(from: Pose, to: Pose) -> Option<Vec<Segment>> {
         let disc = b * b - 4.0 * a * c;
         (-b - disc.max(0.0).sqrt()) / (2.0 * a)
     };
-    if !(d > 0.0) {
+    if d.is_nan() || d <= 0.0 {
         return None;
     }
     let q0 = p0 + t0 * d;
