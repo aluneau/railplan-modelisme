@@ -112,8 +112,45 @@ pub fn describe_fr(desc: &str) -> String {
     ];
     for (en, fr) in WORDS {
         if let Some(rest) = desc.strip_prefix(en) {
-            return format!("{fr}{rest}");
+            return frenchify(&format!("{fr}{rest}"));
         }
     }
-    desc.to_owned()
+    frenchify(desc)
+}
+
+/// French number style: decimal comma, and a space before mm / cm.
+pub fn frenchify(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len() + 4);
+    for i in 0..c.len() {
+        let digit_before = i > 0 && c[i - 1].is_ascii_digit();
+        let digit_after = c.get(i + 1).is_some_and(|d| d.is_ascii_digit());
+        if c[i] == '.' && digit_before && digit_after {
+            out.push(',');
+            continue;
+        }
+        if digit_before && matches!((c[i], c.get(i + 1)), ('m', Some('m')) | ('c', Some('m'))) {
+            out.push(' ');
+        }
+        out.push(c[i]);
+    }
+    out
+}
+
+/// A number with `decimals` places and a decimal comma.
+pub fn fr(v: f64, decimals: usize) -> String {
+    format!("{v:.decimals$}").replace('.', ",")
+}
+
+#[cfg(test)]
+mod fr_tests {
+    use super::*;
+
+    #[test]
+    fn french_numbers() {
+        assert_eq!(describe_fr("Straight 188.3mm"), "Droite 188,3 mm");
+        assert_eq!(describe_fr("Curved R1=360mm 30°"), "Courbe R1=360 mm 30°");
+        assert_eq!(frenchify("v1.2 at 64.3cm"), "v1,2 at 64,3 cm");
+        assert_eq!(fr(4.6449, 2), "4,64");
+    }
 }

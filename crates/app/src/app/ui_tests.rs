@@ -152,8 +152,8 @@ fn search_filters_the_catalogue() {
     let mut h = harness();
     h.state_mut().search = "aiguillage gauche".into();
     h.run_steps(2);
-    h.get_by_label_contains("Aiguillage gauche 188.3mm");
-    assert!(h.query_by_label_contains("Droite 188.3mm").is_none());
+    h.get_by_label_contains("Aiguillage gauche 188,3 mm");
+    assert!(h.query_by_label_contains("Droite 188,3 mm").is_none());
 }
 
 #[test]
@@ -174,11 +174,11 @@ fn hovering_a_card_previews_it_and_clicking_attaches_it() {
     press(&mut h, Key::S);
     h.state_mut().kind_filter = Some(PartKind::Curve);
     h.run_steps(2);
-    h.get_by_label("62130 Courbe R1=360mm 30°").hover();
+    h.get_by_label("62130 Courbe R1=360 mm 30°").hover();
     h.run_steps(2);
     assert_eq!(h.state().hovered_card.as_ref().map(|d| d.article.as_str()), Some("62130"));
     screenshot(&mut h, "07_ghost_preview");
-    h.get_by_label("62130 Courbe R1=360mm 30°").click();
+    h.get_by_label("62130 Courbe R1=360 mm 30°").click();
     h.run_steps(2);
     let a = h.state_mut().analysis().clone();
     assert_eq!(h.state().layout.parts.len(), 2);
@@ -524,7 +524,8 @@ fn flex_tool_draws_from_an_end_then_joins_another_end() {
     h.get_by_label("〰 Voie flexible").click();
     h.run_steps(2);
     assert!(h.state().flex_tool);
-    // start at the first straight's far end
+    // it starts from the end being extended (the first straight's far end); clicking an end also picks it
+    h.state_mut().flex_from = None;
     let a = h.state().cam.to_screen(far.pos);
     click_canvas(&mut h, a);
     assert_eq!(h.state().flex_from, Some(EndRef { part: first, end: 1 }));

@@ -720,64 +720,52 @@ impl RailApp {
         ui.horizontal_centered(|ui| {
             ui.label(RichText::new("◆").size(20.0).color(pal.accent));
             ui.label(bold("railplan").size(17.0));
-            ui.add_space(14.0);
-            if ui.button("Nouveau").on_hover_text("⌘N").clicked() {
-                self.new_layout();
-            }
-            if ui.button("Ouvrir…").on_hover_text("⌘O").clicked() {
-                self.open();
-            }
-            if ui.button("Enregistrer").on_hover_text("⌘S · ⇧⌘S : enregistrer sous").clicked() {
-                self.save(false);
-            }
-            ui.separator();
-            if ui
-                .add_enabled(self.history.can_undo(), egui::Button::new(RichText::new("↶").size(17.0)))
-                .on_hover_text("Annuler (⌘Z)")
-                .clicked()
-                && self.history.undo(&mut self.layout)
-            {
-                self.rev += 1;
-            }
-            if ui
-                .add_enabled(self.history.can_redo(), egui::Button::new(RichText::new("↷").size(17.0)))
-                .on_hover_text("Rétablir (⇧⌘Z)")
-                .clicked()
-                && self.history.redo(&mut self.layout)
-            {
-                self.rev += 1;
-            }
-            if ui
-                .button("Imprimer…")
-                .on_hover_text("PDF à taille réelle sur feuilles A4, à poser sur la table (⌘P)")
-                .clicked()
-            {
-                self.export(ExportFormat::Pdf);
-            }
-            ui.menu_button("Exporter ▾", |ui| {
-                ui.set_min_width(260.0);
-                for (fmt, title, sub) in [
-                    (ExportFormat::Svg, "Plan SVG 1:1", "Image vectorielle avec la liste des pièces (⌘E)"),
-                    (ExportFormat::Dxf, "Dessin DXF", "Pour un logiciel de CAO ou une découpe laser"),
-                    (ExportFormat::Xtc, "Fichier XTrackCAD (.xtc)", "Pour ouvrir le réseau dans XTrackCAD"),
-                ] {
-                    if ui.add(egui::Button::new(two_tone(&format!("{title}\n"), sub, &pal))).clicked() {
-                        self.export(fmt);
-                        ui.close();
+            ui.add_space(10.0);
+            ui.menu_button("Fichier ▾", |ui| {
+                ui.set_min_width(270.0);
+                let item = |ui: &mut Ui, title: &str, key: &str| {
+                    ui.add(egui::Button::new(title).shortcut_text(key).min_size(UVec2::new(250.0, 0.0))).clicked()
+                };
+                if item(ui, "Nouveau", "⌘N") {
+                    self.new_layout();
+                    ui.close();
+                }
+                if item(ui, "Ouvrir…", "⌘O") {
+                    self.open();
+                    ui.close();
+                }
+                if item(ui, "Enregistrer", "⌘S") {
+                    self.save(false);
+                    ui.close();
+                }
+                if item(ui, "Enregistrer sous…", "⇧⌘S") {
+                    self.save(true);
+                    ui.close();
+                }
+                ui.separator();
+                if item(ui, "Imprimer à taille réelle (PDF)…", "⌘P") {
+                    self.export(ExportFormat::Pdf);
+                    ui.close();
+                }
+                ui.menu_button("Exporter", |ui| {
+                    ui.set_min_width(260.0);
+                    for (fmt, title, sub) in [
+                        (ExportFormat::Svg, "Plan SVG 1:1", "Image vectorielle avec la liste des pièces (⌘E)"),
+                        (ExportFormat::Dxf, "Dessin DXF", "Pour un logiciel de CAO ou une découpe laser"),
+                        (ExportFormat::Xtc, "Fichier XTrackCAD (.xtc)", "Pour ouvrir le réseau dans XTrackCAD"),
+                    ] {
+                        if ui.add(egui::Button::new(two_tone(&format!("{title}\n"), sub, &pal))).clicked() {
+                            self.export(fmt);
+                            ui.close();
+                        }
                     }
+                });
+                ui.separator();
+                if item(ui, "Commander les pièces…", "") {
+                    self.show_order = true;
+                    ui.close();
                 }
             });
-            ui.separator();
-            for (m, label, tip) in [
-                (Mode::Build, "✏ Construire", "Poser et modifier la voie"),
-                (Mode::Relief, "▲ Altitudes", "Hauteurs, pentes, ponts et profil en long"),
-                (Mode::Operate, "▶ Exploiter", "Faire rouler des trains, manœuvrer aiguillages et signaux"),
-            ] {
-                if ui.selectable_label(self.mode == m, bold(label)).on_hover_text(tip).clicked() && self.mode != m {
-                    self.set_mode(m);
-                }
-            }
-            ui.separator();
             ui.menu_button("Modèles ▾", |ui| {
                 ui.set_min_width(300.0);
                 for t in Template::ALL {
@@ -791,6 +779,45 @@ impl RailApp {
                     }
                 }
             });
+            ui.separator();
+            if ui.add_enabled(self.history.can_undo(), egui::Button::new("Annuler")).on_hover_text("⌘Z").clicked()
+                && self.history.undo(&mut self.layout)
+            {
+                self.rev += 1;
+            }
+            if ui.add_enabled(self.history.can_redo(), egui::Button::new("Rétablir")).on_hover_text("⇧⌘Z").clicked()
+                && self.history.redo(&mut self.layout)
+            {
+                self.rev += 1;
+            }
+
+            // the modes, as one segmented control in the middle
+            let modes = [
+                (Mode::Build, "✏ Construire", "Poser et modifier la voie"),
+                (Mode::Relief, "▲ Altitudes", "Hauteurs, pentes, ponts et profil en long"),
+                (Mode::Operate, "▶ Exploiter", "Faire rouler des trains, manœuvrer aiguillages et signaux"),
+            ];
+            let seg_w = 128.0 * modes.len() as f32 + 8.0;
+            let free = ui.available_width() - 90.0;
+            ui.add_space(((free - seg_w) / 2.0).max(8.0));
+            egui::Frame::new().fill(pal.bg).corner_radius(9).inner_margin(3).stroke(Stroke::new(1.0, pal.border)).show(
+                ui,
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (m, label, tip) in modes {
+                        let on = self.mode == m;
+                        let text = bold(label).color(if on { Color32::WHITE } else { pal.text });
+                        let b = egui::Button::new(text)
+                            .fill(if on { pal.accent } else { Color32::TRANSPARENT })
+                            .stroke(Stroke::NONE)
+                            .corner_radius(7)
+                            .min_size(UVec2::new(124.0, 26.0));
+                        if ui.add(b).on_hover_text(tip).clicked() && !on {
+                            self.set_mode(m);
+                        }
+                    }
+                },
+            );
             ui.with_layout(ULayout::right_to_left(Align::Center), |ui| {
                 let icon = if pal.dark { "☀" } else { "🌙" };
                 if ui.button(RichText::new(icon).size(16.0)).on_hover_text("Thème clair / sombre").clicked() {
@@ -801,19 +828,37 @@ impl RailApp {
                 if ui.button("?").on_hover_text("Raccourcis clavier (H)").clicked() {
                     self.show_help = !self.show_help;
                 }
-                ui.separator();
-                if ui.button("Ajuster").on_hover_text("Voir tout le réseau (F)").clicked() {
-                    self.fit_pending = true;
-                }
-                let anchor = self.cam.viewport.center();
-                if ui.button("+").clicked() {
-                    self.cam.zoom_at(anchor, 1.25);
-                }
-                if ui.button("−").clicked() {
-                    self.cam.zoom_at(anchor, 0.8);
-                }
             });
         });
+    }
+
+    /// Zoom buttons floating in the bottom-right corner of the canvas.
+    fn zoom_overlay(&mut self, ctx: &egui::Context, canvas: Rect) {
+        let pal = self.pal;
+        egui::Area::new(egui::Id::unique("zoom"))
+            .fixed_pos(canvas.right_bottom() + UVec2::new(-176.0, -52.0))
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(pal.card)
+                    .stroke(Stroke::new(1.0, pal.border))
+                    .corner_radius(8)
+                    .inner_margin(4)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let anchor = canvas.center();
+                            if ui.button(RichText::new("−").size(15.0)).on_hover_text("Dézoomer").clicked() {
+                                self.cam.zoom_at(anchor, 0.8);
+                            }
+                            if ui.button(RichText::new("+").size(15.0)).on_hover_text("Zoomer").clicked() {
+                                self.cam.zoom_at(anchor, 1.25);
+                            }
+                            if ui.button("Ajuster").on_hover_text("Voir tout le réseau (F)").clicked() {
+                                self.fit_pending = true;
+                            }
+                        });
+                    });
+            });
     }
 
     fn status_bar(&mut self, ui: &mut Ui) {
@@ -841,7 +886,7 @@ impl RailApp {
                 ui.label(RichText::new(format!("{:.0} %", self.cam.scale * 100.0 / 0.5)).small().color(pal.text_weak));
                 if let Some(p) = self.pointer_world {
                     ui.label(
-                        RichText::new(format!("x {:.1} cm   y {:.1} cm", p.x / 10.0, p.y / 10.0))
+                        RichText::new(crate::library::frenchify(&format!("x {:.1} cm   y {:.1} cm", p.x / 10.0, p.y / 10.0)))
                             .small()
                             .monospace()
                             .color(pal.text_weak),
@@ -857,27 +902,7 @@ impl RailApp {
     fn catalog_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(self.flex_tool, "〰 Voie flexible")
-                .on_hover_text("Tracer de la voie flexible depuis une extrémité, ou relier deux extrémités (V)")
-                .clicked()
-            {
-                self.toggle_flex();
-            }
-        });
-        if self.flex_tool {
-            ui.label(
-                RichText::new(if self.flex_from.is_none() {
-                    "Cliquez une extrémité libre pour commencer."
-                } else {
-                    "Cliquez où finir la voie, ou sur une autre extrémité pour les relier. ⇧ : droite · Échap : terminer."
-                })
-                .small()
-                .color(pal.accent),
-            );
-        }
-        ui.add_space(4.0);
+
         ui.label(bold("Catalogue").heading());
         ui.add_space(2.0);
 
@@ -915,6 +940,27 @@ impl RailApp {
                 .hint_text("🔍  62188, R2, aiguillage…")
                 .desired_width(f32::INFINITY),
         );
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(egui::Button::selectable(self.flex_tool, "〰 Voie flexible").min_size(UVec2::new(0.0, 26.0)))
+                .on_hover_text("Tracer de la voie flexible depuis une extrémité, ou relier deux extrémités (V)")
+                .clicked()
+            {
+                self.toggle_flex();
+            }
+        });
+        if self.flex_tool {
+            ui.label(
+                RichText::new(if self.flex_from.is_none() {
+                    "Cliquez une extrémité libre pour commencer."
+                } else {
+                    "Cliquez où finir la voie, ou sur une autre extrémité pour les relier. ⇧ : droite · Échap : terminer."
+                })
+                .small()
+                .color(pal.accent),
+            );
+        }
 
         let parts = match self.cat_idx.map(|i| self.lib.get(i)) {
             Some(Ok(l)) => {
@@ -1001,24 +1047,25 @@ impl RailApp {
         ui.painter().rect_filled(thumb, CornerRadius::same(6), pal.bg);
         render::draw_thumbnail(ui.painter(), thumb.shrink(3.0), p, pal);
         let x = thumb.max.x + 10.0;
-        let title = if p.article.is_empty() { "—".to_owned() } else { p.article.clone() };
-        let mut job = egui::text::LayoutJob::default();
-        let mut fmt = egui::TextFormat { font_id: FontId::proportional(14.0), color: pal.text, ..Default::default() };
-        fmt.coords.push("wght", 620.0);
-        job.append(&title, 0.0, fmt);
-        let galley = ui.painter().layout_job(job);
-        ui.painter().galley(Pos2::new(x, rect.min.y + 11.0), galley, pal.text);
+        // what it is first, the article number second
         let desc = describe_fr(&p.description);
-        let max_chars = ((rect.max.x - x - 8.0) / 6.2) as usize;
+        let max_chars = ((rect.max.x - x - 8.0) / 7.2) as usize;
         let desc = if desc.chars().count() > max_chars {
             format!("{}…", desc.chars().take(max_chars.saturating_sub(1)).collect::<String>())
         } else {
             desc
         };
+        let mut job = egui::text::LayoutJob::default();
+        let mut fmt = egui::TextFormat { font_id: FontId::proportional(13.5), color: pal.text, ..Default::default() };
+        fmt.coords.push("wght", 600.0);
+        job.append(&desc, 0.0, fmt);
+        let galley = ui.painter().layout_job(job);
+        ui.painter().galley(Pos2::new(x, rect.min.y + 11.0), galley, pal.text);
+        let article = if p.article.is_empty() { p.system.clone() } else { format!("{}  ·  {}", p.article, p.system) };
         ui.painter().text(
             Pos2::new(x, rect.min.y + 32.0),
             Align2::LEFT_TOP,
-            desc,
+            article,
             FontId::proportional(11.5),
             pal.text_weak,
         );
@@ -1102,7 +1149,7 @@ impl RailApp {
                 egui::Grid::new("bom").num_columns(3).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
                     for b in &a.bom {
                         if b.is_flex() {
-                            ui.label(bold(format!("{:.2} m", b.length / 1000.0)));
+                            ui.label(bold(format!("{} m", crate::library::fr(b.length / 1000.0, 2))));
                             ui.label(RichText::new("flexible").monospace());
                             let t = format!("Voie flexible ({} tronçon{})", b.count, plural(b.count));
                             ui.label(RichText::new(t).small().color(pal.text_weak));
@@ -1116,10 +1163,10 @@ impl RailApp {
                 });
                 ui.add_space(4.0);
                 ui.label(bold(format!(
-                    "{} pièce{} · {:.2} m de voie",
+                    "{} pièce{} · {} m de voie",
                     a.item_count(),
                     plural(a.item_count()),
-                    a.track_length / 1000.0
+                    crate::library::fr(a.track_length / 1000.0, 2)
                 )));
                 if ui
                     .button("Commander…")
@@ -1142,9 +1189,9 @@ impl RailApp {
                         let d = self.layout.def_of(p);
                         ui.label(bold(format!("{}  {}", d.article, describe_fr(&d.description))));
                         ui.label(RichText::new(&d.system).small().color(pal.text_weak));
-                        let mut info = format!("Longueur {:.1} mm", d.length());
+                        let mut info = format!("Longueur {} mm", crate::library::fr(d.length(), 1));
                         if let Some(r) = d.min_radius() {
-                            info += &format!(" · rayon {r:.1} mm");
+                            info += &format!(" · rayon {} mm", crate::library::fr(r, 1));
                         }
                         ui.label(RichText::new(info).small().color(pal.text_weak));
                     }
@@ -1365,7 +1412,7 @@ impl RailApp {
             painter.text(
                 c + UVec2::new(14.0, -14.0),
                 Align2::LEFT_BOTTOM,
-                format!("{:.1} mm · {:.1}°", g.distance, g.angle.to_degrees()),
+                crate::library::frenchify(&format!("{:.1} mm · {:.1}°", g.distance, g.angle.to_degrees())),
                 FontId::proportional(11.5),
                 pal.error,
             );
@@ -1385,6 +1432,15 @@ impl RailApp {
         }
         if let Some(e) = self.active_end.and_then(|e| self.layout.world_end(e.part, e.end)) {
             render::draw_open_end(&painter, &self.cam, &e, true, pulse, &pal);
+            // what to do next, right where the user is looking
+            if self.hovered_card.is_none() && self.drag.is_none() && !self.flex_tool {
+                let at = self.cam.to_screen(e.pos) + UVec2::new(18.0, -34.0);
+                let text = "Choisissez une pièce à gauche — S droite · C courbe · G/D aiguillage · Tab : sens";
+                let g = painter.layout_no_wrap(text.to_owned(), FontId::proportional(12.0), Color32::WHITE);
+                let r = Rect::from_min_size(at, g.size()).expand2(UVec2::new(10.0, 6.0));
+                painter.rect_filled(r, 12.0, pal.accent.gamma_multiply(0.92));
+                painter.galley(r.min + UVec2::new(10.0, 6.0), g, Color32::WHITE);
+            }
             ctx.request_repaint();
         }
 
@@ -1684,8 +1740,8 @@ impl eframe::App for RailApp {
             .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 4)))
             .show(ui, |ui| self.status_bar(ui));
         egui::Panel::left("catalog")
-            .default_size(300.0)
-            .size_range(240.0..=460.0)
+            .default_size(320.0)
+            .size_range(280.0..=420.0)
             .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 6)))
             .show(ui, |ui| match self.mode {
                 Mode::Build => self.catalog_panel(ui),
@@ -1696,11 +1752,13 @@ impl eframe::App for RailApp {
                     egui::ScrollArea::vertical().show(ui, |ui| self.operate_panel(ui));
                 }
             });
-        egui::Panel::right("inspector")
-            .default_size(290.0)
-            .size_range(240.0..=420.0)
-            .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(14, 6)))
-            .show(ui, |ui| self.inspector(ui));
+        if self.mode != Mode::Operate {
+            egui::Panel::right("inspector")
+                .default_size(290.0)
+                .size_range(240.0..=420.0)
+                .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(14, 6)))
+                .show(ui, |ui| self.inspector(ui));
+        }
         self.tick(&ctx);
         if self.has_profile() {
             egui::Panel::bottom("profile")
@@ -1715,6 +1773,10 @@ impl eframe::App for RailApp {
             Mode::Relief => self.relief_canvas(ui),
             Mode::Operate => self.operate_canvas(ui),
         });
+        if !self.layout.parts.is_empty() {
+            let canvas = self.cam.viewport;
+            self.zoom_overlay(&ctx, canvas);
+        }
 
         self.help_window(&ctx);
         self.order_window(&ctx);

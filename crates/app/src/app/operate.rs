@@ -57,6 +57,7 @@ impl RailApp {
         self.active_end = None;
         self.drag = None;
         self.height_edit = None;
+        self.fit_pending = true;
         if mode != Mode::Operate {
             self.playing = false;
         }
@@ -184,7 +185,7 @@ impl RailApp {
                         Status::AtBuffer => pal.error,
                     };
                     ui.label(
-                        RichText::new(format!("{} · {:.0} km/h", t.status.label_fr(), t.speed_kmh()))
+                        RichText::new(format!("{} · vitesse actuelle {:.0} km/h", t.status.label_fr(), t.speed_kmh()))
                             .small()
                             .color(color),
                     );
@@ -205,7 +206,7 @@ impl RailApp {
                         if ui.button("■ Arrêt").clicked() {
                             t.set_speed = 0.0;
                         }
-                        if ui.button(RichText::new("Retirer").color(pal.error)).clicked() {
+                        if ui.button("Retirer").clicked() {
                             remove = Some(t.id);
                         }
                     });
@@ -224,10 +225,10 @@ impl RailApp {
         }
         ui.horizontal(|ui| {
             let placing = self.tool == super::operate::Tool::PlaceTrain;
-            if ui.selectable_label(placing, "＋ Ajouter un train").clicked() {
+            if ui.add(egui::Button::selectable(placing, "＋ Ajouter un train de")).clicked() {
                 self.tool = if placing { Tool::Drive } else { Tool::PlaceTrain };
             }
-            ui.add(egui::DragValue::new(&mut self.new_train_cars).range(0..=12).suffix(" voit."))
+            ui.add(egui::DragValue::new(&mut self.new_train_cars).range(0..=12).suffix(" voitures"))
                 .on_hover_text("Nombre de voitures ou wagons");
         });
         if self.tool == Tool::PlaceTrain {
@@ -242,8 +243,8 @@ impl RailApp {
                 "Aucun signal : les trains ne s'arrêtent qu'en bout de voie ou derrière un autre train.".to_owned()
             } else {
                 format!(
-                    "{n} signal{} automatique{}. Rouge : canton occupé · jaune : le suivant est rouge.",
-                    if n > 1 { "aux" } else { "" },
+                    "{n} {} automatique{}. Rouge : canton occupé · jaune : le suivant est rouge.",
+                    if n > 1 { "signaux" } else { "signal" },
                     plural(n)
                 )
             })
@@ -251,7 +252,7 @@ impl RailApp {
             .color(pal.text_weak),
         );
         let editing = self.tool == Tool::Signals;
-        if ui.selectable_label(editing, "Poser / retirer des signaux").clicked() {
+        if ui.add(egui::Button::selectable(editing, "Poser / retirer des signaux")).clicked() {
             self.tool = if editing { Tool::Drive } else { Tool::Signals };
         }
         if editing {
@@ -280,7 +281,7 @@ impl RailApp {
             .small()
             .color(pal.text_weak),
         );
-        if turnouts > 0 && ui.small_button("Tout en voie directe").clicked() {
+        if turnouts > 0 && ui.button("Tout en voie directe").clicked() {
             let busy: Vec<PartId> = self.sim.trains.iter().flat_map(|t| t.parts().collect::<Vec<_>>()).collect();
             self.sim.positions.retain(|p, _| busy.contains(p));
         }

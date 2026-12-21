@@ -113,6 +113,7 @@ impl RailApp {
                 ui.label(RichText::new(label).small());
             });
         }
+        ui.label(RichText::new("Les flèches sur la voie montrent le sens de la montée.").small().color(pal.text_weak));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Pente maximale admise").small());
             ui.add(egui::DragValue::new(&mut self.layout.relief.max_grade).range(0.5..=8.0).speed(0.1).suffix(" %"))
@@ -163,7 +164,7 @@ impl RailApp {
 
         if !self.layout.heights.is_empty() {
             ui.add_space(10.0);
-            if ui.button(RichText::new("Tout remettre à plat").color(pal.error)).clicked() {
+            if ui.button("Tout remettre à plat").clicked() {
                 self.edit(|l| l.heights.clear());
                 self.notify("Toutes les hauteurs ont été effacées", ToastKind::Info);
             }
@@ -411,8 +412,8 @@ impl RailApp {
             ui.label(bold("Profil en long"));
             ui.label(
                 RichText::new(format!(
-                    "{:.2} m de voie, en suivant les aiguillages tels qu'ils sont réglés",
-                    prof.last().map_or(0.0, |p| p.0) / 1000.0
+                    "{} m de voie, en suivant les aiguillages tels qu'ils sont réglés",
+                    crate::library::fr(prof.last().map_or(0.0, |p| p.0) / 1000.0, 2)
                 ))
                 .small()
                 .color(pal.text_weak),

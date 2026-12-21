@@ -45,7 +45,7 @@ pub fn search_links(q: &str) -> [(&'static str, String); 3] {
 pub fn quantity(b: &BomLine) -> (usize, String) {
     if b.is_flex() {
         let n = (b.length / FLEX_PIECE_MM).ceil().max(1.0) as usize;
-        (n, format!("{n} × 90 cm ({:.2} m posés)", b.length / 1000.0))
+        (n, format!("{n} × 90 cm ({} m posés)", crate::library::fr(b.length / 1000.0, 2)))
     } else {
         (b.count, format!("{}", b.count))
     }
