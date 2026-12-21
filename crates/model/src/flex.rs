@@ -1,0 +1,295 @@
+//! Flex track drawn by the user: shapes made of arcs and straights that start
+//! tangent to an existing end, and either end anywhere or join another end.
+
+use crate::FLEX_SYSTEM;
+use catalog::{PartDef, Route};
+use geom::{Pose, Segment, Vec2, wrap_angle};
+use std::f64::consts::{PI, TAU};
+
+/// Arc (or straight) leaving `p` along `t` and passing through `q`.
+pub fn arc_through(p: Vec2, t: Vec2, q: Vec2) -> Option<Segment> {
+    let v = q - p;
+    if v.length() < 1e-6 {
+        return None;
+    }
+    let n = t.perp();
+    let side = v.dot(n);
+    if side.abs() < 1e-9 * v.length().max(1.0) {
+        return (v.dot(t) > 0.0).then_some(Segment::Line { a: p, b: q });
+    }
+    // signed radius: positive when the centre is on the left (counter-clockwise travel)
+    let r = v.dot(v) / (2.0 * side);
+    let c = p + n * r;
+    let a0 = (p - c).angle();
+    let a1 = (q - c).angle();
+    if r > 0.0 {
+        let sweep = (a1 - a0).rem_euclid(TAU);
+        Some(Segment::Arc { center: c, radius: r, start: a0, sweep })
+    } else {
+        let sweep = (a0 - a1).rem_euclid(TAU);
+        Some(Segment::Arc { center: c, radius: -r, start: a1, sweep })
+    }
+}
+
+/// Travel direction at the far end of a piece built by [`arc_through`] from `p` along `t`.
+fn tangent_at_end(seg: &Segment, p: Vec2, t: Vec2) -> Vec2 {
+    match *seg {
+        Segment::Line { a, b } => (b - a).normalized(),
+        Segment::Arc { center, .. } => {
+            let ccw = (p - center).perp().dot(t) > 0.0;
+            let q = if seg.start_point().distance(p) < seg.end_point().distance(p) {
+                seg.end_point()
+            } else {
+                seg.start_point()
+            };
+            let tan = (q - center).perp().normalized();
+            if ccw { tan } else { -tan }
+        }
+    }
+}
+
+/// Smooth track from `from` (an open end: track leaves along its heading) to
+/// `to` (another open end: track arrives against its heading), as two tangent
+/// arcs (a biarc). `None` when the ends face away from each other.
+pub fn biarc(from: Pose, to: Pose) -> Option<Vec<Segment>> {
+    let (p0, p1) = (from.pos, to.pos);
+    let t0 = Vec2::from_angle(from.heading);
+    let t1 = Vec2::from_angle(to.heading + PI);
+    let v = p1 - p0;
+    if v.length() < 1.0 {
+        return None;
+    }
+    let t = t0 + t1;
+    let dot = t0.dot(t1);
+    let d = if (1.0 - dot).abs() < 1e-9 {
+        let vt = v.dot(t);
+        if vt <= 1e-9 {
+            return None;
+        }
+        v.dot(v) / (2.0 * vt)
+    } else {
+        let a = 2.0 * (dot - 1.0);
+        let b = -2.0 * v.dot(t);
+        let c = v.dot(v);
+        let disc = b * b - 4.0 * a * c;
+        (-b - disc.max(0.0).sqrt()) / (2.0 * a)
+    };
+    if !(d > 0.0) {
+        return None;
+    }
+    let q0 = p0 + t0 * d;
+    let q1 = p1 - t1 * d;
+    let j = q0.lerp(q1, 0.5);
+    let mut out = Vec::new();
+    if j.distance(p0) > 1e-6 {
+        out.push(arc_through(p0, t0, j)?);
+    }
+    if j.distance(p1) > 1e-6 {
+        out.push(arc_through(p1, -t1, j)?);
+    }
+    // reject wild shapes: the track must not turn more than once round
+    let turn: f64 = out.iter().map(|s| if let Segment::Arc { sweep, .. } = s { *sweep } else { 0.0 }).sum();
+    (turn < 1.5 * PI && !out.is_empty()).then_some(out)
+}
+
+/// Track leaving `from` and ending at `to`: one arc, or a straight with `straight`.
+/// Returns the segments and the outward pose of the far end.
+pub fn free_flex(from: Pose, to: Vec2, straight: bool) -> Option<(Vec<Segment>, Pose)> {
+    let t0 = Vec2::from_angle(from.heading);
+    if straight {
+        let len = (to - from.pos).dot(t0);
+        if len < 1.0 {
+            return None;
+        }
+        let b = from.pos + t0 * len;
+        return Some((vec![Segment::Line { a: from.pos, b }], Pose::new(b, from.heading)));
+    }
+    let seg = arc_through(from.pos, t0, to)?;
+    if let Segment::Arc { sweep, .. } = seg
+        && sweep > 1.5 * PI
+    {
+        return None;
+    }
+    let t = tangent_at_end(&seg, from.pos, t0);
+    Some((vec![seg], Pose::new(to, t.angle())))
+}
+
+pub fn min_radius(segs: &[Segment]) -> Option<f64> {
+    segs.iter().filter_map(|s| if let Segment::Arc { radius, .. } = s { Some(*radius) } else { None }).reduce(f64::min)
+}
+
+pub fn length(segs: &[Segment]) -> f64 {
+    segs.iter().map(Segment::length).sum()
+}
+
+/// Smallest comfortable radius for flex track in a gauge (H0: 300 mm).
+pub fn min_comfortable_radius(gauge: f64) -> f64 {
+    (gauge * 18.0).round()
+}
+
+/// A flex part from world segments between its two ends (outward poses):
+/// the definition, and where to place it.
+pub fn flex_part(scale: &str, world: &[Segment], start: Pose, end: Pose) -> (PartDef, Pose) {
+    let place = Pose::new(start.pos, wrap_angle(start.heading - PI));
+    let inv = place.inverse();
+    let segments: Vec<Segment> = world.iter().map(|s| s.transformed(&inv)).collect();
+    let ends = vec![Pose::new(Vec2::ZERO, PI), inv.apply_pose(end)];
+    let len = length(&segments);
+    // the id must be unique per shape: two flex pieces of the same length can differ
+    let mut h: u64 = 1469598103934665603;
+    for e in &ends {
+        for x in [e.pos.x, e.pos.y, e.heading] {
+            h = (h ^ ((x * 100.0).round() as i64 as u64)).wrapping_mul(1099511628211);
+        }
+    }
+    let description = format!("Voie flexible {len:.0} mm");
+    let def = PartDef {
+        id: format!("{FLEX_SYSTEM}/{len:.1}mm-{:08x}", h as u32),
+        scale: scale.to_owned(),
+        system: FLEX_SYSTEM.into(),
+        description,
+        article: String::new(),
+        category: "Voie flexible".into(),
+        kind: catalog::classify(2, &segments),
+        routes: vec![Route { name: "Normal".into(), segments: (0..segments.len()).collect() }],
+        segments,
+        ends,
+    };
+    (def, place)
+}
+
+/// Split world segments (walked from `start`) at the point nearest `at`:
+/// the two halves and the cut point with the travel direction there.
+pub fn split(world: &[Segment], start: Vec2, at: Vec2) -> Option<(Vec<Segment>, Vec<Segment>, Pose)> {
+    // orient every segment along the walk
+    let mut walk: Vec<(Segment, bool)> = Vec::new();
+    let mut cur = start;
+    for s in world {
+        let rev = s.end_point().distance(cur) < s.start_point().distance(cur);
+        cur = if rev { s.start_point() } else { s.end_point() };
+        walk.push((*s, rev));
+    }
+    let (k, s_at) = walk
+        .iter()
+        .enumerate()
+        .map(|(k, (s, _))| {
+            let n = 200;
+            let (best, d) = (0..=n)
+                .map(|i| {
+                    let x = s.length() * i as f64 / n as f64;
+                    (x, s.point_at(x).distance(at))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            (k, best, d)
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(k, x, _)| (k, x))?;
+    let (seg, rev) = walk[k];
+    let len = seg.length();
+    if s_at < 5.0 && k == 0 && !rev || len - s_at < 5.0 && k == walk.len() - 1 && !rev {
+        return None;
+    }
+    let (first, second) = cut(&seg, s_at)?;
+    let (pt, tan) = seg.point_and_tangent_at(s_at);
+    let dir = if rev { -tan } else { tan };
+    let (head, tail) = if rev { (second, first) } else { (first, second) };
+    let mut a: Vec<Segment> = walk[..k].iter().map(|w| w.0).collect();
+    a.push(head);
+    let mut b = vec![tail];
+    b.extend(walk[k + 1..].iter().map(|w| w.0));
+    let total_a = length(&a);
+    let total_b = length(&b);
+    (total_a > 5.0 && total_b > 5.0).then_some((a, b, Pose::new(pt, dir.angle())))
+}
+
+/// Cut one segment at arc length `s` (from its start).
+fn cut(seg: &Segment, s: f64) -> Option<(Segment, Segment)> {
+    let len = seg.length();
+    if s <= 0.0 || s >= len {
+        return None;
+    }
+    Some(match *seg {
+        Segment::Line { a, b } => {
+            let m = a.lerp(b, s / len);
+            (Segment::Line { a, b: m }, Segment::Line { a: m, b })
+        }
+        Segment::Arc { center, radius, start, sweep } => {
+            let ds = s / radius;
+            (
+                Segment::Arc { center, radius, start, sweep: ds },
+                Segment::Arc { center, radius, start: start + ds, sweep: sweep - ds },
+            )
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Layout;
+    use std::sync::Arc;
+
+    fn close(a: Vec2, b: Vec2) -> bool {
+        a.distance(b) < 1e-6
+    }
+
+    #[test]
+    fn arc_through_is_tangent_and_reaches_the_point() {
+        let p = Vec2::new(0.0, 0.0);
+        let t = Vec2::new(1.0, 0.0);
+        for q in [Vec2::new(100.0, 40.0), Vec2::new(100.0, -40.0), Vec2::new(10.0, 300.0)] {
+            let s = arc_through(p, t, q).unwrap();
+            let pts = [s.start_point(), s.end_point()];
+            assert!(pts.iter().any(|x| close(*x, p)) && pts.iter().any(|x| close(*x, q)));
+            let Segment::Arc { center, .. } = s else { panic!() };
+            assert!((p - center).dot(t).abs() < 1e-6, "tangent at the start");
+        }
+        assert!(matches!(arc_through(p, t, Vec2::new(50.0, 0.0)), Some(Segment::Line { .. })));
+    }
+
+    #[test]
+    fn a_biarc_joins_two_ends_smoothly() {
+        // an S-bend between two parallel tracks 80 mm apart
+        let from = Pose::new(Vec2::new(0.0, 0.0), 0.0);
+        let to = Pose::new(Vec2::new(400.0, 80.0), PI);
+        let segs = biarc(from, to).unwrap();
+        assert_eq!(segs.len(), 2);
+        // continuous, starts at `from`, ends at `to`
+        let ends: Vec<Vec2> = segs.iter().flat_map(|s| [s.start_point(), s.end_point()]).collect();
+        assert!(ends.iter().any(|e| close(*e, from.pos)) && ends.iter().any(|e| close(*e, to.pos)));
+        let shared = ends[..2].iter().any(|a| ends[2..].iter().any(|b| close(*a, *b)));
+        assert!(shared, "the two arcs meet");
+        assert!(min_radius(&segs).unwrap() > 400.0);
+        // the result is a part whose ends mate with both
+        let (def, place) = flex_part("HO", &segs, Pose::new(from.pos, from.heading + PI), to.reversed());
+        let def = Arc::new(def);
+        let mut l = Layout::default();
+        l.add_part(&def, place);
+        let p = &l.parts[0];
+        let we = l.world_ends(p);
+        assert!(close(we[0].pos, from.pos) && close(we[1].pos, to.pos));
+        assert!(we[0].mates_with(&from, 1e-6, 1e-6) && we[1].mates_with(&to, 1e-6, 1e-6));
+    }
+
+    #[test]
+    fn facing_away_ends_cannot_be_joined() {
+        let from = Pose::new(Vec2::new(0.0, 0.0), PI);
+        let to = Pose::new(Vec2::new(400.0, 0.0), 0.0);
+        assert!(biarc(from, to).is_none());
+    }
+
+    #[test]
+    fn free_flex_and_split() {
+        let from = Pose::new(Vec2::new(0.0, 0.0), 0.0);
+        let (segs, end) = free_flex(from, Vec2::new(300.0, 100.0), false).unwrap();
+        assert!(close(end.pos, Vec2::new(300.0, 100.0)));
+        assert!(end.heading > 0.0, "curving left");
+        let (straight, e2) = free_flex(from, Vec2::new(300.0, 100.0), true).unwrap();
+        assert!(close(e2.pos, Vec2::new(300.0, 0.0)));
+        assert_eq!(straight.len(), 1);
+        let (a, b, cut) = split(&segs, from.pos, Vec2::new(150.0, 30.0)).unwrap();
+        assert!((length(&a) + length(&b) - length(&segs)).abs() < 1e-6);
+        assert!(cut.pos.distance(Vec2::new(150.0, 30.0)) < 20.0);
+    }
+}

@@ -99,6 +99,11 @@ pub struct RailApp {
     elev_rev: u64,
     height_edit: Option<relief::HeightEdit>,
     profile_start: Option<Step>,
+
+    // flex track tool
+    flex_tool: bool,
+    flex_from: Option<EndRef>,
+    context_world: Option<Vec2>,
 }
 
 impl RailApp {
@@ -153,6 +158,9 @@ impl RailApp {
             elev_rev: u64::MAX,
             height_edit: None,
             profile_start: None,
+            flex_tool: false,
+            flex_from: None,
+            context_world: None,
         };
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
@@ -637,9 +645,18 @@ impl RailApp {
             self.delete_selection();
         }
         if take(none, Key::Escape) {
-            self.selection.clear();
-            self.active_end = None;
-            self.last_attach = None;
+            if self.flex_from.is_some() {
+                self.flex_from = None;
+            } else if self.flex_tool {
+                self.flex_tool = false;
+            } else {
+                self.selection.clear();
+                self.active_end = None;
+                self.last_attach = None;
+            }
+        }
+        if take(none, Key::V) {
+            self.toggle_flex();
         }
         if take(Modifiers::SHIFT, Key::R) {
             self.rotate_selection(-ROTATE_STEP);
@@ -797,6 +814,27 @@ impl RailApp {
     fn catalog_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(self.flex_tool, "〰 Voie flexible")
+                .on_hover_text("Tracer de la voie flexible depuis une extrémité, ou relier deux extrémités (V)")
+                .clicked()
+            {
+                self.toggle_flex();
+            }
+        });
+        if self.flex_tool {
+            ui.label(
+                RichText::new(if self.flex_from.is_none() {
+                    "Cliquez une extrémité libre pour commencer."
+                } else {
+                    "Cliquez où finir la voie, ou sur une autre extrémité pour les relier. ⇧ : droite · Échap : terminer."
+                })
+                .small()
+                .color(pal.accent),
+            );
+        }
+        ui.add_space(4.0);
         ui.label(bold("Catalogue").heading());
         ui.add_space(2.0);
 
@@ -1142,8 +1180,11 @@ impl RailApp {
         let hovered_part = if hovered_end.is_none() { world.and_then(|w| self.layout.pick(w, pick_tol)) } else { None };
 
         // --- clicks
-        if resp.clicked() {
-            let shift = ctx.input(|i| i.modifiers.shift);
+        let shift_now = ctx.input(|i| i.modifiers.shift);
+        if resp.clicked() && self.flex_tool {
+            self.flex_click(hovered_end, world, shift_now);
+        } else if resp.clicked() {
+            let shift = shift_now;
             if let Some(e) = hovered_end {
                 self.active_end = Some(e);
                 self.last_attach = None;
@@ -1163,6 +1204,7 @@ impl RailApp {
         }
         if resp.secondary_clicked() {
             self.context_part = hovered_part;
+            self.context_world = world;
             if let Some(id) = hovered_part
                 && !self.selection.contains(&id)
             {
@@ -1296,6 +1338,10 @@ impl RailApp {
             ctx.request_repaint();
         }
 
+        if self.flex_tool {
+            self.flex_preview(&painter, hovered_end, world, shift_now);
+        }
+
         // snap preview while dragging
         if let Some(Drag::Move { snap: Some(m), .. }) = &self.drag {
             let sel = self.selection.clone();
@@ -1350,6 +1396,16 @@ impl RailApp {
             }
             if ui.button("Faire demi-tour (180°)").clicked() {
                 self.rotate_selection(std::f64::consts::PI);
+                ui.close();
+            }
+            let is_flex = ctx_part
+                .and_then(|id| self.layout.part(id))
+                .is_some_and(|p| self.layout.def_of(p).system == model::FLEX_SYSTEM);
+            if is_flex
+                && let (Some(id), Some(w)) = (ctx_part, self.context_world)
+                && ui.button("✂ Couper ici").clicked()
+            {
+                self.split_flex(id, w);
                 ui.close();
             }
             ui.separator();
@@ -1497,6 +1553,7 @@ impl RailApp {
                         ("C", "Courbe R1 30° (62130)"),
                         ("G / D", "Aiguillage gauche / droit"),
                         ("Tab", "Changer le sens de la dernière pièce"),
+                        ("V", "Voie flexible : tracer ou relier deux extrémités"),
                         ("Suppr / ⌫", "Supprimer (et reprendre à l'extrémité)"),
                         ("R / ⇧R", "Pivoter de 15°"),
                         ("Échap", "Tout désélectionner"),
@@ -1617,6 +1674,7 @@ impl eframe::App for RailApp {
     }
 }
 
+mod flex_tool;
 mod operate;
 mod relief;
 #[cfg(test)]

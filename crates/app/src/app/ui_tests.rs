@@ -504,3 +504,62 @@ fn clicking_a_track_shows_its_profile() {
     h.run_steps(2);
     assert!(h.state().profile_start.is_none());
 }
+
+// ---------------------------------------------------------------- flex track
+
+#[test]
+fn flex_tool_draws_from_an_end_then_joins_another_end() {
+    let mut h = harness();
+    // two straights in line with a gap between them
+    press(&mut h, Key::S);
+    h.run_steps(2);
+    let first = h.state().layout.parts[0].id;
+    let def = h.state().layout.def_of(&h.state().layout.parts[0]).clone();
+    let def = Arc::new(def);
+    let far = h.state().layout.world_end(first, 1).unwrap();
+    let place = Pose::new(far.pos + Vec2::new(600.0, 150.0), 0.0);
+    h.state_mut().edit(|l| l.add_part(&def, place));
+    h.state_mut().fit_pending = true;
+    h.run_steps(3);
+    h.get_by_label("〰 Voie flexible").click();
+    h.run_steps(2);
+    assert!(h.state().flex_tool);
+    // start at the first straight's far end
+    let a = h.state().cam.to_screen(far.pos);
+    click_canvas(&mut h, a);
+    assert_eq!(h.state().flex_from, Some(EndRef { part: first, end: 1 }));
+    // free flex to a point ahead, then join the second straight's near end
+    let mid = h.state().cam.to_screen(far.pos + Vec2::new(250.0, 20.0));
+    click_canvas(&mut h, mid);
+    assert_eq!(h.state().layout.parts.len(), 3);
+    let second = h.state().layout.parts[1].id;
+    let target = h.state().layout.world_end(second, 0).unwrap();
+    let b = h.state().cam.to_screen(target.pos);
+    click_canvas(&mut h, b);
+    assert_eq!(h.state().layout.parts.len(), 4);
+    assert!(h.state().flex_from.is_none(), "joining ends the run");
+    let a = h.state_mut().analysis().clone();
+    assert!(a.gaps.is_empty(), "joined exactly: {:?}", a.gaps);
+    assert_eq!(a.joints.len(), 3);
+    assert_eq!(a.free_ends().count(), 2);
+    screenshot(&mut h, "40_flex");
+    // the flex pieces are one line in the parts list
+    assert!(a.bom.iter().any(|b| b.is_flex() && b.count == 2));
+}
+
+#[test]
+fn flex_track_can_be_cut() {
+    let mut h = harness();
+    h.state_mut().flex_tool = true;
+    press(&mut h, Key::S);
+    let first = h.state().layout.parts[0].id;
+    let far = h.state().layout.world_end(first, 1).unwrap();
+    h.state_mut().flex_from = Some(EndRef { part: first, end: 1 });
+    h.state_mut().flex_click(None, Some(far.pos + Vec2::new(400.0, 0.0)), true);
+    let flex_id = h.state().layout.parts[1].id;
+    h.state_mut().split_flex(flex_id, far.pos + Vec2::new(150.0, 0.0));
+    let a = h.state_mut().analysis().clone();
+    assert_eq!(h.state().layout.parts.len(), 3);
+    assert_eq!(a.joints.len(), 2);
+    assert!((a.track_length - (188.3 + 400.0)).abs() < 0.5, "{}", a.track_length);
+}

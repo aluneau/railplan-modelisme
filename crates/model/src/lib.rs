@@ -3,6 +3,7 @@
 
 mod analysis;
 pub mod elevation;
+pub mod flex;
 mod history;
 pub mod network;
 pub mod sim;
