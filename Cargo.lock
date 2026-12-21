@@ -2671,6 +2671,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "railplan-mcp"
+version = "0.1.0"
+dependencies = [
+ "catalog",
+ "geom",
+ "model",
+ "serde_json",
+]
+
+[[package]]
 name = "rand"
 version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

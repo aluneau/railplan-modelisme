@@ -1,0 +1,19 @@
+[package]
+name = "railplan-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Model Context Protocol server for railplan: lets an AI agent design a layout"
+
+[lib]
+name = "railplan_mcp"
+
+[[bin]]
+name = "railplan-mcp"
+path = "src/main.rs"
+
+[dependencies]
+geom.workspace = true
+catalog.workspace = true
+model.workspace = true
+serde_json.workspace = true
