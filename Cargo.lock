@@ -1546,6 +1546,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2661,6 +2663,7 @@ dependencies = [
  "egui_kittest",
  "encoding_rs",
  "geom",
+ "image",
  "model",
  "rfd",
  "serde",

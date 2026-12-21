@@ -43,6 +43,13 @@ impl Page {
         }
         self.ops.push_str("S\n");
     }
+    /// Closed shape, filled with the current fill colour and outlined.
+    fn polygon(&mut self, pts: &[Vec2]) {
+        for (i, p) in pts.iter().enumerate() {
+            let _ = write!(self.ops, "{:.2} {:.2} {} ", p.x, p.y, if i == 0 { "m" } else { "l" });
+        }
+        self.ops.push_str("h B\n");
+    }
     fn line(&mut self, a: Vec2, b: Vec2) {
         self.polyline(&[a, b]);
     }
@@ -246,6 +253,20 @@ fn draw_plan(
     page.stroke_gray(0.55, 0.3);
     page.rect(a.x.min(b.x), a.y.min(b.y), (b.x - a.x).abs(), (b.y - a.y).abs(), false);
 
+    // decor areas under the track, as light tints that also print well in black and white
+    use model::decor::Shape;
+    for d in layout.decor.iter().filter(|d| layout.layer_visible(d.layer)) {
+        let outline: Vec<Vec2> = match &d.shape {
+            Shape::Circle { center, radius, .. } => {
+                (0..48).map(|k| *center + Vec2::from_angle(k as f64 / 48.0 * std::f64::consts::TAU) * *radius).collect()
+            }
+            s if s.is_area() => s.outline(),
+            _ => continue,
+        };
+        page.fill_gray(0.9);
+        page.stroke_gray(0.45, 0.25);
+        page.polygon(&outline.into_iter().map(to_page).collect::<Vec<_>>());
+    }
     let tol = 0.2 / scale.max(1e-3);
     let pts = |s: &Segment| -> Vec<Vec2> { s.points(tol).into_iter().map(to_page).collect() };
     for part in &layout.parts {
@@ -287,6 +308,31 @@ fn draw_plan(
             if let Some(s) = layout.world_segments(part).first() {
                 let p = to_page(s.point_at(s.length() / 2.0));
                 page.text(p.x, p.y - 1.0, 2.8, 0.5, true, &def.article);
+            }
+        }
+        // labels and dimensions of the decor
+        page.fill_gray(0.0);
+        page.stroke_gray(0.0, 0.25);
+        for d in layout.decor.iter().filter(|d| layout.layer_visible(d.layer)) {
+            match &d.shape {
+                Shape::Text { at, text, size, .. } => {
+                    let p = to_page(*at);
+                    page.text(p.x, p.y - size * scale * 0.35, size * scale, 0.5, true, text);
+                }
+                Shape::Dimension { a, b } => {
+                    let (pa, pb) = (to_page(*a), to_page(*b));
+                    page.line(pa, pb);
+                    let m = pa.lerp(pb, 0.5);
+                    let label = format!("{:.1} cm", a.distance(*b) / 10.0).replace('.', ",");
+                    page.text(m.x, m.y + 1.2, 3.0, 0.5, false, &label);
+                }
+                Shape::Rect { label, .. } | Shape::Polygon { label, .. } | Shape::Circle { label, .. }
+                    if !label.is_empty() =>
+                {
+                    let c = to_page(d.shape.bounds().center());
+                    page.text(c.x, c.y - 1.0, 3.0, 0.5, false, label);
+                }
+                _ => {}
             }
         }
         // rail heights at the joints, to cut the risers

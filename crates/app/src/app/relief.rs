@@ -51,7 +51,9 @@ impl RailApp {
 
     /// Part indices in drawing order: lower tracks first, so bridges show on top.
     pub(super) fn draw_order(&mut self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.layout.parts.len()).collect();
+        // parts on hidden layers are not drawn
+        let mut order: Vec<usize> =
+            (0..self.layout.parts.len()).filter(|&i| self.layout.layer_visible(self.layout.parts[i].layer)).collect();
         if self.layout.heights.is_empty() {
             return order;
         }
@@ -237,6 +239,7 @@ impl RailApp {
         // ---- drawing
         painter.rect_filled(resp.rect, 0.0, pal.canvas);
         self.draw_backdrop(&painter);
+        self.draw_decor_under(&painter, &ctx);
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             let look = if part_under == Some(p.id) {

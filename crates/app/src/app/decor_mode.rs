@@ -1,0 +1,968 @@
+//! Décor mode: labels, dimensions, buildings and zones, lines, layers and the
+//! background image. Track stays visible but cannot be touched here.
+
+use super::operate::Mode;
+use super::{RailApp, ToastKind};
+use crate::fonts::bold;
+use crate::library::fr;
+use crate::render::{self, PartLook};
+use egui::epaint::{Mesh, TextShape, Vertex};
+use egui::{
+    Align2, Color32, FontId, Key, Pos2, Rect, RichText, Sense, Shape as EShape, Stroke, StrokeKind, Ui, Vec2 as UVec2,
+};
+use geom::Vec2;
+use model::decor::{Background, Preset, Rgba, Shape};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DecorTool {
+    #[default]
+    Select,
+    Text,
+    Dimension,
+    Rect,
+    Polygon,
+    Circle,
+    Line,
+    Calibrate,
+}
+
+impl DecorTool {
+    const ALL: [(DecorTool, &'static str, &'static str, Key); 7] = [
+        (DecorTool::Select, "Sélection", "Choisir, déplacer, supprimer (Échap)", Key::Escape),
+        (DecorTool::Text, "Texte", "Cliquez pour poser un texte (T)", Key::T),
+        (DecorTool::Dimension, "Cote", "Cliquez deux points pour afficher leur distance (K)", Key::K),
+        (DecorTool::Rect, "Rectangle", "Glissez d'un coin à l'autre ; ⇧ : carré (B)", Key::B),
+        (DecorTool::Polygon, "Polygone", "Cliquez chaque sommet ; double-clic ou Entrée pour fermer (P)", Key::P),
+        (DecorTool::Circle, "Cercle", "Glissez du centre vers le bord (O)", Key::O),
+        (DecorTool::Line, "Trait", "Cliquez chaque point ; double-clic ou Entrée pour finir (L)", Key::L),
+    ];
+
+    fn hint(self) -> &'static str {
+        match self {
+            DecorTool::Select => "Cliquez un élément pour le choisir · glissez pour le déplacer · ⌫ : supprimer",
+            DecorTool::Text => "Cliquez où poser le texte, puis tapez-le à droite",
+            DecorTool::Dimension => "Cliquez le premier point, puis le second (les extrémités de voie aimantent)",
+            DecorTool::Rect => "Glissez d'un coin à l'autre · ⇧ : carré",
+            DecorTool::Polygon => "Cliquez chaque sommet · double-clic, Entrée ou clic sur le premier point : fermer",
+            DecorTool::Circle => "Glissez du centre vers le bord",
+            DecorTool::Line => "Cliquez chaque point · double-clic ou Entrée : terminer",
+            DecorTool::Calibrate => "Cliquez deux points de l'image dont vous connaissez la distance réelle",
+        }
+    }
+}
+
+pub fn color(c: Rgba) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.0[0], c.0[1], c.0[2], c.0[3])
+}
+
+fn cm(mm: f64) -> String {
+    format!("{} cm", fr(mm / 10.0, 1))
+}
+
+/// Triangles of a simple polygon (ear clipping), as index triples.
+pub fn triangulate(pts: &[Pos2]) -> Vec<[u32; 3]> {
+    let n = pts.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    let area: f32 = (0..n).map(|i| pts[i].x * pts[(i + 1) % n].y - pts[(i + 1) % n].x * pts[i].y).sum();
+    let mut idx: Vec<usize> = (0..n).collect();
+    if area < 0.0 {
+        idx.reverse();
+    }
+    let cross = |a: Pos2, b: Pos2, c: Pos2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let mut out = Vec::new();
+    let mut guard = 0;
+    while idx.len() > 3 && guard < 10_000 {
+        guard += 1;
+        let m = idx.len();
+        let mut clipped = false;
+        for i in 0..m {
+            let (a, b, c) = (idx[(i + m - 1) % m], idx[i], idx[(i + 1) % m]);
+            if cross(pts[a], pts[b], pts[c]) <= 0.0 {
+                continue;
+            }
+            let inside = idx.iter().any(|&k| {
+                k != a && k != b && k != c && {
+                    let p = pts[k];
+                    cross(pts[a], pts[b], p) >= 0.0
+                        && cross(pts[b], pts[c], p) >= 0.0
+                        && cross(pts[c], pts[a], p) >= 0.0
+                }
+            });
+            if inside {
+                continue;
+            }
+            out.push([a as u32, b as u32, c as u32]);
+            idx.remove(i);
+            clipped = true;
+            break;
+        }
+        if !clipped {
+            break; // self-intersecting: give up on the rest
+        }
+    }
+    if idx.len() == 3 {
+        out.push([idx[0] as u32, idx[1] as u32, idx[2] as u32]);
+    }
+    out
+}
+
+fn fill_polygon(painter: &egui::Painter, pts: &[Pos2], fill: Color32, stroke: Stroke) {
+    let mut mesh = Mesh::default();
+    for p in pts {
+        mesh.vertices.push(Vertex { pos: *p, uv: Pos2::ZERO, color: fill });
+    }
+    for t in triangulate(pts) {
+        mesh.indices.extend_from_slice(&t);
+    }
+    painter.add(EShape::mesh(mesh));
+    let mut closed = pts.to_vec();
+    if let Some(f) = pts.first() {
+        closed.push(*f);
+    }
+    painter.add(EShape::line(closed, stroke));
+}
+
+impl RailApp {
+    // ------------------------------------------------------------------ drawing (all modes)
+
+    /// Background image, then areas and lines: everything that goes under the track.
+    pub(super) fn draw_decor_under(&mut self, painter: &egui::Painter, ctx: &egui::Context) {
+        self.draw_background(painter, ctx);
+        let dim = if matches!(self.mode, Mode::Decor | Mode::Operate) { 1.0 } else { 0.6 };
+        for d in &self.layout.decor {
+            if !self.layout.layer_visible(d.layer) || !(d.shape.is_area() || matches!(d.shape, Shape::Line { .. })) {
+                continue;
+            }
+            self.draw_shape(painter, &d.shape, dim);
+        }
+    }
+
+    /// Labels and dimensions, over the track.
+    pub(super) fn draw_decor_over(&self, painter: &egui::Painter) {
+        for d in &self.layout.decor {
+            if !self.layout.layer_visible(d.layer) || d.shape.is_area() || matches!(d.shape, Shape::Line { .. }) {
+                continue;
+            }
+            self.draw_shape(painter, &d.shape, 1.0);
+        }
+    }
+
+    fn draw_shape(&self, painter: &egui::Painter, shape: &Shape, alpha: f32) {
+        let pal = self.pal;
+        let s = |p: Vec2| self.cam.to_screen(p);
+        let px = |mm: f64| (mm * self.cam.scale) as f32;
+        let label = |painter: &egui::Painter, at: Pos2, text: &str| {
+            if !text.is_empty() {
+                painter.text(
+                    at,
+                    Align2::CENTER_CENTER,
+                    text,
+                    FontId::proportional(12.0),
+                    pal.text.gamma_multiply(alpha),
+                );
+            }
+        };
+        match shape {
+            Shape::Rect { preset, label: l, .. } | Shape::Polygon { preset, label: l, .. } => {
+                let pts: Vec<Pos2> = shape.outline().into_iter().map(s).collect();
+                let fill = color(preset.fill()).gamma_multiply(alpha);
+                fill_polygon(painter, &pts, fill, Stroke::new(1.2, Color32::from_black_alpha((90.0 * alpha) as u8)));
+                let c = self.cam.to_screen(shape.bounds().center());
+                let shown = if l.is_empty() && *preset == Preset::Building { "" } else { l.as_str() };
+                label(painter, c, shown);
+            }
+            Shape::Circle { center, radius, preset, label: l } => {
+                let fill = color(preset.fill()).gamma_multiply(alpha);
+                painter.circle(
+                    s(*center),
+                    px(*radius),
+                    fill,
+                    Stroke::new(1.2, Color32::from_black_alpha((90.0 * alpha) as u8)),
+                );
+                label(painter, s(*center), l);
+            }
+            Shape::Line { pts, width, color: c } => {
+                let p: Vec<Pos2> = pts.iter().map(|p| s(*p)).collect();
+                painter.add(EShape::line(p, Stroke::new(px(*width).max(1.0), color(*c).gamma_multiply(alpha))));
+            }
+            Shape::Text { at, text, size, angle } => {
+                let font = FontId::proportional(px(*size).clamp(4.0, 400.0));
+                let g = painter.layout_no_wrap(text.clone(), font, pal.text);
+                let half = g.size() / 2.0;
+                let rot = egui::emath::Rot2::from_angle(-*angle as f32);
+                let top_left = s(*at) - rot * half;
+                painter.add(TextShape::new(top_left, g, pal.text).with_angle(-*angle as f32));
+            }
+            Shape::Dimension { a, b } => {
+                let (pa, pb) = (s(*a), s(*b));
+                let ink = Color32::from_rgb(0x1F, 0x4E, 0x99);
+                let d = (pb - pa).normalized();
+                let n = UVec2::new(-d.y, d.x) * 6.0;
+                painter.line_segment([pa, pb], Stroke::new(1.3, ink));
+                for p in [pa, pb] {
+                    painter.line_segment([p - n, p + n], Stroke::new(1.3, ink));
+                }
+                // arrow heads
+                for (p, dir) in [(pa, d), (pb, -d)] {
+                    painter.add(EShape::convex_polygon(
+                        vec![p, p + dir * 8.0 + n * 0.5, p + dir * 8.0 - n * 0.5],
+                        ink,
+                        Stroke::NONE,
+                    ));
+                }
+                let mid = pa + (pb - pa) / 2.0;
+                let g = painter.layout_no_wrap(cm(a.distance(*b)), FontId::proportional(12.0), ink);
+                let r = Rect::from_center_size(mid - n * 2.2, g.size()).expand2(UVec2::new(5.0, 2.0));
+                painter.rect_filled(r, 4.0, pal.card.gamma_multiply(0.95));
+                painter.galley(r.min + UVec2::new(5.0, 2.0), g, ink);
+            }
+        }
+    }
+
+    fn draw_background(&mut self, painter: &egui::Painter, ctx: &egui::Context) {
+        let Some(bg) = self.layout.background.clone() else { return };
+        if self.bg_tex.as_ref().is_none_or(|(p, _, _)| *p != bg.path) {
+            self.bg_tex = load_texture(ctx, &bg.path).map(|(t, size)| (bg.path.clone(), t, size));
+            if self.bg_tex.is_none() {
+                self.notify(format!("Image de fond introuvable : {}", bg.path), ToastKind::Error);
+                self.layout.background = None;
+                return;
+            }
+        }
+        let Some((_, tex, size)) = &self.bg_tex else { return };
+        let h = bg.width * size[1] as f64 / size[0] as f64;
+        let a = self.cam.to_screen(Vec2::new(bg.origin.x, bg.origin.y + h));
+        let b = self.cam.to_screen(Vec2::new(bg.origin.x + bg.width, bg.origin.y));
+        let tint = Color32::from_white_alpha((bg.opacity.clamp(0.0, 1.0) * 255.0) as u8);
+        painter.image(tex.id(), Rect::from_min_max(a, b), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), tint);
+    }
+
+    // ------------------------------------------------------------------ panel
+
+    pub(super) fn decor_panel(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        ui.add_space(4.0);
+        ui.label(bold("Décor").size(18.0));
+        ui.label(
+            RichText::new("Textes, cotes, bâtiments et zones. La voie est verrouillée dans ce mode.")
+                .small()
+                .color(pal.text_weak),
+        );
+
+        Self::section(ui, &pal, "Outils");
+        egui::Grid::new("decor_tools").num_columns(2).spacing([6.0, 6.0]).show(ui, |ui| {
+            for (k, (tool, label, tip, key)) in DecorTool::ALL.iter().enumerate() {
+                let key_name = if *key == Key::Escape { "Échap".to_owned() } else { format!("{key:?}") };
+                let b = egui::Button::selectable(self.decor_tool == *tool, format!("{label}  ·  {key_name}"))
+                    .min_size(UVec2::new(140.0, 28.0));
+                if ui.add(b).on_hover_text(*tip).clicked() {
+                    self.set_decor_tool(*tool);
+                }
+                if k % 2 == 1 {
+                    ui.end_row();
+                }
+            }
+        });
+
+        Self::section(ui, &pal, "Style des zones");
+        ui.horizontal_wrapped(|ui| {
+            for p in Preset::ALL {
+                let on = self.decor_preset == p;
+                let (r, resp) = ui.allocate_exact_size(UVec2::new(88.0, 26.0), Sense::click());
+                ui.painter().rect(
+                    r,
+                    6.0,
+                    color(p.fill()),
+                    Stroke::new(if on { 2.5 } else { 1.0 }, if on { pal.accent } else { pal.border }),
+                    StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    p.label_fr(),
+                    FontId::proportional(12.0),
+                    Color32::from_gray(30),
+                );
+                if resp.clicked() {
+                    self.decor_preset = p;
+                    // restyle the selected area too
+                    if let Some(id) = self.decor_sel {
+                        self.edit(|l| {
+                            if let Some(d) = l.decor_mut(id) {
+                                match &mut d.shape {
+                                    Shape::Rect { preset, .. }
+                                    | Shape::Polygon { preset, .. }
+                                    | Shape::Circle { preset, .. } => *preset = p,
+                                    _ => {}
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        });
+
+        self.layers_section(ui);
+        self.background_section(ui);
+    }
+
+    fn layers_section(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        Self::section(ui, &pal, "Calques");
+        let mut remove = None;
+        let n = self.layout.layers.len();
+        for i in 0..n {
+            ui.horizontal(|ui| {
+                let current = self.layout.current_layer == i;
+                if ui.radio(current, "").on_hover_text("Calque actif : les nouveaux éléments y vont").clicked() {
+                    self.layout.current_layer = i;
+                }
+                let l = &mut self.layout.layers[i];
+                ui.add(egui::TextEdit::singleline(&mut l.name).desired_width(110.0));
+                ui.checkbox(&mut l.visible, "").on_hover_text("Visible");
+                let lock = if l.locked { "Verrouillé" } else { "Libre" };
+                if ui.small_button(lock).on_hover_text("Un calque verrouillé ne peut pas être modifié").clicked() {
+                    l.locked = !l.locked;
+                }
+                if i > 0
+                    && ui
+                        .small_button("✕")
+                        .on_hover_text("Supprimer ce calque (son contenu va sur le premier)")
+                        .clicked()
+                {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            self.edit(|l| {
+                l.remove_layer(i);
+                l.current_layer = l.current_layer.min(l.layers.len() - 1);
+            });
+        }
+        if ui.button("＋ Nouveau calque").clicked() {
+            let name = format!("Calque {}", self.layout.layers.len() + 1);
+            self.edit(|l| {
+                let i = l.add_layer(name);
+                l.current_layer = i;
+            });
+        }
+        ui.label(
+            RichText::new("Les pièces de voie ont aussi un calque (clic droit sur une voie en mode Construire).")
+                .small()
+                .color(pal.text_weak),
+        );
+    }
+
+    fn background_section(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        Self::section(ui, &pal, "Image de fond");
+        let Some(mut bg) = self.layout.background.clone() else {
+            ui.label(RichText::new("Un plan scanné ou une photo, à décalquer.").small().color(pal.text_weak));
+            if ui.button("Choisir une image…").clicked() {
+                self.pick_background();
+            }
+            return;
+        };
+        let name =
+            std::path::Path::new(&bg.path).file_name().map_or(bg.path.clone(), |n| n.to_string_lossy().into_owned());
+        ui.label(RichText::new(name).small());
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Opacité").small());
+            changed |= ui.add(egui::Slider::new(&mut bg.opacity, 0.05..=1.0).show_value(false)).changed();
+        });
+        let mut width_cm = bg.width / 10.0;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Largeur réelle").small());
+            if ui.add(egui::DragValue::new(&mut width_cm).range(1.0..=5000.0).speed(0.5).suffix(" cm")).changed() {
+                bg.width = width_cm * 10.0;
+                changed = true;
+            }
+        });
+        if changed {
+            self.layout.background = Some(bg);
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::selectable(self.decor_tool == DecorTool::Calibrate, "Calibrer (2 points)"))
+                .on_hover_text("Cliquez deux points dont vous connaissez la distance réelle")
+                .clicked()
+            {
+                self.set_decor_tool(DecorTool::Calibrate);
+            }
+            if ui.button("Retirer").clicked() {
+                self.edit(|l| l.background = None);
+            }
+        });
+        ui.label(RichText::new("Glissez l'image avec ⌥ pour la déplacer.").small().color(pal.text_weak));
+    }
+
+    fn pick_background(&mut self) {
+        let Some(path) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg"]).pick_file() else {
+            return;
+        };
+        let path = path.to_string_lossy().into_owned();
+        let width = self.layout.table.width;
+        self.edit(|l| l.background = Some(Background { path, origin: Vec2::ZERO, width, opacity: 0.5 }));
+        self.set_decor_tool(DecorTool::Calibrate);
+        self.notify("Image posée : cliquez maintenant deux points dont vous connaissez la distance", ToastKind::Info);
+    }
+
+    pub(super) fn set_decor_tool(&mut self, tool: DecorTool) {
+        self.decor_tool = tool;
+        self.decor_pts.clear();
+        self.decor_drag = None;
+        self.calib = None;
+    }
+
+    /// Properties of the selected item, in the right-hand panel.
+    pub(super) fn decor_inspector(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        Self::section(ui, &pal, "Élément choisi");
+        let Some(id) = self.decor_sel else {
+            ui.label(RichText::new("Aucun. Choisissez un outil à gauche, ou cliquez un élément.").color(pal.text_weak));
+            return;
+        };
+        let Some(d) = self.layout.decor.iter().find(|d| d.id == id).cloned() else {
+            self.decor_sel = None;
+            return;
+        };
+        let mut shape = d.shape.clone();
+        let mut layer = d.layer;
+        ui.label(bold(shape.label_fr()));
+        let focus = std::mem::take(&mut self.focus_text);
+        let mut changed = false;
+        egui::Grid::new("decor_props").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+            match &mut shape {
+                Shape::Text { text, size, angle, .. } => {
+                    ui.label("Texte");
+                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(170.0));
+                    if focus {
+                        r.request_focus();
+                    }
+                    changed |= r.changed();
+                    ui.end_row();
+                    ui.label("Hauteur");
+                    let mut c = *size / 10.0;
+                    if ui.add(egui::DragValue::new(&mut c).range(0.3..=50.0).speed(0.05).suffix(" cm")).changed() {
+                        *size = c * 10.0;
+                        changed = true;
+                    }
+                    ui.end_row();
+                    ui.label("Angle");
+                    let mut deg = angle.to_degrees();
+                    if ui.add(egui::DragValue::new(&mut deg).speed(1.0).suffix("°")).changed() {
+                        *angle = deg.to_radians();
+                        changed = true;
+                    }
+                    ui.end_row();
+                }
+                Shape::Rect { w, h, angle, label, .. } => {
+                    ui.label("Nom");
+                    changed |= ui.add(egui::TextEdit::singleline(label).desired_width(170.0)).changed();
+                    ui.end_row();
+                    for (name, v) in [("Largeur", w), ("Profondeur", h)] {
+                        ui.label(name);
+                        let mut c = *v / 10.0;
+                        if ui.add(egui::DragValue::new(&mut c).range(0.5..=2000.0).speed(0.2).suffix(" cm")).changed() {
+                            *v = c * 10.0;
+                            changed = true;
+                        }
+                        ui.end_row();
+                    }
+                    ui.label("Angle");
+                    let mut deg = angle.to_degrees();
+                    if ui.add(egui::DragValue::new(&mut deg).speed(1.0).suffix("°")).changed() {
+                        *angle = deg.to_radians();
+                        changed = true;
+                    }
+                    ui.end_row();
+                }
+                Shape::Circle { radius, label, .. } => {
+                    ui.label("Nom");
+                    changed |= ui.add(egui::TextEdit::singleline(label).desired_width(170.0)).changed();
+                    ui.end_row();
+                    ui.label("Diamètre");
+                    let mut c = *radius / 5.0;
+                    if ui.add(egui::DragValue::new(&mut c).range(0.5..=2000.0).speed(0.2).suffix(" cm")).changed() {
+                        *radius = c * 5.0;
+                        changed = true;
+                    }
+                    ui.end_row();
+                }
+                Shape::Polygon { label, .. } => {
+                    ui.label("Nom");
+                    changed |= ui.add(egui::TextEdit::singleline(label).desired_width(170.0)).changed();
+                    ui.end_row();
+                }
+                Shape::Line { width, .. } => {
+                    ui.label("Épaisseur");
+                    let mut c = *width;
+                    if ui.add(egui::DragValue::new(&mut c).range(0.5..=200.0).speed(0.2).suffix(" mm")).changed() {
+                        *width = c;
+                        changed = true;
+                    }
+                    ui.end_row();
+                }
+                Shape::Dimension { a, b } => {
+                    ui.label("Longueur");
+                    ui.label(bold(cm(a.distance(*b))));
+                    ui.end_row();
+                }
+            }
+            ui.label("Calque");
+            egui::ComboBox::from_id_salt("decor_layer")
+                .selected_text(self.layout.layers.get(layer).map_or("—".into(), |l| l.name.clone()))
+                .show_ui(ui, |ui| {
+                    for (i, l) in self.layout.layers.iter().enumerate() {
+                        changed |= ui.selectable_value(&mut layer, i, &l.name).changed();
+                    }
+                });
+            ui.end_row();
+        });
+        if changed {
+            // typing edits in place; the item was recorded for undo when it was created or selected
+            if let Some(d) = self.layout.decor_mut(id) {
+                d.shape = shape;
+                d.layer = layer;
+            }
+            self.rev += 1;
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.button("Dupliquer").on_hover_text("⌘D").clicked() {
+                self.duplicate_decor();
+            }
+            if ui.button("Supprimer").on_hover_text("⌫").clicked() {
+                self.edit(|l| l.remove_decor(&[id]));
+                self.decor_sel = None;
+            }
+        });
+    }
+
+    fn duplicate_decor(&mut self) {
+        let Some(id) = self.decor_sel else { return };
+        let Some(d) = self.layout.decor.iter().find(|d| d.id == id).cloned() else { return };
+        let mut shape = d.shape;
+        shape.translate(Vec2::new(30.0, -30.0));
+        let new = self.edit(|l| l.add_decor(shape, d.layer));
+        self.decor_sel = Some(new);
+    }
+
+    pub(super) fn decor_shortcuts(&mut self, ctx: &egui::Context) {
+        let none = egui::Modifiers::NONE;
+        let take = |k: Key| ctx.input_mut(|i| i.consume_key(none, k));
+        if take(Key::Escape) {
+            if self.decor_tool != DecorTool::Select || !self.decor_pts.is_empty() {
+                self.set_decor_tool(DecorTool::Select);
+            } else {
+                self.decor_sel = None;
+            }
+        }
+        if take(Key::Enter) {
+            self.finish_points();
+        }
+        for (tool, _, _, key) in DecorTool::ALL {
+            if key != Key::Escape && take(key) {
+                self.set_decor_tool(tool);
+            }
+        }
+        if (take(Key::Delete) || take(Key::Backspace))
+            && let Some(id) = self.decor_sel.take()
+        {
+            self.edit(|l| l.remove_decor(&[id]));
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D)) {
+            self.duplicate_decor();
+        }
+        if take(Key::F) {
+            self.fit_pending = true;
+        }
+        // nudge
+        if let Some(id) = self.decor_sel {
+            let step = if ctx.input(|i| i.modifiers.shift) { 10.0 } else { 1.0 };
+            let mut d = Vec2::ZERO;
+            ctx.input_mut(|i| {
+                for (k, v) in [
+                    (Key::ArrowLeft, Vec2::new(-1.0, 0.0)),
+                    (Key::ArrowRight, Vec2::new(1.0, 0.0)),
+                    (Key::ArrowUp, Vec2::new(0.0, 1.0)),
+                    (Key::ArrowDown, Vec2::new(0.0, -1.0)),
+                ] {
+                    if i.consume_key(i.modifiers, k) {
+                        d = d + v * step;
+                    }
+                }
+            });
+            if d.length() > 0.0 {
+                self.edit(|l| {
+                    if let Some(x) = l.decor_mut(id) {
+                        x.shape.translate(d);
+                    }
+                });
+            }
+        }
+    }
+
+    /// Close the polygon or end the line being drawn.
+    fn finish_points(&mut self) {
+        let pts = std::mem::take(&mut self.decor_pts);
+        let layer = self.layout.current_layer;
+        let shape = match self.decor_tool {
+            DecorTool::Polygon if pts.len() >= 3 => {
+                Shape::Polygon { pts, preset: self.decor_preset, label: String::new() }
+            }
+            DecorTool::Line if pts.len() >= 2 => Shape::Line { pts, width: 3.0, color: Rgba([0x55, 0x4B, 0x40, 0xFF]) },
+            _ => return,
+        };
+        let id = self.edit(|l| l.add_decor(shape, layer));
+        self.decor_sel = Some(id);
+    }
+
+    /// Snap to track ends when close (screen distance).
+    fn snap_point(&self, w: Vec2) -> Vec2 {
+        let mut best = (10.0_f32, w);
+        for p in &self.layout.parts {
+            for e in self.layout.world_ends(p) {
+                let d = self.cam.to_screen(e.pos).distance(self.cam.to_screen(w));
+                if d < best.0 {
+                    best = (d, e.pos);
+                }
+            }
+        }
+        best.1
+    }
+
+    // ------------------------------------------------------------------ canvas
+
+    pub(super) fn decor_canvas(&mut self, ui: &mut Ui) {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+        self.cam.viewport = resp.rect;
+        let ctx = ui.ctx().clone();
+        let pal = self.pal;
+        if self.fit_pending && resp.rect.width() > 10.0 {
+            let b = self.layout.table.bounds().union(self.layout.bounds()).expand(60.0);
+            self.cam.fit(b, 30.0);
+            self.fit_pending = false;
+        }
+        if let Some(hp) = ctx.pointer_hover_pos().filter(|_| resp.contains_pointer()) {
+            let (scroll, zoom) = ctx.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
+            if zoom != 1.0 {
+                self.cam.zoom_at(hp, zoom as f64);
+            } else if scroll != UVec2::ZERO {
+                self.cam.pan(scroll);
+            }
+        }
+        let hover = resp.hover_pos();
+        let world = hover.map(|p| self.cam.to_world(p));
+        self.pointer_world = world;
+        let tol = (8.0 / self.cam.scale).max(2.0);
+        let hovered = world.and_then(|w| self.layout.pick_decor(w, tol));
+        let shift = ctx.input(|i| i.modifiers.shift);
+        let alt = ctx.input(|i| i.modifiers.alt);
+
+        // ---- clicks
+        if resp.double_clicked() && matches!(self.decor_tool, DecorTool::Polygon | DecorTool::Line) {
+            self.finish_points();
+        } else if resp.clicked()
+            && let Some(w) = world
+        {
+            let layer = self.layout.current_layer;
+            match self.decor_tool {
+                DecorTool::Select => self.decor_sel = hovered,
+                DecorTool::Text => {
+                    let size = (self.layout.table.width / 60.0).clamp(10.0, 60.0);
+                    let id = self
+                        .edit(|l| l.add_decor(Shape::Text { at: w, text: "Texte".into(), size, angle: 0.0 }, layer));
+                    self.decor_sel = Some(id);
+                    self.focus_text = true;
+                    self.decor_tool = DecorTool::Select;
+                }
+                DecorTool::Dimension => {
+                    let p = self.snap_point(w);
+                    if let Some(a) = self.decor_pts.pop() {
+                        if a.distance(p) > 1.0 {
+                            let id = self.edit(|l| l.add_decor(Shape::Dimension { a, b: p }, layer));
+                            self.decor_sel = Some(id);
+                        }
+                    } else {
+                        self.decor_pts.push(p);
+                    }
+                }
+                DecorTool::Polygon | DecorTool::Line => {
+                    let close_first = self.decor_tool == DecorTool::Polygon
+                        && self.decor_pts.len() >= 3
+                        && self.cam.to_screen(self.decor_pts[0]).distance(self.cam.to_screen(w)) < 10.0;
+                    if close_first {
+                        self.finish_points();
+                    } else {
+                        self.decor_pts.push(w);
+                    }
+                }
+                DecorTool::Calibrate => {
+                    if let Some((p1, _)) = self.calib {
+                        self.calib = Some((p1, Some(w)));
+                    } else {
+                        self.calib = Some((w, None));
+                    }
+                }
+                DecorTool::Rect | DecorTool::Circle => {}
+            }
+        }
+
+        // ---- drags: draw rectangles and circles, move items, or pan
+        if resp.drag_started() {
+            let press = ctx.input(|i| i.pointer.press_origin()).map(|p| self.cam.to_world(p));
+            if let Some(p) = press {
+                let on_item = self.layout.pick_decor(p, tol);
+                let tool = self.decor_tool;
+                self.decor_drag = Some(if matches!(tool, DecorTool::Rect | DecorTool::Circle) {
+                    super::DecorDrag::Create { start: p }
+                } else if alt && self.layout.background.is_some() {
+                    super::DecorDrag::Background { last: p }
+                } else if tool == DecorTool::Select && on_item.is_some() {
+                    self.decor_sel = on_item;
+                    super::DecorDrag::Move { moved: false, last: p }
+                } else {
+                    super::DecorDrag::Pan
+                });
+            }
+        }
+        if resp.dragged() {
+            let delta = resp.drag_delta();
+            // follow the pointer from where it was pressed, so nothing is lost to the drag threshold
+            let step = |last: &mut Vec2| {
+                let now = world.unwrap_or(*last);
+                let d = now - *last;
+                *last = now;
+                d
+            };
+            match &mut self.decor_drag {
+                Some(super::DecorDrag::Pan) => self.cam.pan(delta),
+                Some(super::DecorDrag::Move { moved, last }) => {
+                    let d = step(last);
+                    if !*moved {
+                        self.history.record(&self.layout);
+                        *moved = true;
+                    }
+                    if let Some(id) = self.decor_sel
+                        && let Some(x) = self.layout.decor_mut(id)
+                    {
+                        x.shape.translate(d);
+                        self.rev += 1;
+                    }
+                }
+                Some(super::DecorDrag::Background { last }) => {
+                    let d = step(last);
+                    if let Some(bg) = &mut self.layout.background {
+                        bg.origin = bg.origin + d;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let creating = match self.decor_drag {
+            Some(super::DecorDrag::Create { start }) => world.map(|w| self.new_area(start, w, shift)),
+            _ => None,
+        };
+        if resp.drag_stopped() {
+            if let (Some(super::DecorDrag::Create { .. }), Some(Some(shape))) = (self.decor_drag, creating.clone()) {
+                let layer = self.layout.current_layer;
+                let id = self.edit(|l| l.add_decor(shape, layer));
+                self.decor_sel = Some(id);
+            }
+            self.decor_drag = None;
+        }
+
+        // ---- drawing
+        painter.rect_filled(resp.rect, 0.0, pal.canvas);
+        self.draw_backdrop(&painter);
+        self.draw_decor_under(&painter, &ctx);
+        for i in self.draw_order() {
+            let p = &self.layout.parts[i];
+            if !self.layout.layer_visible(p.layer) {
+                continue;
+            }
+            render::draw_part(
+                &painter,
+                &self.cam,
+                self.layout.def_of(p),
+                &p.transform,
+                &PartLook { halo: None, alpha: 0.55 },
+                &pal,
+            );
+        }
+        self.draw_decor_over(&painter);
+        // selection and hover outlines
+        for (id, strong) in [(hovered, false), (self.decor_sel, true)] {
+            let Some(d) = id.and_then(|id| self.layout.decor.iter().find(|d| d.id == id)) else { continue };
+            let b = d.shape.bounds();
+            let r = Rect::from_two_pos(self.cam.to_screen(b.min), self.cam.to_screen(b.max)).expand(4.0);
+            painter.rect_stroke(
+                r,
+                4.0,
+                Stroke::new(if strong { 2.0 } else { 1.0 }, pal.accent.gamma_multiply(if strong { 1.0 } else { 0.6 })),
+                StrokeKind::Outside,
+            );
+        }
+        // the shape being drawn
+        if let Some(Some(shape)) = &creating {
+            self.draw_shape(&painter, shape, 0.7);
+            let b = shape.bounds();
+            let text = match shape {
+                Shape::Circle { radius, .. } => format!("Ø {}", cm(radius * 2.0)),
+                _ => format!("{} × {}", cm(b.size().x), cm(b.size().y)),
+            };
+            if let Some(h) = hover {
+                self.tag(&painter, h + UVec2::new(16.0, 16.0), &text);
+            }
+        }
+        if let Some(w) = world {
+            let accent = Stroke::new(2.0, pal.accent);
+            match self.decor_tool {
+                DecorTool::Polygon | DecorTool::Line if !self.decor_pts.is_empty() => {
+                    let mut pts: Vec<Pos2> = self.decor_pts.iter().map(|p| self.cam.to_screen(*p)).collect();
+                    pts.push(self.cam.to_screen(w));
+                    painter.add(EShape::line(pts.clone(), accent));
+                    for p in &pts[..pts.len() - 1] {
+                        painter.circle_filled(*p, 4.0, pal.accent);
+                    }
+                }
+                DecorTool::Dimension => {
+                    let p = self.snap_point(w);
+                    painter.circle_stroke(self.cam.to_screen(p), 6.0, accent);
+                    if let Some(a) = self.decor_pts.first() {
+                        self.draw_shape(&painter, &Shape::Dimension { a: *a, b: p }, 0.8);
+                    }
+                }
+                DecorTool::Calibrate => {
+                    if let Some((p1, p2)) = self.calib {
+                        let end = p2.unwrap_or(w);
+                        painter.line_segment(
+                            [self.cam.to_screen(p1), self.cam.to_screen(end)],
+                            Stroke::new(2.0, pal.warn),
+                        );
+                        painter.circle_filled(self.cam.to_screen(p1), 5.0, pal.warn);
+                        painter.circle_filled(self.cam.to_screen(end), 5.0, pal.warn);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.decor_tool == DecorTool::Select && hovered.is_some() {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        let now = ctx.input(|i| i.time);
+        self.draw_toast(&painter, resp.rect, now);
+        self.calibration_popup(&ctx);
+    }
+
+    fn tag(&self, painter: &egui::Painter, at: Pos2, text: &str) {
+        let pal = self.pal;
+        let g = painter.layout_no_wrap(text.to_owned(), FontId::proportional(12.0), pal.text);
+        let r = Rect::from_min_size(at, g.size()).expand2(UVec2::new(8.0, 5.0));
+        painter.rect(r, 6.0, pal.card, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+        painter.galley(r.min + UVec2::new(8.0, 5.0), g, pal.text);
+    }
+
+    /// A rectangle or circle from a drag.
+    fn new_area(&self, start: Vec2, end: Vec2, square: bool) -> Option<Shape> {
+        let preset = self.decor_preset;
+        match self.decor_tool {
+            DecorTool::Rect => {
+                let mut d = end - start;
+                if square {
+                    let m = d.x.abs().max(d.y.abs());
+                    d = Vec2::new(m * d.x.signum(), m * d.y.signum());
+                }
+                (d.x.abs() > 2.0 && d.y.abs() > 2.0).then(|| Shape::Rect {
+                    center: start + d * 0.5,
+                    w: d.x.abs(),
+                    h: d.y.abs(),
+                    angle: 0.0,
+                    preset,
+                    label: String::new(),
+                })
+            }
+            DecorTool::Circle => {
+                let r = start.distance(end);
+                (r > 2.0).then(|| Shape::Circle { center: start, radius: r, preset, label: String::new() })
+            }
+            _ => None,
+        }
+    }
+
+    /// Ask the real distance between the two calibration points.
+    fn calibration_popup(&mut self, ctx: &egui::Context) {
+        let Some((p1, Some(p2))) = self.calib else { return };
+        let pal = self.pal;
+        let at = self.cam.to_screen(p2) + UVec2::new(14.0, 10.0);
+        let mut done = None;
+        let mut cancel = false;
+        egui::Area::new(egui::Id::unique("calibration")).fixed_pos(at).order(egui::Order::Foreground).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).fill(pal.card).show(ui, |ui| {
+                ui.label(bold("Distance réelle entre ces deux points"));
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut self.calib_cm).range(0.1..=10_000.0).speed(0.5).suffix(" cm"));
+                    if ui.button("OK").clicked() {
+                        done = Some(self.calib_cm);
+                    }
+                    if ui.button("Annuler").clicked() {
+                        cancel = true;
+                    }
+                });
+                ui.label(RichText::new(format!("Sur l'image : {}", cm(p1.distance(p2)))).small().color(pal.text_weak));
+            });
+        });
+        if let Some(real) = done {
+            self.edit(|l| {
+                if let Some(bg) = &mut l.background {
+                    bg.calibrate(p1, p2, real * 10.0);
+                }
+            });
+            self.set_decor_tool(DecorTool::Select);
+            self.notify("Image de fond mise à l'échelle", ToastKind::Success);
+        } else if cancel {
+            self.calib = None;
+        }
+    }
+
+    pub(super) fn decor_status(&self) -> String {
+        self.decor_tool.hint().to_owned()
+    }
+}
+
+/// Load a PNG/JPEG file as a texture.
+fn load_texture(ctx: &egui::Context, path: &str) -> Option<(egui::TextureHandle, [usize; 2])> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some((ctx.load_texture(format!("bg:{path}"), color, egui::TextureOptions::LINEAR), size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triangulates_a_concave_polygon() {
+        // an L shape
+        let pts: Vec<Pos2> = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (10.0, 10.0), (10.0, 20.0), (0.0, 20.0)]
+            .iter()
+            .map(|&(x, y)| Pos2::new(x, y))
+            .collect();
+        let tris = triangulate(&pts);
+        assert_eq!(tris.len(), 4);
+        let area: f32 = tris
+            .iter()
+            .map(|t| {
+                let (a, b, c) = (pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]);
+                ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs() / 2.0
+            })
+            .sum();
+        assert!((area - 300.0).abs() < 1e-3);
+    }
+}

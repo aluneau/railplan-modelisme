@@ -25,6 +25,15 @@ const SNAP_PX: f64 = 18.0;
 const SNAP_ANGLE: f64 = 0.35;
 const ROTATE_STEP: f64 = std::f64::consts::PI / 12.0; // 15°
 
+/// What a drag does in Décor mode.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DecorDrag {
+    Create { start: Vec2 },
+    Move { moved: bool, last: Vec2 },
+    Background { last: Vec2 },
+    Pan,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExportFormat {
     Pdf,
@@ -124,6 +133,17 @@ pub struct RailApp {
     flex_from: Option<EndRef>,
     context_world: Option<Vec2>,
     show_order: bool,
+
+    // décor mode
+    decor_tool: decor_mode::DecorTool,
+    decor_preset: model::decor::Preset,
+    decor_sel: Option<model::decor::DecorId>,
+    decor_pts: Vec<Vec2>,
+    decor_drag: Option<DecorDrag>,
+    bg_tex: Option<(String, egui::TextureHandle, [usize; 2])>,
+    calib: Option<(Vec2, Option<Vec2>)>,
+    calib_cm: f64,
+    focus_text: bool,
 }
 
 impl RailApp {
@@ -182,6 +202,15 @@ impl RailApp {
             flex_from: None,
             context_world: None,
             show_order: false,
+            decor_tool: decor_mode::DecorTool::Select,
+            decor_preset: model::decor::Preset::Building,
+            decor_sel: None,
+            decor_pts: Vec::new(),
+            decor_drag: None,
+            bg_tex: None,
+            calib: None,
+            calib_cm: 100.0,
+            focus_text: false,
         };
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
@@ -219,6 +248,58 @@ impl RailApp {
                 "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
                 "help" => self.show_help = true,
                 "trains" => self.demo_trains(),
+                "decor" => {
+                    use model::decor::{Preset, Shape};
+                    let l = &mut self.layout;
+                    let c = |x, y| Vec2::new(x, y);
+                    let none = String::new;
+                    l.add_decor(
+                        Shape::Rect {
+                            center: c(900.0, 540.0),
+                            w: 260.0,
+                            h: 90.0,
+                            angle: 0.0,
+                            preset: Preset::Building,
+                            label: "Gare".into(),
+                        },
+                        0,
+                    );
+                    l.add_decor(
+                        Shape::Rect {
+                            center: c(900.0, 600.0),
+                            w: 520.0,
+                            h: 30.0,
+                            angle: 0.0,
+                            preset: Preset::Platform,
+                            label: none(),
+                        },
+                        0,
+                    );
+                    l.add_decor(
+                        Shape::Circle {
+                            center: c(560.0, 450.0),
+                            radius: 110.0,
+                            preset: Preset::Water,
+                            label: "Étang".into(),
+                        },
+                        0,
+                    );
+                    l.add_decor(
+                        Shape::Polygon {
+                            pts: vec![c(1150.0, 330.0), c(1400.0, 300.0), c(1450.0, 520.0), c(1250.0, 560.0)],
+                            preset: Preset::Grass,
+                            label: none(),
+                        },
+                        0,
+                    );
+                    l.add_decor(
+                        Shape::Text { at: c(900.0, 450.0), text: "Saint-Rail".into(), size: 40.0, angle: 0.0 },
+                        0,
+                    );
+                    l.add_decor(Shape::Dimension { a: c(0.0, -60.0), b: c(1800.0, -60.0) }, 0);
+                    self.rev += 1;
+                    self.set_mode(Mode::Decor);
+                }
                 "relief" => {
                     // a ramp: flat on one side, 6 cm up on the other
                     let ids: Vec<PartId> = self.layout.parts.iter().map(|p| p.id).collect();
@@ -652,6 +733,13 @@ impl RailApp {
             return;
         }
         let none = Modifiers::NONE;
+        if self.mode == Mode::Decor {
+            self.decor_shortcuts(ctx);
+            if take(none, Key::Questionmark) || take(none, Key::H) {
+                self.show_help = !self.show_help;
+            }
+            return;
+        }
         if self.mode == Mode::Relief {
             if take(none, Key::Escape) {
                 self.height_edit = None;
@@ -795,6 +883,7 @@ impl RailApp {
             let modes = [
                 (Mode::Build, "✏ Construire", "Poser et modifier la voie"),
                 (Mode::Relief, "▲ Altitudes", "Hauteurs, pentes, ponts et profil en long"),
+                (Mode::Decor, "■ Décor", "Textes, cotes, bâtiments, zones, calques et image de fond"),
                 (Mode::Operate, "▶ Exploiter", "Faire rouler des trains, manœuvrer aiguillages et signaux"),
             ];
             let seg_w = 128.0 * modes.len() as f32 + 8.0;
@@ -870,6 +959,7 @@ impl RailApp {
                 Mode::Relief => Some(
                     "Cliquez un raccord pour fixer sa hauteur · cliquez une voie pour son profil · F : tout voir".to_owned(),
                 ),
+                Mode::Decor => Some(self.decor_status()),
                 Mode::Build => None,
             };
             let hint = if let Some(h) = &operate_hint {
@@ -1369,6 +1459,7 @@ impl RailApp {
         painter.rect_filled(resp.rect, 0.0, pal.canvas);
         self.draw_backdrop(&painter);
 
+        self.draw_decor_under(&painter, &ctx);
         let hl_part = if self.drag.is_none() { hovered_part } else { None };
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
@@ -1389,6 +1480,8 @@ impl RailApp {
                 self.draw_signal(&painter, p, dir, aspect, false, 0.8);
             }
         }
+
+        self.draw_decor_over(&painter);
 
         // ghost preview of the catalogue card under the mouse
         if let (Some(def), Some(e)) = (&self.hovered_card, self.active_end)
@@ -1513,6 +1606,18 @@ impl RailApp {
             {
                 self.split_flex(id, w);
                 ui.close();
+            }
+            if self.layout.layers.len() > 1 {
+                ui.menu_button("Mettre sur le calque", |ui| {
+                    let names: Vec<String> = self.layout.layers.iter().map(|l| l.name.clone()).collect();
+                    for (i, name) in names.iter().enumerate() {
+                        if ui.button(name).clicked() {
+                            let sel = self.selection.clone();
+                            self.edit(|l| l.set_parts_layer(&sel, i));
+                            ui.close();
+                        }
+                    }
+                });
             }
             ui.separator();
             if ui.button(RichText::new("Supprimer").color(pal.error)).clicked() {
@@ -1748,6 +1853,9 @@ impl eframe::App for RailApp {
                 Mode::Relief => {
                     egui::ScrollArea::vertical().show(ui, |ui| self.relief_panel(ui));
                 }
+                Mode::Decor => {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.decor_panel(ui));
+                }
                 Mode::Operate => {
                     egui::ScrollArea::vertical().show(ui, |ui| self.operate_panel(ui));
                 }
@@ -1757,7 +1865,13 @@ impl eframe::App for RailApp {
                 .default_size(290.0)
                 .size_range(240.0..=420.0)
                 .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(14, 6)))
-                .show(ui, |ui| self.inspector(ui));
+                .show(ui, |ui| {
+                    if self.mode == Mode::Decor {
+                        egui::ScrollArea::vertical().show(ui, |ui| self.decor_inspector(ui));
+                    } else {
+                        self.inspector(ui);
+                    }
+                });
         }
         self.tick(&ctx);
         if self.has_profile() {
@@ -1771,6 +1885,7 @@ impl eframe::App for RailApp {
         egui::CentralPanel::no_frame().show(ui, |ui| match self.mode {
             Mode::Build => self.canvas(ui),
             Mode::Relief => self.relief_canvas(ui),
+            Mode::Decor => self.decor_canvas(ui),
             Mode::Operate => self.operate_canvas(ui),
         });
         if !self.layout.parts.is_empty() {
@@ -1787,6 +1902,7 @@ impl eframe::App for RailApp {
     }
 }
 
+mod decor_mode;
 mod flex_tool;
 mod operate;
 mod order;

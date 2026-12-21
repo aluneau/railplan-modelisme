@@ -564,3 +564,110 @@ fn flex_track_can_be_cut() {
     assert_eq!(a.joints.len(), 2);
     assert!((a.track_length - (188.3 + 400.0)).abs() < 0.5, "{}", a.track_length);
 }
+
+// ---------------------------------------------------------------- décor mode
+
+fn drag(h: &mut Harness<'_, RailApp>, from: Pos2, to: Pos2) {
+    h.hover_at(from);
+    h.run_steps(1);
+    h.drag_at(from);
+    h.run_steps(1);
+    for i in 1..=8 {
+        h.hover_at(from + (to - from) * (i as f32 / 8.0));
+        h.run_steps(1);
+    }
+    h.drop_at(to);
+    h.run_steps(2);
+}
+
+fn decor_mode(h: &mut Harness<'_, RailApp>) {
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(3);
+    h.get_by_label("■ Décor").click();
+    h.run_steps(3);
+    assert_eq!(h.state().mode, Mode::Decor);
+}
+
+#[test]
+fn draw_a_building_label_it_and_move_it() {
+    let mut h = harness();
+    decor_mode(&mut h);
+    press(&mut h, Key::B);
+    assert_eq!(h.state().decor_tool, decor_mode::DecorTool::Rect);
+    let (a, b) = {
+        let app = h.state();
+        (app.cam.to_screen(Vec2::new(800.0, 400.0)), app.cam.to_screen(Vec2::new(1000.0, 500.0)))
+    };
+    drag(&mut h, a, b);
+    let d = h.state().layout.decor.clone();
+    assert_eq!(d.len(), 1, "one building drawn");
+    let model::decor::Shape::Rect { w, h: depth, preset, .. } = d[0].shape.clone() else { panic!("{:?}", d[0]) };
+    assert!((w - 200.0).abs() < 3.0 && (depth - 100.0).abs() < 3.0, "{w} × {depth}");
+    assert_eq!(preset, model::decor::Preset::Building);
+    assert_eq!(h.state().decor_sel, Some(d[0].id));
+    // select tool: drag it 10 cm to the right
+    press(&mut h, Key::Escape);
+    let (c, e) = {
+        let app = h.state();
+        (app.cam.to_screen(Vec2::new(900.0, 450.0)), app.cam.to_screen(Vec2::new(1000.0, 450.0)))
+    };
+    drag(&mut h, c, e);
+    let model::decor::Shape::Rect { center, .. } = h.state().layout.decor[0].shape.clone() else { panic!() };
+    assert!((center.x - 1000.0).abs() < 3.0, "{center:?}");
+    // undo the move, then delete with ⌫
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    let model::decor::Shape::Rect { center, .. } = h.state().layout.decor[0].shape.clone() else { panic!() };
+    assert!((center.x - 900.0).abs() < 3.0);
+    h.state_mut().decor_sel = Some(h.state().layout.decor[0].id);
+    press(&mut h, Key::Backspace);
+    assert!(h.state().layout.decor.is_empty());
+}
+
+#[test]
+fn text_dimension_and_polygon_tools() {
+    let mut h = harness();
+    decor_mode(&mut h);
+    // text: one click, then type in the inspector
+    press(&mut h, Key::T);
+    let p = h.state().cam.to_screen(Vec2::new(900.0, 450.0));
+    click_canvas(&mut h, p);
+    assert!(matches!(h.state().layout.decor[0].shape, model::decor::Shape::Text { .. }));
+    // dimension between two track ends snaps to them (the text field has the keyboard: use the button)
+    h.get_by_label("Cote  ·  K").click();
+    h.run_steps(2);
+    let a = h.state_mut().analysis().clone();
+    let (e1, e2) = (a.joints[0].2, a.joints[5].2);
+    let (s1, s2) = (h.state().cam.to_screen(e1 + Vec2::new(1.0, 1.0)), h.state().cam.to_screen(e2));
+    click_canvas(&mut h, s1);
+    click_canvas(&mut h, s2);
+    let model::decor::Shape::Dimension { a: da, b: db } = h.state().layout.decor[1].shape.clone() else { panic!() };
+    assert!(da.distance(e1) < 0.6 && db.distance(e2) < 0.6, "snapped to the joints");
+    // polygon: three clicks and Enter
+    press(&mut h, Key::P);
+    for (x, y) in [(300.0, 300.0), (500.0, 300.0), (400.0, 500.0)] {
+        let s = h.state().cam.to_screen(Vec2::new(x, y));
+        click_canvas(&mut h, s);
+    }
+    press(&mut h, Key::Enter);
+    let n = h.state().layout.decor.len();
+    assert_eq!(n, 3);
+    assert!(matches!(h.state().layout.decor[2].shape, model::decor::Shape::Polygon { ref pts, .. } if pts.len() == 3));
+    screenshot(&mut h, "50_decor");
+}
+
+#[test]
+fn hidden_layers_hide_track_from_picking() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(2);
+    let id = h.state().layout.parts[0].id;
+    let at = h.state().layout.world_segments(&h.state().layout.parts[0])[0].point_at(50.0);
+    h.state_mut().edit(|l| {
+        let top = l.add_layer("Niveau 1");
+        l.set_parts_layer(&[id], top);
+        l.layers[top].visible = false;
+    });
+    assert_eq!(h.state().layout.pick(at, 5.0), None);
+    assert_eq!(h.state_mut().draw_order().len(), 19, "the hidden piece is not drawn");
+}

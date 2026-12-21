@@ -14,6 +14,7 @@ pub enum Mode {
     #[default]
     Build,
     Relief,
+    Decor,
     Operate,
 }
 
@@ -57,6 +58,8 @@ impl RailApp {
         self.active_end = None;
         self.drag = None;
         self.height_edit = None;
+        self.decor_sel = None;
+        self.set_decor_tool(super::decor_mode::DecorTool::Select);
         self.fit_pending = true;
         if mode != Mode::Operate {
             self.playing = false;
@@ -405,6 +408,7 @@ impl RailApp {
         // ---- drawing
         painter.rect_filled(resp.rect, 0.0, pal.canvas);
         self.draw_backdrop(&painter);
+        self.draw_decor_under(&painter, &ctx);
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             let look = if turnout_under == Some(p.id) && self.tool == Tool::Drive && train_under.is_none() {

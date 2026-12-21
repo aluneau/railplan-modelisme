@@ -26,6 +26,13 @@ cargo run --release -p railplan
 - **▲ Altitudes**: click a joint to fix its rail height; heights in between are computed for an
   even grade. Track is coloured by grade, crossings are checked for clearance, and clicking a
   track shows its profile. Heights are printed on the PDF sheets.
+- **■ Décor**: labels, dimension lines (snapping to track ends), buildings and zones with ready-made
+  styles (building, platform, road, water, grass, rock), lines, layers (visible / locked, for track
+  pieces too), and a background image scaled by clicking two points of known distance.
+- **〰 Voie flexible** (V): draw flex track from an open end, or click another open end to join the two
+  with a smooth curve; right-click a flex piece to cut it.
+- **Fichier → Commander les pièces…**: search links per article and a ready-made request for an AI
+  assistant to compare shops and fill a basket (it stops before payment).
 - `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,
   flex track, Cornu/Bézier track; easements are approximated. Turntables and scenery are skipped.
 

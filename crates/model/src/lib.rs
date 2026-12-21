@@ -206,6 +206,7 @@ impl Layout {
     pub fn pick(&self, at: Vec2, tol: f64) -> Option<PartId> {
         self.parts
             .iter()
+            .filter(|p| self.layer_usable(p.layer))
             .filter_map(|p| {
                 let d = self.world_segments(p).iter().map(|s| s.distance_to(at)).fold(f64::INFINITY, f64::min);
                 (d <= tol).then_some((d, p.id))
@@ -220,7 +221,7 @@ impl Layout {
             .iter()
             .filter(|p| {
                 let b = self.part_bounds(p);
-                rect.contains(b.min) && rect.contains(b.max)
+                self.layer_usable(p.layer) && rect.contains(b.min) && rect.contains(b.max)
             })
             .map(|p| p.id)
             .collect()
