@@ -25,6 +25,25 @@ const SNAP_PX: f64 = 18.0;
 const SNAP_ANGLE: f64 = 0.35;
 const ROTATE_STEP: f64 = std::f64::consts::PI / 12.0; // 15°
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportFormat {
+    Pdf,
+    Svg,
+    Dxf,
+    Xtc,
+}
+
+impl ExportFormat {
+    fn filter(self) -> (&'static str, &'static str) {
+        match self {
+            ExportFormat::Pdf => ("PDF à imprimer (A4, taille réelle)", "pdf"),
+            ExportFormat::Svg => ("Image SVG 1:1", "svg"),
+            ExportFormat::Dxf => ("Dessin DXF", "dxf"),
+            ExportFormat::Xtc => ("Réseau XTrackCAD", "xtc"),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct Settings {
     dark: bool,
@@ -164,6 +183,11 @@ impl RailApp {
         };
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
+        }
+        if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from)
+            && path.is_file()
+        {
+            app.open_path(&path);
         }
         if let Ok(demo) = std::env::var("RAILPLAN_DEMO") {
             app.demo(&demo);
@@ -521,31 +545,39 @@ impl RailApp {
         }
     }
 
-    /// Export the plan: PDF to print at real size on A4 sheets, or a 1:1 SVG.
-    fn export(&mut self, pdf: bool) {
+    /// Export the plan in one of the output formats.
+    fn export(&mut self, fmt: ExportFormat) {
         if self.layout.parts.is_empty() {
             self.notify("Rien à exporter : le réseau est vide", ToastKind::Info);
             return;
         }
-        let ext = if pdf { "pdf" } else { "svg" };
-        let mut d = rfd::FileDialog::new().set_file_name(format!("{}.{ext}", self.layout.name));
-        d = if pdf {
-            d.add_filter("PDF à imprimer (A4, taille réelle)", &["pdf"]).add_filter("Image SVG 1:1", &["svg"])
-        } else {
-            d.add_filter("Image SVG 1:1", &["svg"]).add_filter("PDF à imprimer (A4, taille réelle)", &["pdf"])
-        };
+        let (label, ext) = fmt.filter();
+        let mut d =
+            rfd::FileDialog::new().set_file_name(format!("{}.{ext}", self.layout.name)).add_filter(label, &[ext]);
         if let Some(dir) = &self.settings.last_dir {
             d = d.set_directory(dir);
         }
         let Some(path) = d.save_file() else { return };
-        let as_pdf = path.extension().map_or(pdf, |e| e.eq_ignore_ascii_case("pdf"));
         let analysis = self.analysis().clone();
-        let (bytes, done) = if as_pdf {
-            let bytes = crate::pdf::layout_pdf(&self.layout, &analysis);
-            let sheets = crate::pdf::sheet_count(&self.layout, &analysis);
-            (bytes, format!("PDF prêt : aperçu + {sheets} feuille{} A4 à imprimer à 100 %", plural(sheets)))
-        } else {
-            (crate::export::layout_svg(&self.layout, &analysis).into_bytes(), "Plan exporté (SVG 1:1)".to_owned())
+        let (bytes, done) = match fmt {
+            ExportFormat::Pdf => {
+                let sheets = crate::pdf::sheet_count(&self.layout, &analysis);
+                (
+                    crate::pdf::layout_pdf(&self.layout, &analysis),
+                    format!("PDF prêt : aperçu + {sheets} feuille{} A4 à imprimer à 100 %", plural(sheets)),
+                )
+            }
+            ExportFormat::Svg => {
+                (crate::export::layout_svg(&self.layout, &analysis).into_bytes(), "Plan exporté (SVG 1:1)".to_owned())
+            }
+            ExportFormat::Dxf => (
+                model::dxf::export_dxf(&self.layout).into_bytes(),
+                "Dessin DXF exporté (calques TABLE, CENTERLINE, RAILS, LABELS)".to_owned(),
+            ),
+            ExportFormat::Xtc => (
+                model::xtc_export::export_xtc(&self.layout).into_bytes(),
+                "Réseau enregistré pour XTrackCAD (.xtc)".to_owned(),
+            ),
         };
         match std::fs::write(&path, bytes) {
             Ok(()) => self.notify(done, ToastKind::Success),
@@ -600,10 +632,10 @@ impl RailApp {
             self.save(false);
         }
         if take(cmd, Key::E) {
-            self.export(false);
+            self.export(ExportFormat::Svg);
         }
         if take(cmd, Key::P) {
-            self.export(true);
+            self.export(ExportFormat::Pdf);
         }
         if take(cmd, Key::O) {
             self.open();
@@ -718,12 +750,21 @@ impl RailApp {
                 .on_hover_text("PDF à taille réelle sur feuilles A4, à poser sur la table (⌘P)")
                 .clicked()
             {
-                self.export(true);
+                self.export(ExportFormat::Pdf);
             }
-            if ui.button("Exporter…").on_hover_text("Plan SVG à l'échelle 1:1, avec la liste des pièces (⌘E)").clicked()
-            {
-                self.export(false);
-            }
+            ui.menu_button("Exporter ▾", |ui| {
+                ui.set_min_width(260.0);
+                for (fmt, title, sub) in [
+                    (ExportFormat::Svg, "Plan SVG 1:1", "Image vectorielle avec la liste des pièces (⌘E)"),
+                    (ExportFormat::Dxf, "Dessin DXF", "Pour un logiciel de CAO ou une découpe laser"),
+                    (ExportFormat::Xtc, "Fichier XTrackCAD (.xtc)", "Pour ouvrir le réseau dans XTrackCAD"),
+                ] {
+                    if ui.add(egui::Button::new(two_tone(&format!("{title}\n"), sub, &pal))).clicked() {
+                        self.export(fmt);
+                        ui.close();
+                    }
+                }
+            });
             ui.separator();
             for (m, label, tip) in [
                 (Mode::Build, "✏ Construire", "Poser et modifier la voie"),
