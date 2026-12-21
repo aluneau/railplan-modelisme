@@ -50,3 +50,16 @@ See [PLAN.md](PLAN.md) for the roadmap.
 
 GPL-3.0-or-later. Track libraries in `assets/params` come from XTrackCAD (GPL-2.0-or-later,
 see `assets/params/COPYING-XTrackCAD`).
+
+## Designing with an AI assistant (MCP)
+
+`railplan-mcp` is an MCP server: an assistant such as Claude can search the catalogues, lay track
+(`extend` with `S S C C G:2 …`), check the plan, list the parts, prepare a shopping list and open the
+result in railplan.
+
+```sh
+cargo build --release -p railplan-mcp -p railplan
+claude mcp add railplan -- "$PWD/target/release/railplan-mcp"
+```
+
+Details, the tool list and the Claude Desktop setup are in [docs/mcp.md](docs/mcp.md).
