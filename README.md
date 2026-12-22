@@ -41,6 +41,14 @@ cargo run --release -p railplan
   live preview. Parts are kept in the **Mes pièces** catalogue, an XTrackCAD `.xtp` file in the
   railplan data directory (`RAILPLAN_DATA`, else e.g. `~/Library/Application Support/railplan` or
   `~/.local/share/railplan`); right-click one of them to edit or delete it.
+- **Plaque tournante / Pont transbordeur**: set the size and tracks, place it like any piece; when
+  operating, click a track to bring the bridge to it, with the locomotive on board.
+- **Table** (right panel): rectangle, L, U, along the walls or modules; boards can be moved and resized
+  on the plan, with optional wooden frames and the list of wood to cut.
+- **Fichier → Matériel roulant…**: your locomotives, coaches and wagons (CSV import and export), to make
+  up trains in operating mode.
+- **Commande du réseau** (operating mode): named blocks with live occupancy, sensors that count trains,
+  and turnout motor addresses.
 - **Fichier → Commander les pièces…**: search links per article and a ready-made request for an AI
   assistant to compare shops and fill a basket (it stops before payment).
 - `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,
