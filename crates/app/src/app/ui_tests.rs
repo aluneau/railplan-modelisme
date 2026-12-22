@@ -1726,3 +1726,41 @@ fn a_turnout_is_laid_by_hand_and_the_scale_changed() {
     command(&mut h, Key::Z);
     assert_eq!(h.state().layout.main_scale().as_deref(), Some("HO"));
 }
+
+#[test]
+fn lines_are_cut_trimmed_and_joined_with_the_mouse() {
+    use model::decor::{Rgba, Shape};
+    let mut h = harness();
+    decor_mode(&mut h);
+    let line = |a: (f64, f64), b: (f64, f64)| Shape::Line {
+        pts: vec![Vec2::new(a.0, a.1), Vec2::new(b.0, b.1)],
+        width: 3.0,
+        color: Rgba([0, 0, 0, 255]),
+    };
+    h.state_mut().edit(|l| {
+        l.decor.clear();
+        l.add_decor(line((500.0, 450.0), (1300.0, 450.0)), 0);
+        l.add_decor(line((700.0, 350.0), (700.0, 550.0)), 0);
+        l.add_decor(line((1000.0, 350.0), (1000.0, 550.0)), 0);
+    });
+    h.run_steps(2);
+    let click = |h: &mut Harness<'_, RailApp>, x: f64, y: f64| {
+        let p = h.state().cam.to_screen(Vec2::new(x, y));
+        click_canvas(h, p);
+    };
+    press(&mut h, Key::R);
+    click(&mut h, 850.0, 450.0);
+    assert_eq!(h.state().layout.decor.len(), 4, "the middle is gone");
+    command(&mut h, Key::Z);
+    assert_eq!(h.state().layout.decor.len(), 3, "in one undo step");
+    press(&mut h, Key::X);
+    click(&mut h, 850.0, 450.0);
+    assert_eq!(h.state().layout.decor.len(), 4);
+    press(&mut h, Key::J);
+    click(&mut h, 600.0, 450.0);
+    click(&mut h, 1200.0, 450.0);
+    assert_eq!(h.state().layout.decor.len(), 3);
+    h.get_by_label("Trait parallèle").click();
+    h.run_steps(3);
+    assert_eq!(h.state().layout.decor.len(), 4);
+}

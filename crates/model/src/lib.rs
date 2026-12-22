@@ -10,6 +10,7 @@ pub mod elevation;
 pub mod flex;
 pub mod handlaid;
 mod history;
+pub mod linework;
 pub mod network;
 pub mod shaping;
 pub mod sim;

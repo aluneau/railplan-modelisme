@@ -224,7 +224,7 @@ impl Typeface {
 }
 
 /// The look of a décor item, beyond its shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Style {
     pub dash: Dash,
@@ -233,6 +233,13 @@ pub struct Style {
     pub join: Join,
     pub font: Typeface,
     pub bold: bool,
+    /// Radius of the corners of straight lines and areas (mm); 0: sharp.
+    #[serde(skip_serializing_if = "no_radius")]
+    pub corner: f64,
+}
+
+fn no_radius(r: &f64) -> bool {
+    *r <= 0.0
 }
 
 impl Style {
@@ -283,6 +290,39 @@ pub fn smooth(pts: &[Vec2], closed: bool) -> Vec<Vec2> {
     out
 }
 
+/// Round the corners of a line or polygon, as far as the sides leave room.
+pub fn rounded(pts: &[Vec2], closed: bool, radius: f64) -> Vec<Vec2> {
+    let n = pts.len();
+    if n < 3 || radius <= 0.0 {
+        return pts.to_vec();
+    }
+    let mut out = Vec::new();
+    for i in 0..n {
+        let p = pts[i];
+        if !closed && (i == 0 || i + 1 == n) {
+            out.push(p);
+            continue;
+        }
+        let (a, b) = (pts[(i + n - 1) % n], pts[(i + 1) % n]);
+        let (u, v) = ((a - p).normalized(), (b - p).normalized());
+        let half = u.dot(v).clamp(-1.0, 1.0).acos() / 2.0;
+        // straight on, or folded back: nothing to round
+        if !(0.01..std::f64::consts::FRAC_PI_2 - 0.01).contains(&half) {
+            out.push(p);
+            continue;
+        }
+        let room = a.distance(p).min(b.distance(p)) / 2.0;
+        let back = (radius / half.tan()).min(room);
+        let r = back * half.tan();
+        let center = p + (u + v).normalized() * (r / half.sin());
+        let (from, to) = (p + u * back - center, p + v * back - center);
+        let sweep = geom::wrap_angle(to.angle() - from.angle());
+        let steps = ((sweep.abs() / 0.12).ceil() as usize).max(3);
+        out.extend((0..=steps).map(|k| center + from.rotate(sweep * k as f64 / steps as f64)));
+    }
+    out
+}
+
 /// The arc from `a` to `c` through `b`; straight when they are in line.
 pub fn arc_through(a: Vec2, b: Vec2, c: Vec2) -> Vec<Vec2> {
     let (u, v) = (b - a, c - a);
@@ -317,6 +357,15 @@ impl Decor {
             }
             (Shape::Polygon { pts, preset, label }, Join::Smooth) => {
                 Cow::Owned(Shape::Polygon { pts: smooth(pts, true), preset: *preset, label: label.clone() })
+            }
+            (Shape::Line { pts, width, color }, Join::Straight) if self.style.corner > 0.0 => {
+                Cow::Owned(Shape::Line { pts: rounded(pts, false, self.style.corner), width: *width, color: *color })
+            }
+            (Shape::Polygon { preset, label, .. } | Shape::Rect { preset, label, .. }, Join::Straight)
+                if self.style.corner > 0.0 =>
+            {
+                let pts = rounded(&self.shape.outline(), true, self.style.corner);
+                Cow::Owned(Shape::Polygon { pts, preset: *preset, label: label.clone() })
             }
             _ => Cow::Borrowed(&self.shape),
         }

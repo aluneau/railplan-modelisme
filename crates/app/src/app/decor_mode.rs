@@ -25,11 +25,15 @@ pub enum DecorTool {
     Line,
     Curve,
     Arc,
+    /// Work on lines already drawn.
+    Cut,
+    Trim,
+    Join,
     Calibrate,
 }
 
 impl DecorTool {
-    pub const ALL: [(DecorTool, &'static str, &'static str, Key); 9] = [
+    pub const ALL: [(DecorTool, &'static str, &'static str, Key); 12] = [
         (DecorTool::Select, "Sélection", "Choisir, déplacer, supprimer (Échap)", Key::Escape),
         (DecorTool::Text, "Texte", "Cliquez pour poser un texte (T)", Key::T),
         (DecorTool::Dimension, "Cote", "Cliquez deux points pour afficher leur distance (K)", Key::K),
@@ -39,6 +43,9 @@ impl DecorTool {
         (DecorTool::Line, "Trait", "Cliquez chaque point ; double-clic ou Entrée pour finir (L)", Key::L),
         (DecorTool::Curve, "Courbe", "Une courbe douce par les points cliqués ; double-clic pour finir (C)", Key::C),
         (DecorTool::Arc, "Arc", "Un arc de cercle : ses deux bouts, puis son milieu (A)", Key::A),
+        (DecorTool::Cut, "✂ Couper", "Couper un trait en deux, ou ouvrir une zone, à l'endroit cliqué (X)", Key::X),
+        (DecorTool::Trim, "Rogner", "Enlever le bout de trait cliqué, jusqu'aux traits qui le croisent (R)", Key::R),
+        (DecorTool::Join, "Joindre", "Faire un seul trait de deux : cliquez l'un, puis l'autre (J)", Key::J),
     ];
 
     fn hint(self) -> &'static str {
@@ -54,6 +61,11 @@ impl DecorTool {
             DecorTool::Line => "Cliquez chaque point · double-clic ou Entrée : terminer",
             DecorTool::Curve => "Cliquez les points de la courbe · double-clic ou Entrée : terminer",
             DecorTool::Arc => "Cliquez les deux bouts de l'arc, puis un point par où il passe",
+            DecorTool::Cut => "Cliquez un trait là où le couper · Échap : terminer",
+            DecorTool::Trim => "Cliquez le bout de trait à enlever : il part jusqu'aux croisements · Échap : terminer",
+            DecorTool::Join => {
+                "Cliquez deux traits à joindre par leurs bouts les plus proches · deux fois le même : le fermer"
+            }
             DecorTool::Calibrate => "Cliquez deux points de l'image dont vous connaissez la distance réelle",
         }
     }
@@ -436,6 +448,12 @@ impl RailApp {
             });
             ui.end_row();
         }
+        let corners = matches!(shape, Shape::Rect { .. } | Shape::Polygon { .. }) || points >= 3;
+        if corners && style.join == Join::Straight {
+            ui.label("Arrondi");
+            ui.add(crate::library::small_field(&mut style.corner, 0.0..=1000.0)).on_hover_text("Rayon des coins");
+            ui.end_row();
+        }
         before != *style
     }
 
@@ -633,6 +651,7 @@ impl RailApp {
 
     pub(super) fn set_decor_tool(&mut self, tool: DecorTool) {
         self.decor_tool = tool;
+        self.line_to_join = None;
         self.decor_pts.clear();
         self.decor_drag = None;
         self.calib = None;
@@ -653,6 +672,7 @@ impl RailApp {
         let mut shape = d.shape.clone();
         let mut layer = d.layer;
         let mut style = d.style;
+        let shape_kind = shape.clone();
         ui.label(bold(shape.label_fr()));
         let focus = std::mem::take(&mut self.focus_text);
         let mut changed = false;
@@ -750,6 +770,9 @@ impl RailApp {
             });
         }
         self.points_row(ui, id);
+        if !matches!(shape_kind, Shape::Text { .. } | Shape::Dimension { .. }) {
+            self.parallel_row(ui, id);
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui.button("Dupliquer").on_hover_text(super::keys("⌘D")).clicked() {
@@ -792,6 +815,56 @@ impl RailApp {
             }
             _ => {}
         }
+    }
+
+    /// A click with one of the tools that work on lines already drawn.
+    fn rework_line(&mut self, on: Option<model::decor::DecorId>, w: Vec2) {
+        let Some(id) = on else {
+            self.notify("Cliquez sur un trait ou le bord d'une zone", ToastKind::Info);
+            return;
+        };
+        // tried on a copy first: a refusal must not leave an empty undo step
+        let mut l = self.layout.clone();
+        let done = match self.decor_tool {
+            DecorTool::Cut => l.cut_line(id, w).map(|v| v.last().copied()),
+            DecorTool::Trim => l.trim_line(id, w).map(|_| None),
+            _ => match self.line_to_join.take() {
+                None => {
+                    self.line_to_join = Some(id);
+                    self.decor_sel = Some(id);
+                    return;
+                }
+                Some(first) => l.join_lines(first, id).map(Some),
+            },
+        };
+        match done {
+            Ok(sel) => {
+                self.edit(|now| *now = l);
+                self.decor_sel = sel;
+            }
+            Err(e) => self.notify(e, ToastKind::Info),
+        }
+    }
+
+    /// Lay a copy of the item beside it.
+    fn parallel_row(&mut self, ui: &mut Ui, id: model::decor::DecorId) {
+        ui.horizontal(|ui| {
+            let mut d = self.line_gap;
+            if ui.add(crate::library::small_field(&mut d, -500.0..=500.0)).changed() {
+                self.line_gap = d;
+            }
+            let tip = "Une copie à cette distance : à gauche d'un trait, autour d'une zone ; négatif : de l'autre côté";
+            if ui.button("Trait parallèle").on_hover_text(tip).clicked() {
+                let mut l = self.layout.clone();
+                match l.parallel_line(id, d) {
+                    Ok(new) => {
+                        self.edit(|now| *now = l);
+                        self.decor_sel = Some(new);
+                    }
+                    Err(e) => self.notify(e, ToastKind::Info),
+                }
+            }
+        });
     }
 
     /// Take away the point that was clicked. False when there is none, or too few would be left.
@@ -1013,10 +1086,14 @@ impl RailApp {
             && let Some(w) = world
         {
             let layer = self.layout.current_layer;
-            let draws = !matches!(self.decor_tool, DecorTool::Select | DecorTool::Calibrate);
+            let draws = !matches!(
+                self.decor_tool,
+                DecorTool::Select | DecorTool::Calibrate | DecorTool::Cut | DecorTool::Trim | DecorTool::Join
+            );
             let refused = draws && !self.layer_ready();
             match self.decor_tool {
                 _ if refused => self.decor_pts.clear(),
+                DecorTool::Cut | DecorTool::Trim | DecorTool::Join => self.rework_line(hovered, w),
                 DecorTool::Select => {
                     self.decor_point = hover.and_then(|p| self.decor_handle_at(p)).filter(|h| !h.1).map(|h| h.0);
                     if self.decor_point.is_none() {

@@ -244,6 +244,10 @@ pub struct RailApp {
     decor_style: model::decor::Style,
     /// Point of the chosen item that was clicked.
     decor_point: Option<usize>,
+    /// First of two lines to join.
+    line_to_join: Option<model::decor::DecorId>,
+    /// Distance of the next parallel line (mm).
+    line_gap: f64,
     bg_tex: Option<(String, egui::TextureHandle, [usize; 2])>,
     calib: Option<(Vec2, Option<Vec2>)>,
     calib_mm: f64,
@@ -348,6 +352,8 @@ impl RailApp {
             decor_drag: None,
             decor_style: Default::default(),
             decor_point: None,
+            line_to_join: None,
+            line_gap: 20.0,
             bg_tex: None,
             calib: None,
             calib_mm: 1000.0,
