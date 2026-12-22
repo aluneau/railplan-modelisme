@@ -351,7 +351,7 @@ impl RailApp {
                 l.current_layer = l.current_layer.min(l.layers.len() - 1);
             });
         }
-        if ui.button("＋ Nouveau calque").clicked() {
+        if ui.button("+ Nouveau calque").clicked() {
             let name = format!("Calque {}", self.layout.layers.len() + 1);
             self.edit(|l| {
                 let i = l.add_layer(name);

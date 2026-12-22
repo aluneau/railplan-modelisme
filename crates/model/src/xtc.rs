@@ -8,7 +8,8 @@
 //! motors (`SWITCHMOTOR`, the address taken from the first number of their
 //! « normal » field or name) and sensors (`SENSOR`, put on the nearest track).
 //! Turntables become railplan turntables. Drawings (`DRAW`: texts, dimensions,
-//! zones, lines) become décor, on their layers; structures are left out.
+//! zones, lines) become décor, on their layers, and structures become buildings of the same size.
+//! Hidden track becomes tunnels; bridges and fixed heights are kept.
 
 use crate::decor::{Layer, Shape};
 use crate::network::Network;
@@ -44,6 +45,8 @@ pub struct XtcReport {
     pub flex: usize,
     /// Easements drawn as a smooth approximation.
     pub approximated: usize,
+    /// Structures kept as buildings of the same size.
+    pub buildings: usize,
     /// Track records not supported, by kind (French label → count).
     pub skipped: BTreeMap<String, usize>,
 }
@@ -75,6 +78,49 @@ fn endpoint(t: &[String]) -> Option<Pose> {
     };
     let (x, y, a) = (num(t, first)?, num(t, first + 1)?, num(t, first + 2)?);
     Some(Pose::new(mm(x, y), xtc_angle_to_rad(a)))
+}
+
+/// Height (mm) set at an endpoint, when it is a fixed one.
+fn end_height(t: &[String], version: u32) -> Option<f64> {
+    // after `x y angle`: option, label offset, height, then in E4/T4: height, shown, kind of height, gap
+    let k = match t.first()?.as_str() {
+        "T" | "T4" => 5,
+        "E" | "E4" => 4,
+        _ => return None,
+    };
+    let (kind, h) = if t[0].ends_with('4') {
+        (num(t, k + 6)?, num(t, k + 3)?)
+    } else if version < 7 {
+        (num(t, k)?, num(t, k + 1)?)
+    } else {
+        (num(t, k)?, num(t, k + 3)?)
+    };
+    (kind as i64 & 7 == 1).then_some(h * MM_PER_INCH)
+}
+
+/// What a track runs on, from the `visible` field: 1 or 2 shown, 8 on a bridge.
+fn structure_of(header: &[String]) -> crate::Structure {
+    match header.get(7).and_then(|s| s.parse::<i64>().ok()) {
+        Some(v) if v & 8 != 0 => crate::Structure::Bridge,
+        Some(v) if v & 3 == 0 => crate::Structure::Tunnel,
+        _ => crate::Structure::Ground,
+    }
+}
+
+/// A structure as a building (or a flat area, for what trains run over or along) of the same size.
+fn building(header: &[String], body: &[Vec<String>]) -> Option<Shape> {
+    let ti = (8..header.len()).find(|&i| header[i].parse::<f64>().is_err())?;
+    let place = Pose::new(mm(num(header, 8)?, num(header, 9)?), wrap_angle(-num(header, ti - 1)?.to_radians()));
+    let b = catalog::structures::footprint(body)?;
+    let [_, name, _] = catalog::structures::split_title(&header[ti]);
+    Some(Shape::Rect {
+        center: place.apply(b.center()),
+        w: b.size().x,
+        h: b.size().y,
+        angle: place.heading,
+        preset: crate::decor::Preset::for_structure(&name),
+        label: name,
+    })
 }
 
 fn approx_same(a: &PartDef, b: &PartDef) -> bool {
@@ -340,6 +386,9 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     let mut sensors: Vec<(Vec2, String)> = Vec::new();
     let mut drawn: Vec<(Shape, usize)> = Vec::new();
     let mut layers: BTreeMap<usize, Layer> = BTreeMap::new();
+    let mut version = 12;
+    // fixed heights: the part, the place of the end, the height
+    let mut heights: Vec<(PartId, Vec2, f64)> = Vec::new();
     let layer_of = |h: &[String]| h.get(2).and_then(|s| s.parse().ok()).filter(|l| *l < MAX_LAYERS).unwrap_or(0);
     while i < lines.len() {
         let line = lines[i];
@@ -359,6 +408,7 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
         }
         let kind = header.first().map(String::as_str).unwrap_or("");
         match kind {
+            "VERSION" => version = header.get(1).and_then(|s| s.parse().ok()).unwrap_or(version),
             "TITLE1" => {
                 let name = line.trim_start_matches("TITLE1").trim();
                 if !name.is_empty() {
@@ -385,7 +435,12 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                     *imp.report.skipped.entry("pièces illisibles".into()).or_default() += 1;
                 }
                 let layer = layer_of(&header);
-                imp.layout.parts[before..].iter_mut().for_each(|p| p.layer = layer);
+                let structure = structure_of(&header);
+                for p in &mut imp.layout.parts[before..] {
+                    (p.layer, p.structure) = (layer, structure);
+                    let marks = body.iter().filter_map(|t| Some((p.id, endpoint(t)?.pos, end_height(t, version)?)));
+                    heights.extend(marks);
+                }
                 if let Some(idx) = header.get(1).and_then(|s| s.parse::<u32>().ok()) {
                     by_index.entry(idx).or_default().extend(imp.layout.parts[before..].iter().map(|p| p.id));
                 }
@@ -425,6 +480,19 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                 let layer = layer_of(&header);
                 drawn.extend(d.shapes.into_iter().map(|s| (s, layer)));
             }
+            "STRUCTURE" => {
+                if let Some(s) = building(&header, &body) {
+                    drawn.push((s, layer_of(&header)));
+                    imp.report.buildings += 1;
+                }
+            }
+            // TEXT index layer 0 0 0 x y angle "text" size, in older files: the `Z` of a drawing
+            "TEXT" if header.len() > 10 => {
+                let z = ["Z", "0", &header[6], &header[7], &header[8], "0", &header[10], &header[9]];
+                let d = crate::xtc_draw::read_draw(&[], &[z.map(str::to_owned).to_vec()]);
+                let layer = layer_of(&header);
+                drawn.extend(d.shapes.into_iter().map(|s| (s, layer)));
+            }
             // LAYERS index visible frozen onMap colour … "name"
             "LAYERS" if header.len() > 5 => {
                 if let Some(i) = header[1].parse::<usize>().ok().filter(|i| *i < MAX_LAYERS) {
@@ -446,6 +514,18 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     let mut layout = imp.layout;
     for (shape, layer) in drawn {
         layout.add_decor(shape, layer);
+    }
+    let mut marked: Vec<Vec2> = Vec::new();
+    for (id, at, height) in heights {
+        // both records of a joint give its height: once is enough
+        if marked.iter().any(|p| p.distance(at) < 0.5) {
+            continue;
+        }
+        let ends = layout.part(id).map(|p| layout.world_ends(p)).unwrap_or_default();
+        if let Some(end) = ends.iter().position(|e| e.pos.distance(at) < 0.5) {
+            layout.heights.push(crate::elevation::HeightMark { part: id, end, height });
+            marked.push(at);
+        }
     }
     let used = layout.parts.iter().map(|p| p.layer).chain(layout.decor.iter().map(|d| d.layer));
     let count = used.chain(layers.keys().copied()).max().unwrap_or(0) + 1;

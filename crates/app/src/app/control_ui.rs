@@ -245,7 +245,7 @@ impl RailApp {
                 self.tool = Tool::Drive;
             }
         }
-        if ui.button("＋ Nouveau canton").clicked() {
+        if ui.button("+ Nouveau canton").clicked() {
             let id = self.edit(|l| l.control.add_block());
             self.ctl.block_edit = Some(id);
             self.tool = Tool::Blocks;
@@ -350,7 +350,7 @@ impl RailApp {
     pub(super) fn motor_row(&mut self, ui: &mut Ui, id: PartId, dups: &std::collections::HashSet<u32>) {
         let pal = self.pal;
         let Some(m) = self.layout.control.motor(id).cloned() else {
-            if ui.small_button("＋ Adresse").on_hover_text("Donner une adresse au moteur de cet aiguillage").clicked()
+            if ui.small_button("+ Adresse").on_hover_text("Donner une adresse au moteur de cet aiguillage").clicked()
             {
                 self.edit(|l| {
                     l.control.motor_mut(id);

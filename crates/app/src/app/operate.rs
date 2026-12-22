@@ -141,12 +141,14 @@ impl RailApp {
             }
         }
         let Some(t) = self.sim.train_mut(id) else { return };
+        let before = t.set_speed;
         if take(egui::Key::ArrowUp) {
             t.set_speed = t.mm_s((t.kmh(t.set_speed) + SPEED_STEP_KMH).min(MAX_KMH));
         }
         if take(egui::Key::ArrowDown) {
             t.set_speed = t.mm_s((t.kmh(t.set_speed) - SPEED_STEP_KMH).max(0.0));
         }
+        self.trains_touched |= t.set_speed != before;
         if take(egui::Key::Delete) || take(egui::Key::Backspace) {
             self.remove_train(id);
         }
@@ -233,6 +235,7 @@ impl RailApp {
         let card_w = ui.available_width() - 18.0;
         for t in &mut self.sim.trains {
             let selected = self.selected_train == Some(t.id);
+            let before = (t.set_speed, t.decoder);
             let frame = egui::Frame::new()
                 .fill(pal.card)
                 .stroke(Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { pal.accent } else { pal.border }))
@@ -300,6 +303,7 @@ impl RailApp {
                     }
                 })
                 .response;
+            self.trains_touched |= before != (t.set_speed, t.decoder);
             if r.interact(Sense::click()).clicked() {
                 self.selected_train = Some(t.id);
             }

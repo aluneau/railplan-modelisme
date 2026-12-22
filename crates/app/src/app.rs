@@ -140,6 +140,8 @@ pub struct RailApp {
     demo: bool,
     /// Revision last kept aside as a draft.
     draft_rev: u64,
+    /// A speed or a decoder was changed since the last save.
+    trains_touched: bool,
     /// The field being edited and the revision it left, so that one edit is one undo step.
     field_edit: Option<(String, Option<egui::Id>, u64)>,
     /// The train last taken off the track, to put it back.
@@ -246,6 +248,7 @@ impl RailApp {
             quit_ok: false,
             demo: false,
             draft_rev: 0,
+            trains_touched: false,
             field_edit: None,
             removed_train: None,
             bg_missing: None,
@@ -481,7 +484,12 @@ impl RailApp {
     }
 
     fn dirty(&self) -> bool {
-        self.rev != self.saved_rev
+        self.rev != self.saved_rev || self.trains_touched
+    }
+
+    fn mark_saved(&mut self) {
+        self.saved_rev = self.rev;
+        self.trains_touched = false;
     }
 
     fn notify(&mut self, msg: impl Into<String>, kind: ToastKind) {
@@ -741,7 +749,7 @@ impl RailApp {
         self.history.clear();
         self.file = None;
         self.rev += 1;
-        self.saved_rev = self.rev;
+        self.mark_saved();
         self.selection.clear();
         self.active_end = None;
         self.last_attach = None;
@@ -808,7 +816,7 @@ impl RailApp {
             }
             self.notify(msg, if report.skipped_total() > 0 { ToastKind::Info } else { ToastKind::Success });
         } else {
-            self.saved_rev = self.rev;
+            self.mark_saved();
             self.file = Some(path.to_owned());
         }
         self.selection.clear();
@@ -833,7 +841,7 @@ impl RailApp {
             Ok(()) => {
                 self.settings.last_dir = path.parent().map(Into::into);
                 self.file = Some(path);
-                self.saved_rev = self.rev;
+                self.mark_saved();
                 self.notify("Enregistré", ToastKind::Success);
             }
             Err(e) => self.notify(format!("Enregistrement impossible : {e}"), ToastKind::Error),
@@ -1322,7 +1330,7 @@ impl RailApp {
                 self.open_catalog_file();
             }
             if ui
-                .small_button("＋ Créer une pièce…")
+                .small_button("+ Créer une pièce…")
                 .on_hover_text("Dessiner une pièce sur mesure : droite, courbe, aiguillage, croisement…")
                 .clicked()
             {
@@ -2047,6 +2055,8 @@ impl RailApp {
         let mut close = false;
         egui::Area::new(egui::Id::unique("toast"))
             .order(egui::Order::Foreground)
+            // a passing message must not catch clicks meant for the layout
+            .interactable(lasting)
             .pivot(Align2::CENTER_BOTTOM)
             .fixed_pos(Pos2::new(canvas.center().x, canvas.max.y - 64.0))
             .show(ctx, |ui| {
@@ -2238,7 +2248,7 @@ impl eframe::App for RailApp {
         if ctx.input(|i| i.pointer.any_pressed()) {
             self.field_edit = None;
         }
-        if self.rev != self.draft_rev {
+        if self.rev != self.draft_rev || self.trains_touched {
             // wake up for the next automatic save, even if nothing moves meanwhile
             ctx.request_repaint_after(self.auto_save_interval());
         }

@@ -574,7 +574,7 @@ impl RailApp {
         }
         if self.table_ui.edit {
             ui.horizontal(|ui| {
-                if ui.button("＋ Ajouter une planche").clicked() {
+                if ui.button("+ Ajouter une planche").clicked() {
                     self.add_board();
                 }
             });

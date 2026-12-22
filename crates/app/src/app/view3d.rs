@@ -200,9 +200,6 @@ impl RailApp {
             self.table_ui.edit = false;
             self.helix_form = None;
             self.height_edit = None;
-            if self.tool == Tool::Sensors {
-                self.tool = Tool::Drive;
-            }
             self.set_decor_tool(decor_mode::DecorTool::Select);
             if !self.view3d.moved {
                 self.fit_3d();
@@ -217,8 +214,6 @@ impl RailApp {
         let drawing = self.flex_tool
             || self.table_editing()
             || self.helix_form.is_some()
-            // sensors are only drawn on the plan
-            || (self.mode == Mode::Operate && self.tool == Tool::Sensors)
             || (self.mode == Mode::Decor && self.decor_tool != decor_mode::DecorTool::Select);
         if self.view3d.on && drawing {
             self.view3d.on = false;
@@ -641,6 +636,25 @@ impl RailApp {
                 }
             }
         }
+        if operate {
+            // sensors: a lamp on a short post beside the track
+            for s in &self.layout.control.sensors {
+                let Some((foot, t, z, g)) = self.sensor_3d(net, elev, &heights, s) else { continue };
+                let lit = self.ctl.watch.state(s.id).active.is_some();
+                let f = Frame3::flat(V3::on(foot, z), t);
+                let r = 0.3 * g;
+                m.block(&f, v3(-0.07 * g, -0.07 * g, 0.0), v3(0.07 * g, 0.07 * g, 0.9 * g), Color32::from_gray(0x90));
+                let (lo, hi) = (v3(-r, -r, 0.9 * g), v3(r, r, 0.9 * g + 2.0 * r));
+                if lit {
+                    m.glow_block(&f, lo, hi, Color32::from_rgb(250, 204, 21));
+                } else {
+                    m.block(&f, lo, hi, Color32::from_gray(0x46));
+                }
+            }
+            if self.electric() != model::power::System::Off {
+                self.build_wiring(&mut m, net, elev, &heights);
+            }
+        }
         for s in &self.layout.signals {
             let aspect = if s.closed {
                 Aspect::Stop
@@ -675,6 +689,69 @@ impl RailApp {
             }
         }
         m
+    }
+
+    /// Foot of a sensor's post, its direction, height and the gauge.
+    fn sensor_3d(
+        &self,
+        net: &Network,
+        elev: &Elevations,
+        heights: &Heights,
+        s: &model::control::Sensor,
+    ) -> Option<(Vec2, Vec2, f64, f64)> {
+        let node = net.nodes.get(&s.part).filter(|n| s.path < n.paths.len())?;
+        let (p, t) = node.point_at(s.path, true, s.s);
+        let z = heights.at(elev, node, s.part, s.path, s.s);
+        Some((p + t.perp() * (1.75 * node.gauge), t, z, node.gauge))
+    }
+
+    fn sensor_under_3d(&self, net: &Network, elev: &Elevations, shot: &Shot, rect: Rect, at: Pos2) -> Option<Vec2> {
+        let heights = Heights::new(elev);
+        let near = |s: &model::control::Sensor| {
+            let (foot, _, z, g) = self.sensor_3d(net, elev, &heights, s)?;
+            let (q, _) = shot.project(V3::on(foot, z + 1.2 * g), rect)?;
+            // the plan's own click wants the point on the track
+            (q.distance(at) < 13.0).then_some((q.distance(at), Self::sensor_point(net, s)?))
+        };
+        let best = self.layout.control.sensors.iter().filter_map(near).min_by(|a, b| a.0.total_cmp(&b.0));
+        best.map(|(_, p)| p)
+    }
+
+    #[cfg(test)]
+    pub(super) fn sensor_lamp_3d(&mut self, i: usize) -> Option<Pos2> {
+        let (net, elev) = (self.network().clone(), self.elevations().clone());
+        let (foot, _, z, g) = self.sensor_3d(&net, &elev, &Heights::new(&elev), self.layout.control.sensors.get(i)?)?;
+        self.view3d.shot().project(V3::on(foot, z + 1.2 * g), self.cam.viewport).map(|(q, _)| q)
+    }
+
+    /// Where the wires go (red and blue studs on the rails) and the joints to insulate (white bars).
+    fn build_wiring(&self, m: &mut Mesh, net: &Network, elev: &Elevations, heights: &Heights) {
+        let stud = |m: &mut Mesh, at: V3, t: Vec2, half: Vec2, h: f64, c: Color32| {
+            m.glow_block(&Frame3::flat(at, t), v3(-half.x, -half.y, 0.0), v3(half.x, half.y, h), c);
+        };
+        for z in &self.elec.wiring.zones {
+            for id in &z.feeds {
+                let Some(node) = net.nodes.get(id) else { continue };
+                let s = node.paths[0].length / 2.0;
+                let (p, t) = node.point_at(0, true, s);
+                let (g, h) = (node.gauge, heights.at(elev, node, *id, 0, s));
+                for (k, ink) in [(-1.0, model::wiring::Ink::Red), (1.0, model::wiring::Ink::Blue)] {
+                    let q = p + t.perp() * (k * 0.75 * g);
+                    let [r, gr, b] = ink.rgb();
+                    stud(m, V3::on(q, h), t, Vec2::new(0.22 * g, 0.22 * g), 0.75 * g, Color32::from_rgb(r, gr, b));
+                }
+            }
+        }
+        for c in &self.elec.wiring.cuts {
+            let Some(end) = self.layout.world_end(c.ends.0.part, c.ends.0.end) else { continue };
+            let g = net.nodes.get(&c.ends.0.part).map_or(16.5, |n| n.gauge);
+            let t = Vec2::from_angle(end.heading);
+            let color = if c.crossed { self.pal.warn } else { Color32::WHITE };
+            for k in [-1.0, 1.0] {
+                let q = V3::on(c.at + t * (k * 0.14 * g), elev.height_at(c.ends.0));
+                stud(m, q, t, Vec2::new(0.05 * g, 1.3 * g), 0.6 * g, color);
+            }
+        }
     }
 
     /// Front and rear of each vehicle, on the rail tops.
@@ -920,7 +997,9 @@ impl RailApp {
                 let signal = matches!(self.tool, Tool::Drive | Tool::Signals)
                     .then(|| self.signal_under(elev, shot, rect, at))
                     .flatten();
-                match signal.or(track.map(|(_, p)| p.xy())) {
+                let sensor =
+                    (self.tool == Tool::Sensors).then(|| self.sensor_under_3d(net, elev, shot, rect, at)).flatten();
+                match signal.or(sensor).or(track.map(|(_, p)| p.xy())) {
                     // the plan's own click, at the same place on the layout
                     Some(w) => self.operate_click(net, w, now),
                     None if self.tool == Tool::Drive => self.selected_train = None,

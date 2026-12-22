@@ -78,7 +78,7 @@ impl RailApp {
         if !self.stock.from_stock {
             let unit = if self.new_train_cars < 2 { " voiture" } else { " voitures" };
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::selectable(placing, "＋ Ajouter un train de")).clicked() {
+                if ui.add(egui::Button::selectable(placing, "+ Ajouter un train de")).clicked() {
                     self.toggle_place_train();
                 }
                 ui.add(crate::library::num(&mut self.new_train_cars).range(0..=12).suffix(unit))
@@ -130,7 +130,7 @@ impl RailApp {
         }
         let ids = self.settings.stock.list("", SortKey::Kind, true);
         egui::ComboBox::from_id_salt("compose_add")
-            .selected_text(if items.is_empty() { "Choisir la locomotive…" } else { "＋ Ajouter un véhicule…" })
+            .selected_text(if items.is_empty() { "Choisir la locomotive…" } else { "+ Ajouter un véhicule…" })
             .width(ui.available_width() - 8.0)
             .show_ui(ui, |ui| {
                 let mut last = None;
@@ -157,7 +157,7 @@ impl RailApp {
         }
         ui.horizontal(|ui| {
             let ok = !consist.is_empty();
-            if ui.add_enabled(ok, egui::Button::selectable(placing, "＋ Poser ce train")).clicked() {
+            if ui.add_enabled(ok, egui::Button::selectable(placing, "+ Poser ce train")).clicked() {
                 self.toggle_place_train();
             }
             if ui.small_button("Vider").clicked() {
@@ -228,7 +228,7 @@ impl RailApp {
                     .desired_width(240.0),
             );
             for kind in VehicleKind::ALL {
-                if ui.button(format!("＋ {}", kind.label_fr())).clicked() {
+                if ui.button(format!("+ {}", kind.label_fr())).clicked() {
                     let id = self.settings.stock.add(StockItem::new(kind));
                     self.stock.selected = Some(id);
                     self.stock.query.clear();

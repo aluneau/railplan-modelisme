@@ -40,6 +40,20 @@ impl Preset {
     }
 
     /// Fill colour.
+    /// The kind of area a structure of a library is, from its name (English or German mostly).
+    pub fn for_structure(name: &str) -> Preset {
+        let n = name.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+        if has(&["platform", "bahnsteig", "quai"]) {
+            Preset::Platform
+        } else if has(&["bridge", "trestle", "viaduct", "brücke", "pier", "abutment", "road", "street", "crossing"]) {
+            // flat: a block there would stand in the way of the trains
+            Preset::Road
+        } else {
+            Preset::Building
+        }
+    }
+
     pub fn fill(self) -> Rgba {
         Rgba(match self {
             Preset::Building => [0xC9, 0xA9, 0x8C, 0xF0],

@@ -10,16 +10,29 @@ mod render;
 mod scene3d;
 mod theme;
 
-fn main() -> eframe::Result {
-    let options = eframe::NativeOptions {
+fn options(multisampling: u16, depth_buffer: u8) -> eframe::NativeOptions {
+    eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("railplan")
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([960.0, 600.0]),
         // for the 3D view
-        depth_buffer: 24,
-        multisampling: 4,
+        depth_buffer,
+        multisampling,
         ..Default::default()
-    };
-    eframe::run_native("railplan", options, Box::new(|cc| Ok(Box::new(app::RailApp::new(cc)))))
+    }
+}
+
+fn main() -> eframe::Result {
+    // smooth edges where the graphics driver can, without them otherwise (virtual machines, old computers)
+    let mut result = Ok(());
+    for (samples, depth) in [(4, 24), (0, 24), (0, 0)] {
+        result =
+            eframe::run_native("railplan", options(samples, depth), Box::new(|cc| Ok(Box::new(app::RailApp::new(cc)))));
+        match &result {
+            Err(eframe::Error::NoGlutinConfigs(..)) => eprintln!("railplan: trying a simpler graphics mode"),
+            _ => break,
+        }
+    }
+    result
 }

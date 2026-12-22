@@ -309,6 +309,13 @@ pub struct SavedTrain {
     /// Digital decoder, when it was set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decoder: Option<crate::power::Decoder>,
+    /// Speed asked by the driver, in scale km/h.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kmh: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// Everything that moves: trains, turnout positions, signal aspects.
@@ -473,6 +480,8 @@ impl Sim {
                     tail: t.point_behind(net, t.length())?.0,
                     consist: t.consist.clone(),
                     decoder: (t.decoder != Default::default()).then_some(t.decoder),
+                    // rounded: a file must not change because of a float's last digit
+                    kmh: (t.kmh(t.set_speed) * 10.0).round() / 10.0,
                 })
             })
             .collect()
@@ -512,6 +521,7 @@ impl Sim {
             t.name = st.name.clone();
             t.color = st.color;
             t.decoder = st.decoder.unwrap_or_default();
+            t.set_speed = t.mm_s(st.kmh.clamp(0.0, 1000.0));
         }
         lost
     }

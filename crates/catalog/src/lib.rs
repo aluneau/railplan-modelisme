@@ -6,6 +6,7 @@
 
 pub mod custom;
 mod mover;
+pub mod structures;
 mod xtp;
 pub mod xtp_write;
 

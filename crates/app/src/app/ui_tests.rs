@@ -741,7 +741,7 @@ fn own_parts_file(h: &mut Harness<'_, RailApp>, name: &str) -> PathBuf {
 fn designing_a_straight_saves_it_to_my_parts_and_places_it() {
     let mut h = harness();
     let path = own_parts_file(&mut h, "straight");
-    h.get_by_label("＋ Créer une pièce…").click();
+    h.get_by_label("+ Créer une pièce…").click();
     h.run_steps(3);
     assert!(h.state().designer.open);
     h.get_by_label("Courbe").click();
@@ -824,7 +824,7 @@ fn table_shapes_and_board_editing_on_the_plan() {
     // edit on the plan: add a 120 × 60 board to the right
     h.get_by_label("Modifier la table sur le plan").click();
     h.run_steps(2);
-    h.get_by_label("＋ Ajouter une planche").click();
+    h.get_by_label("+ Ajouter une planche").click();
     h.run_steps(4);
     let n = h.state().layout.table.boards.len();
     assert_eq!(n, 3);
@@ -895,7 +895,7 @@ fn a_train_made_up_from_the_rolling_stock() {
     h.state_mut().demo_stock();
     h.run_steps(2);
     h.get_by_label_contains("3 véhicules");
-    h.get_by_label("＋ Poser ce train").click();
+    h.get_by_label("+ Poser ce train").click();
     h.run_steps(2);
     assert_eq!(h.state().tool, Tool::PlaceTrain);
     let id = h.state().layout.parts[3].id;
@@ -910,7 +910,7 @@ fn a_train_made_up_from_the_rolling_stock() {
     // the quick option is still there
     h.get_by_label("Rapide").click();
     h.run_steps(2);
-    h.get_by_label("＋ Ajouter un train de").click();
+    h.get_by_label("+ Ajouter un train de").click();
     h.run_steps(2);
     let id = h.state().layout.parts[13].id;
     let at = on_part(&h, id, 50.0);
@@ -924,7 +924,7 @@ fn the_rolling_stock_window_adds_duplicates_and_deletes() {
     h.state_mut().stock.open = true;
     h.run_steps(2);
     h.get_by_label_contains("Votre collection est vide");
-    h.get_by_label("＋ Wagon").click();
+    h.get_by_label("+ Wagon").click();
     h.run_steps(2);
     let app = h.state();
     assert_eq!(app.settings.stock.items.len(), 1);
@@ -950,7 +950,7 @@ fn the_rolling_stock_window_adds_duplicates_and_deletes() {
 fn blocks_show_occupancy_and_sensors_count_passing_trains() {
     let mut h = harness();
     operate(&mut h, Template::Oval);
-    h.get_by_label("＋ Nouveau canton").click();
+    h.get_by_label("+ Nouveau canton").click();
     h.run_steps(2);
     assert_eq!(h.state().tool, Tool::Blocks);
     let ids: Vec<PartId> = h.state().layout.parts.iter().map(|p| p.id).collect();
@@ -1373,4 +1373,51 @@ fn key_names_off_the_mac() {
     assert_eq!(key_names("⌘Z / ⇧⌘Z"), "Ctrl+Z / Ctrl+Maj+Z");
     assert_eq!(key_names("Pincer / ⌘ molette"), "Pincer / Ctrl + molette");
     assert_eq!(key_names("⇧ + glisser · ⇧R · ⌥ + glisser"), "Maj + glisser · Maj+R · Alt + glisser");
+}
+
+#[test]
+fn train_settings_are_unsaved_changes_and_come_back() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().demo_trains();
+    h.run_steps(2);
+    h.state_mut().mark_saved();
+    let id = h.state().sim.trains[0].id;
+    h.state_mut().selected_train = Some(id);
+    let before = h.state().sim.trains[0].kmh(h.state().sim.trains[0].set_speed);
+    press(&mut h, Key::ArrowUp);
+    assert!(h.state().dirty(), "a new speed is worth saving");
+    let doc = h.state_mut().document();
+    assert!((doc.trains[0].kmh - before - 10.0).abs() < 0.1);
+    // reopened: the same speed and decoder
+    let json = doc.to_json();
+    h.state_mut().restore_draft(Draft { json, file: None });
+    h.state_mut().sim = Default::default();
+    h.state_mut().trains_restored = false;
+    h.run_steps(3);
+    let t = &h.state().sim.trains[0];
+    assert!((t.kmh(t.set_speed) - before - 10.0).abs() < 0.2);
+}
+
+#[test]
+fn sensors_are_placed_and_removed_in_3d() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.key_press(Key::M);
+    h.run_steps(4);
+    h.state_mut().tool = operate::Tool::Sensors;
+    h.run_steps(2);
+    assert!(h.state().view3d.on, "the tool stays in 3D");
+    let on_track = {
+        let l = &h.state().layout;
+        l.part_bounds(&l.parts[0]).center()
+    };
+    let at = in_3d(&h, on_track, 6.0);
+    click_canvas(&mut h, at);
+    assert_eq!(h.state().layout.control.sensors.len(), 1);
+    // its lamp, beside the track, takes it away (once the view fits the wider panel)
+    h.run_steps(8);
+    let lamp = h.state_mut().sensor_lamp_3d(0).unwrap();
+    click_canvas(&mut h, lamp);
+    assert!(h.state().layout.control.sensors.is_empty());
 }

@@ -22,6 +22,15 @@ const VERSION: &str = "VERSION 12 5.2.0";
 /// Trailing endpoint fields of XTrackCAD 5.2 (elevation options, offsets…), all neutral.
 const END_TAIL: &str = "0 0.0 0.0 0.0 0.0 0 0 0 0.000000";
 
+/// The `visible` field: 2 shown, 8 on a bridge; hidden track is a tunnel.
+fn visible(s: crate::Structure) -> u8 {
+    match s {
+        crate::Structure::Ground => 2,
+        crate::Structure::Tunnel => 0,
+        crate::Structure::Bridge => 2 | 8,
+    }
+}
+
 /// Record rotation: degrees clockwise, in [0, 360), of a transform's counter-clockwise heading.
 fn rotation(heading: f64) -> f64 {
     let a = (-heading.to_degrees()).rem_euclid(360.0);
@@ -45,7 +54,8 @@ fn main_scale(layout: &Layout) -> String {
 
 /// Write the layout as the text of an `.xtc` file that XTrackCAD 5 can open.
 ///
-/// Joints are those found by [`Layout::analyze`]: joined ends are written as
+/// Tunnels are written as hidden track, bridges with their flag, and fixed heights with their
+/// joints. Joints are those found by [`Layout::analyze`]: joined ends are written as
 /// connected (`T4`), every other end as free (`E4`). Blocks, switch motors and
 /// sensors follow as `BLOCK`, `SWITCHMOTOR` and `SENSOR` records (the motor's
 /// address goes in its « normal » field). Labels, dimensions, zones and lines
@@ -58,6 +68,15 @@ pub fn export_xtc(layout: &Layout) -> String {
     for (a, b, _) in analysis.joints.iter().copied() {
         joined.insert(a, b.part);
         joined.insert(b, a.part);
+    }
+    // a fixed height belongs to the joint: written on both of its ends
+    let mut fixed: HashMap<EndRef, f64> =
+        layout.heights.iter().map(|h| (EndRef { part: h.part, end: h.end }, h.height)).collect();
+    for (a, b, _) in &analysis.joints {
+        if let Some(h) = fixed.get(a).or(fixed.get(b)).copied() {
+            fixed.insert(*a, h);
+            fixed.insert(*b, h);
+        }
     }
 
     let mut out = String::new();
@@ -77,14 +96,22 @@ pub fn export_xtc(layout: &Layout) -> String {
         let _ = writeln!(o, "LAYERS {i} {shown} {frozen} 1 0 0 0 1 0 {}", quoted(&l.name));
     }
     let _ = writeln!(o, "LAYERS CURRENT 0");
+    // XTrackCAD draws records in order: the table goes here, under the track
+    let table_at = o.len();
 
     for p in &layout.parts {
         let def = layout.def_of(p);
         let t = p.transform;
         let ends = |o: &mut String| {
             for (i, e) in layout.world_ends(p).into_iter().enumerate() {
-                let at = format!("{} {:.6} {END_TAIL}", point(e.pos), xtc_angle(e.heading));
-                match joined.get(&EndRef { part: p.id, end: i }) {
+                let me = EndRef { part: p.id, end: i };
+                let tail = match fixed.get(&me) {
+                    // height (twice, as XTrackCAD does), shown, fixed, no gap
+                    Some(h) => format!("1 0.0 0.0 {0} {0} 1 1 0 {0}", inch(*h)),
+                    None => END_TAIL.to_owned(),
+                };
+                let at = format!("{} {:.6} {tail}", point(e.pos), xtc_angle(e.heading));
+                match joined.get(&me) {
                     Some(other) => {
                         let _ = writeln!(o, "\tT4 {} {at}", index[other]);
                     }
@@ -98,10 +125,11 @@ pub fn export_xtc(layout: &Layout) -> String {
             // TURNTABLE index layer 0 0 0 scale visible x y elev radius currentEnd
             let _ = writeln!(
                 o,
-                "TURNTABLE {} {} 0 0 0 {} 2 {} 0 {} 0",
+                "TURNTABLE {} {} 0 0 0 {} {} {} 0 {} 0",
                 index[&p.id],
                 p.layer,
                 def.scale,
+                visible(p.structure) & 2,
                 point(t.pos),
                 inch(diameter / 2.0)
             );
@@ -112,10 +140,11 @@ pub fn export_xtc(layout: &Layout) -> String {
         // TURNOUT index layer options position lineType scale visible x y elev angle "title"
         let _ = writeln!(
             o,
-            "TURNOUT {} {} 0 0 0 {} 2 {} 0 {:.6} {}",
+            "TURNOUT {} {} 0 0 0 {} {} {} 0 {:.6} {}",
             index[&p.id],
             p.layer,
             def.scale,
+            visible(p.structure),
             point(t.pos),
             rotation(t.heading),
             title(def)
@@ -134,7 +163,9 @@ pub fn export_xtc(layout: &Layout) -> String {
     // every record needs its own number: parts, then controls, then the table
     let next = write_control(o, layout, &analysis, &index);
     let next = crate::xtc_draw::write_decor(o, layout, next);
-    write_table(o, layout, next);
+    let mut table = String::new();
+    write_table(&mut table, layout, next);
+    o.insert_str(table_at, &table);
     let _ = writeln!(o, "END$TRACKS");
     out
 }
@@ -429,6 +460,32 @@ mod tests {
         for k in 0..64 {
             let a = geom::wrap_angle(k as f64 * 0.37);
             assert!(angle_diff(catalog::xtc_angle_to_rad(xtc_angle(a)), a) < 1e-12);
+        }
+    }
+
+    #[test]
+    fn tunnels_bridges_and_heights_round_trip() {
+        use crate::Structure;
+        let mut l = Layout::default();
+        let cat = trix();
+        build(&mut l, Template::Oval, |k| cat.parts.iter().find(|p| p.article.ends_with(k)).cloned().map(Arc::new))
+            .unwrap();
+        let ids: Vec<PartId> = l.parts.iter().map(|p| p.id).collect();
+        l.set_structure(&ids[1..4], Structure::Tunnel);
+        l.set_structure(&ids[8..11], Structure::Bridge);
+        l.set_height(ids[0], 0, 0.0, None);
+        l.set_height(ids[9], 0, 40.0, None);
+        let (back, _) = import_xtc(&export_xtc(&l));
+        for (p, q) in l.parts.iter().zip(&back.parts) {
+            assert_eq!(p.structure, q.structure);
+        }
+        assert_eq!(back.heights.len(), 2, "one mark per joint");
+        let level = |l: &Layout| {
+            let e = crate::elevation::Elevations::compute(l, &crate::network::Network::build(l, &l.analyze()));
+            l.parts.iter().map(|p| e.height_at(EndRef { part: p.id, end: 1 })).collect::<Vec<_>>()
+        };
+        for (a, b) in level(&l).iter().zip(level(&back)) {
+            assert!((a - b).abs() < 0.01, "{a} came back as {b}");
         }
     }
 }
