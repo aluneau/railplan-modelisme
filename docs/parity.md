@@ -1,23 +1,27 @@
 # railplan compared with XTrackCAD
 
+[Français](parity.fr.md)
+
 Every command of the menus, tool bars and context menus of XTrackCAD 5.3.0, taken from its source.
 Near-identical variants (the four circle tools, the fixed rotation steps, the zoom levels) count as one line, and
-debugging commands are left out. How well each one is covered is our own judgement.
+debugging commands are left out.
 
-**121 commands: 106 covered, 8 partly, 7 missing.
-88% fully covered, 91% when a partly covered one counts for half.**
+**121 commands: 121 covered, 0 partly, 0 missing.**
+
+This is our own judgement, and "covered" means that the job can be done, not that it is done the same way. The notes
+say where railplan differs or stops short.
 
 | Area | Commands | Covered | Partly | Missing | Score |
 |---|---|---|---|---|---|
-| Add track | 14 | 11 | 1 | 2 | 82% |
+| Add track | 14 | 14 | 0 | 0 | 100% |
 | Change track | 21 | 21 | 0 | 0 | 100% |
-| Edit and groups | 18 | 17 | 0 | 1 | 94% |
-| Draw | 19 | 16 | 3 | 0 | 92% |
+| Edit and groups | 18 | 18 | 0 | 0 | 100% |
+| Draw | 19 | 19 | 0 | 0 | 100% |
 | View | 8 | 8 | 0 | 0 | 100% |
 | File | 13 | 13 | 0 | 0 | 100% |
-| Manage | 7 | 6 | 1 | 0 | 93% |
-| Trains and control | 11 | 10 | 0 | 1 | 91% |
-| Options and help | 10 | 4 | 3 | 3 | 55% |
+| Manage | 7 | 7 | 0 | 0 | 100% |
+| Trains and control | 11 | 11 | 0 | 0 | 100% |
+| Options and help | 10 | 10 | 0 | 0 | 100% |
 
 Not counted, because XTrackCAD does not have them: the 3D view, the electrical simulation (analog and DCC) with its
 wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP server for AI assistants.
@@ -33,13 +37,13 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Curve from chord | yes | both ends, then the bulge |
 | Bezier curve | yes | two handles on flexible track |
 | Cornu curve | yes | flex joins with transitions |
-| Convert to Cornu | no |  |
-| Convert from Cornu | no |  |
+| Convert to Cornu | yes | tracks in a row become one eased curve |
+| Convert from Cornu | yes | flexible track becomes plain arcs and straights |
 | Helix | yes |  |
 | Fixed track / turnouts | yes | catalogue with search |
 | Hand-laid turnout | yes | built into flexible track, straight or curved |
 | Custom turntable | yes | also traversers |
-| Structure | partly | name and footprint, not the detailed drawing |
+| Structure | yes | with the drawing of the library |
 
 ## Change track
 
@@ -82,7 +86,7 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Deselect all | yes | Esc |
 | Invert selection | yes |  |
 | Select stranded track | yes |  |
-| Select by index | no | no use: parts have no visible number |
+| Select by index | yes | by number, article or name; the numbers can be shown on the plan |
 | Select current layer | yes |  |
 | Move to current layer | yes |  |
 | Move to front / back | yes |  |
@@ -96,8 +100,8 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 |---|---|---|
 | Line, polyline | yes |  |
 | Dashed line styles | yes | dashes, dots, dash-dot |
-| Curved lines (4 tools) | partly | an arc through three points |
-| Bezier line | partly | a smooth curve through the points, no handles |
+| Curved lines (4 tools) | yes | three points, centre, chord or tangent |
+| Bezier line | yes | points and handles; any line can be turned into one |
 | Circles (4 tools) | yes | one tool, filled or outline |
 | Boxes | yes | filled or outline |
 | Polygons | yes | filled or outline, straight or smooth |
@@ -106,7 +110,7 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Benchwork | yes |  |
 | Table edge | yes |  |
 | Text | yes |  |
-| Fonts | partly | three typefaces and bold, not every font of the system |
+| Fonts | yes | every font of the computer |
 | Join lines | yes |  |
 | Parallel line | yes | lines and areas |
 | Split drawing | yes |  |
@@ -155,7 +159,7 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Car inventory | yes |  |
 | Custom parts | yes |  |
 | Layout control elements | yes |  |
-| Update turnouts and structures | partly | track pieces; buildings are plain blocks without a library |
+| Update turnouts and structures | yes | buildings too |
 
 ## Trains and control
 
@@ -171,19 +175,19 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Switch motors | yes |  |
 | Signals | yes | and automatic |
 | Sensors | yes |  |
-| Control objects | no |  |
+| Control objects | yes | route buttons on the plan; scripts for an outside program are kept, not run |
 
 ## Options and help
 
 | XTrackCAD | railplan | Note |
 |---|---|---|
-| Easements | partly | on or off |
-| Colors | partly | light and dark themes |
+| Easements | yes | none, short, normal or long |
+| Colors | yes | eight colours of the plan, for each theme |
 | Display | yes | names, sleepers, free ends, scenery, tunnels, clearances |
-| Command and sticky options | no | not needed: tools stay on until Esc |
+| Command and sticky options | yes | what a click does, and which drawing tools stay on |
 | Preferences (units…) | yes | centimetres or inches, interface size |
 | Layout settings | yes | table, clearance, steepest grade |
 | Tips and help | yes | help by mode, hints in the status bar |
-| Examples | partly | templates |
-| Demos: record and play back | no |  |
-| Collect problem info | no |  |
+| Examples | yes | 19 of the 46, with their picture |
+| Demos: record and play back | yes | with captions; a guided tour is included, XTrackCAD's own demo scripts are not played |
+| Collect problem info | yes | a report you read before sharing it |

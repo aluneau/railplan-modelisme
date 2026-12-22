@@ -248,9 +248,10 @@ photorealistic 3D, collaboration/cloud.
 
 ## 13. Where it stands (December 2026)
 
-[docs/parity.md](docs/parity.md) compares railplan with XTrackCAD command by command. The main things still missing:
+Every one of the 121 commands of XTrackCAD has its counterpart ([docs/parity.md](docs/parity.md), our own scoring), and the
+interface and the documentation are in English and French. Known limits:
 
-- **Track:** turning flexible track into a transition curve and back by command.
-- **Drawing:** Bézier lines with handles, curves by centre or tangent, every font of the system.
-- **Trains:** control objects of the original (panels wired to an outside program).
-- **Settings:** colours one by one, recorded demos, example layouts beyond the templates.
+- **Control buttons:** scripts for an outside program are kept in the file, not run.
+- **Demonstrations:** the demo scripts of XTrackCAD itself are not played.
+- **3D:** a building of the libraries is a block with a roof; its drawing shows on the plan only.
+- **MCP server:** its answers are in French only.

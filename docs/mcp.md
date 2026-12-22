@@ -1,75 +1,73 @@
-# railplan pour les assistants IA (serveur MCP)
+# railplan for AI assistants (MCP server)
 
-`railplan-mcp` est un serveur [Model Context Protocol](https://modelcontextprotocol.io) :
-il permet à un assistant IA (Claude Desktop, Claude Code…) de dessiner un réseau avec les
-catalogues de railplan, de le vérifier, d'établir la liste des pièces et de préparer les achats,
-puis d'ouvrir le résultat dans railplan.
+[Français](mcp.fr.md)
 
-Il communique en JSON-RPC sur l'entrée/sortie standard (protocole MCP `2025-06-18`) et garde un
-seul réseau en mémoire.
+`railplan-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. It lets an AI assistant (Claude
+Desktop, Claude Code…) draw a layout with the catalogues of railplan, check it, list the parts, prepare the shopping, and
+open the result in railplan.
 
-## Compilation
+It speaks JSON-RPC on standard input and output (MCP `2025-06-18`) and keeps one layout in memory. Its answers are in
+French; the assistant puts them in your language.
+
+## Building
 
 ```sh
 cargo build --release -p railplan-mcp -p railplan
-# → target/release/railplan-mcp et target/release/railplan
+# → target/release/railplan-mcp and target/release/railplan
 ```
 
-Le serveur trouve les catalogues comme l'application : variable `RAILPLAN_PARAMS`, puis dossier
-`params/` à côté de l'exécutable (ou `../Resources/params`, `../share/railplan/params`), puis
-`assets/params` du dépôt. Pour `open_in_railplan`, il cherche l'application `railplan` dans
-`RAILPLAN_GUI`, à côté de lui-même, dans le `PATH`, puis (macOS) l'application « railplan ».
+The server finds the catalogues as the application does: the `RAILPLAN_PARAMS` variable, then a `params/` folder beside
+the program (or `../Resources/params`, `../share/railplan/params`), then `assets/params` of the repository. For
+`open_in_railplan`, it looks for the application in `RAILPLAN_GUI`, beside itself, in the `PATH`, then (macOS) for the
+"railplan" application.
 
-## Enregistrement
+## Registering it
 
 ### Claude Code
 
 ```sh
-claude mcp add railplan -- /chemin/vers/target/release/railplan-mcp
+claude mcp add railplan -- /path/to/target/release/railplan-mcp
 ```
 
 ### Claude Desktop
 
-Dans `claude_desktop_config.json` (macOS : `~/Library/Application Support/Claude/`,
-Linux : `~/.config/Claude/`) :
+In `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Linux: `~/.config/Claude/`):
 
 ```json
 {
   "mcpServers": {
     "railplan": {
-      "command": "/chemin/vers/target/release/railplan-mcp",
-      "env": { "RAILPLAN_PARAMS": "/chemin/vers/railplan/assets/params" }
+      "command": "/path/to/target/release/railplan-mcp",
+      "env": { "RAILPLAN_PARAMS": "/path/to/railplan/assets/params" }
     }
   }
 }
 ```
 
-`env` est facultatif quand les catalogues sont à côté de l'exécutable ou dans le dépôt
-d'origine.
+`env` is not needed when the catalogues are beside the program or in the original repository.
 
-## Outils
+## Tools
 
-| Outil | Rôle |
+| Tool | What it does |
 | --- | --- |
-| `list_catalogs`, `search_parts` | catalogues disponibles, recherche de pièces |
-| `new_layout`, `apply_template` | nouveau réseau (taille de table, catalogue), modèles d'ovales |
-| `add_part`, `attach_part`, `extend` | poser des pièces ; `extend` pose une suite comme `S S C C C C G:2 S` |
-| `remove_parts`, `move_parts`, `rotate_parts`, `center_layout` | modifier |
-| `get_layout`, `check_layout` | décrire, vérifier (circuit fermé, jonctions, table, pentes) |
-| `get_parts_list`, `shopping_list` | liste des pièces, liens de recherche chez les vendeurs |
-| `set_height`, `add_signal` | hauteurs (pentes), signaux |
-| `save_layout`, `open_layout`, `open_in_railplan` | fichiers `.json` (et import `.xtc`), ouverture dans railplan |
+| `list_catalogs`, `search_parts` | catalogues available, search for pieces |
+| `new_layout`, `apply_template` | new layout (table size, catalogue), ready-made ovals |
+| `add_part`, `attach_part`, `extend` | lay pieces; `extend` lays a series such as `S S C C C C G:2 S` |
+| `remove_parts`, `move_parts`, `rotate_parts`, `center_layout` | change |
+| `get_layout`, `check_layout` | describe, check (closed circuit, joints, table, grades) |
+| `get_parts_list`, `shopping_list` | parts list, search links at the shops |
+| `set_height`, `add_signal` | heights (grades), signals |
+| `save_layout`, `open_layout`, `open_in_railplan` | `.json` files (and `.xtc` import), opening in railplan |
 
-Unités : millimètres, x vers la droite, y vers le haut, angles en degrés dans le sens
-trigonométrique. Avec la voie C, `S` = droite 188,3 mm, `C` = courbe R1 30° (à gauche ;
-`C@1` à droite), `G`/`D` = aiguillage gauche/droit (`G:2` pour continuer sur la voie déviée).
+Units: millimetres, x to the right, y up, angles in degrees counter-clockwise. With C track, `S` is a 188.3 mm straight,
+`C` an R1 30° curve (to the left; `C@1` to the right), `G`/`D` a left/right turnout (`G:2` to carry on along the
+diverging track).
 
-## Exemples de demandes
+## Things to ask
 
-- « Construis-moi un ovale avec une voie de garage sur une table de 2 m × 1 m. »
-- « Ajoute une voie d'évitement sur le côté droit et vérifie que tout est bien raccordé. »
-- « Donne-moi la liste des pièces. »
-- « Trouve le moins cher et prépare le panier. » — l'agent reçoit des liens de recherche et la
-  consigne de comparer le prix total livraison comprise, de préférer une seule boutique et de
-  **ne jamais payer** : il s'arrête au panier et vous rend la main.
-- « Ouvre le réseau dans railplan. »
+- "Build me an oval with a siding on a 2 m × 1 m table."
+- "Add a passing loop on the right and check that everything is joined."
+- "Give me the parts list."
+- "Find the cheapest and prepare the basket." The assistant gets search links, and is told to compare the total price with
+  delivery, to prefer a single shop and to **never pay**: it stops at the basket and hands over to you.
+- "Open the layout in railplan."

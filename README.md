@@ -9,11 +9,11 @@ it reads the same 337 track libraries and the same files.
 
 ![Two trains on a mountain line that climbs over itself](docs/images/trains.gif)
 
-[User guide](docs/guide.md) · [AI assistants (MCP)](docs/mcp.md) · [Compared with XTrackCAD](docs/parity.md) · [Roadmap](PLAN.md)
+[Français](README.fr.md) · [User guide](docs/guide.md) · [AI assistants (MCP)](docs/mcp.md) · [Compared with XTrackCAD](docs/parity.md) · [Roadmap](PLAN.md)
 
 </div>
 
-> The application is in French. The documentation gives the names as they appear on screen.
+> In English and in French: the application, its documentation and its pictures.
 
 ## Lay track as fast as you can click
 
@@ -29,13 +29,13 @@ says when the circuit is closed, and shows any joint that does not quite meet.
 | ![Building](docs/images/build.png) | **Plan.** 5,000+ pieces from 337 libraries (Trix C, Märklin, Peco, Kato…), flexible track with real transition curves, helixes, turntables, traversers, hand-laid turnouts, your own custom pieces. |
 | ![3D view](docs/images/3d.png) | **See it in 3D.** Tunnels, bridges, buildings, lights and shadows. Follow a train, or ride in its cab. |
 | ![Heights](docs/images/heights.png) | **Climb.** Fix a few heights and the grades follow. Slopes that are too steep and bridges that are too low are flagged. |
-| ![Electricity](docs/images/electricity.png) | **Run trains.** Automatic signals, blocks, track detectors and turnout motors. If you want it, simulate the electricity too: analog or DCC, short circuits included. |
+| ![Electricity](docs/images/electricity.png) | **Run trains.** Automatic signals, blocks, track detectors, turnout motors, and buttons that set a whole route. If you want it, simulate the electricity too: analog or DCC, short circuits included. |
 | ![Wiring diagram](docs/images/wiring.png) | **Wire it.** Live diagrams for the supply, every turnout and every signal. |
 | ![Shopping list](docs/images/order.png) | **Buy it.** Parts list with prices and shop searches, or let an AI assistant compare shops. It never pays: it stops at the basket. |
 
 <p align="center"><img src="docs/images/cab.png" width="49%" alt="In the cab"> <img src="docs/images/dark.png" width="49%" alt="Dark theme"></p>
 
-And also: uncoupling cars, taking a layout to another scale, centimetres or inches, printing at real size on A4 sheets, wooden frames with their cutting list, layers, labels and dimensions,
+And also: 19 example layouts, a guided tour, demonstrations you record and play back, uncoupling cars, taking a layout to another scale, centimetres or inches, printing at real size on A4 sheets, wooden frames with their cutting list, layers, labels and dimensions,
 SVG, DXF and PNG export, and XTrackCAD `.xtc` files both ways.
 
 ## Install
@@ -73,12 +73,12 @@ claude mcp add railplan -- "$PWD/target/release/railplan-mcp"
 
 > *“Build me an oval with a siding on a 2 m × 1 m table, and give me the parts list.”*
 
-Tool list and Claude Desktop setup: [docs/mcp.md](docs/mcp.md) (in French).
+Tool list and Claude Desktop setup: [docs/mcp.md](docs/mcp.md).
 
 ## How complete is it?
 
-XTrackCAD 5.3 has 121 commands. The [comparison](docs/parity.md) lists each of them, and says honestly what is
-covered, partly covered or missing. Counting a partly covered one as half, railplan is at **91%**.
+XTrackCAD 5.3 has 121 commands, and railplan now has an answer to all of them. That is our own scoring: the
+[comparison](docs/parity.md) lists every command, and says where railplan does it differently or stops short.
 
 ## Develop
 
@@ -92,14 +92,15 @@ tools/pictures.sh             # take every picture of this page again (needs ffm
 | `geom` | points, poses, arcs |
 | `catalog` | track libraries, custom pieces, turntables |
 | `model` | the layout: joints, heights, trains, signals, electricity, `.xtc` and DXF files |
+| `lang` | texts in both languages |
 | `app` | the application (egui) |
 | `mcp` | the server for AI assistants |
 
-Every push is tested and built for macOS. Pushing a tag such as `v0.1.0`, equal to the version in `Cargo.toml`,
+Every push is tested and built for macOS, and tested and installed on Linux. Pushing a tag such as `v0.1.0`, equal to the version in `Cargo.toml`,
 also publishes the application as a GitHub release.
 
 ## Licence
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). The track libraries in `assets/params` and the sample layouts in
-`tests/fixtures` come from XTrackCAD, under the GPL version 2 or later. railplan is not affiliated with XTrackCAD, nor
+GPL-3.0-or-later, see [LICENSE](LICENSE). The track libraries in `assets/params`, the examples in
+`assets/examples` and the sample layouts in `tests/fixtures` come from XTrackCAD, under the GPL version 2 or later. railplan is not affiliated with XTrackCAD, nor
 with the manufacturers named here; their names belong to them.

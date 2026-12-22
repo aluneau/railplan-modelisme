@@ -45,7 +45,10 @@ fn data_dir(name: &str) -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(d) = exe.parent()
     {
-        candidates.push(d.join(name));
+        // cargo has an "examples" folder of its own beside what it builds
+        if name == "params" {
+            candidates.push(d.join(name));
+        }
         candidates.push(d.join("../Resources").join(name)); // macOS .app bundle
         candidates.push(d.join("../share/railplan").join(name)); // Linux install
     }

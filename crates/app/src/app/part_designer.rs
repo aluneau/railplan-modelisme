@@ -48,7 +48,11 @@ impl PartDesigner {
 /// `188,3` for 188.3, `360` for 360.0.
 fn short(v: f64) -> String {
     let s = fr(v, 1);
-    s.strip_suffix(",0").map(str::to_owned).unwrap_or(s)
+    s.strip_suffix(
+        [',', '.'].map(|c| format!("{c}0")).iter().find(|e| s.ends_with(e.as_str())).map_or(",0", |e| e.as_str()),
+    )
+    .map(str::to_owned)
+    .unwrap_or(s)
 }
 
 /// Accepts `188,3`, `188.3`, `188,3 mm`.

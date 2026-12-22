@@ -62,7 +62,7 @@ pub fn bare(mm: f64) -> String {
     let (k, _) = long();
     let decimals = if get() == Units::Metric { 1 } else { 2 };
     let s = comma(mm / k, decimals);
-    s.trim_end_matches('0').trim_end_matches(',').to_owned()
+    s.trim_end_matches('0').trim_end_matches([',', '.']).to_owned()
 }
 
 /// "180 × 90 cm".
@@ -81,5 +81,13 @@ mod tests {
         set(Units::Inches);
         assert_eq!((len(123.0), size(1828.8, 914.4)), ("4,84 po".into(), "72 × 36 po".into()));
         set(Units::Metric);
+    }
+
+    #[test]
+    fn whole_numbers_have_no_point_in_english() {
+        lang::set(lang::Lang::En);
+        let (whole, part) = (bare(1800.0), bare(1805.0));
+        lang::set(lang::Lang::Fr);
+        assert_eq!((whole.as_str(), part.as_str()), ("180", "180.5"));
     }
 }
