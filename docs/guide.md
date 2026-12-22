@@ -205,6 +205,13 @@ turnouts and hold signals, as on the plan. With trains running, the camera can f
 **Copy a request for an AI assistant** writes a request to paste into an assistant that can browse the web. It
 asks for a comparison and a filled basket, and forbids paying.
 
+**Track you already own.** Type it once in the **I have** column: only the rest is counted, priced and asked for. After
+buying, **All bought** adds the missing pieces to your track. **File → My track…** shows all of it, adds pieces from the open
+catalogue, and reads or writes a CSV file. It is the same stock for all your layouts: railplan does not set pieces aside for
+one of them.
+
+![The shopping list](images/order.png)
+
 ## Examples and demonstrations
 
 **File → Examples…** shows 19 layouts that come with XTrackCAD. Click one to open it, run trains on it and change it.

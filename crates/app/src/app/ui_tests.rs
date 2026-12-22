@@ -2046,3 +2046,33 @@ fn vehicles_and_trains_are_turned_round() {
     let tail = t.point_behind(&h.state().net, t.length()).unwrap().0;
     assert!(now.distance(head) > 100.0 && tail.distance(head) < 1.0, "same place, other way");
 }
+
+#[test]
+fn owned_track_is_taken_off_the_order() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(2);
+    let bom = h.state_mut().analysis().bom.clone();
+    let all: usize = bom.iter().map(model::shelf::needed).sum();
+    h.state_mut().settings.owned.set(&bom[0], bom[0].count);
+    h.state_mut().show_order = true;
+    h.run_steps(4);
+    let left = all - bom[0].count;
+    h.get_by_label_contains(&format!("{left} pièce"));
+    let prompt = order::assistant_prompt(&bom, &h.state().settings.owned, "x");
+    assert!(!prompt.contains(&bom[0].article), "what is owned is not asked for");
+    screenshot(&mut h, "order_owned");
+    h.get_by_label("Tout est acheté").click();
+    h.run_steps(3);
+    assert_eq!(h.state().settings.owned.total(), all);
+    h.get_by_label("Vous avez déjà tout ce qu'il faut.");
+    // and the window that lists them adds a piece from the catalogue
+    h.state_mut().show_order = false;
+    h.state_mut().shelf.open = true;
+    h.state_mut().shelf.query = "62611".into();
+    h.run_steps(4);
+    screenshot(&mut h, "shelf");
+    h.get_by_label_contains("+ 62611").click();
+    h.run_steps(3);
+    assert_eq!(h.state().settings.owned.total(), all + 1);
+}

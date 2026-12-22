@@ -214,6 +214,11 @@ caméra peut en suivre un ou monter dans sa cabine.
 avoir le total. **Copier une demande pour un assistant IA** écrit une demande à coller dans un assistant qui sait naviguer sur
 le web. Elle réclame une comparaison et un panier rempli, et interdit de payer.
 
+**Les voies que vous avez déjà.** Tapez-les une fois dans la colonne **J'ai** : seul le reste est compté, chiffré et demandé.
+Après l'achat, **Tout est acheté** ajoute à vos voies ce qui manquait. **Fichier → Mes voies…** les montre toutes, en ajoute
+depuis le catalogue ouvert, et lit ou écrit un fichier CSV. C'est le même stock pour tous vos réseaux : railplan ne réserve
+pas de pièces pour l'un d'eux.
+
 ![La liste d'achat](images/fr/order.png)
 
 ## Exemples et démonstrations

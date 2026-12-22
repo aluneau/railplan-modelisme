@@ -31,7 +31,7 @@ railplan dit quand le circuit est fermé, et montre tout raccord qui ne tombe pa
 | ![Hauteurs](docs/images/fr/heights.png) | **Grimper.** Fixez quelques hauteurs, les pentes suivent. Les rampes trop raides et les ponts trop bas sont signalés. |
 | ![Électricité](docs/images/fr/electricity.png) | **Faire rouler.** Signaux automatiques, cantons, détecteurs, moteurs d'aiguillage, et des boutons qui règlent tout un itinéraire. Si vous le voulez, simulez aussi l'électricité : analogique ou DCC, courts-circuits compris. |
 | ![Schéma de câblage](docs/images/fr/wiring.png) | **Câbler.** Des schémas en direct pour l'alimentation, chaque aiguillage et chaque signal. |
-| ![Liste d'achat](docs/images/fr/order.png) | **Acheter.** La liste des pièces avec les prix et des recherches chez les vendeurs, ou un assistant IA qui compare les boutiques. Il ne paie jamais : il s'arrête au panier. |
+| ![Liste d'achat](docs/images/fr/order.png) | **Acheter.** La liste des pièces, moins celles que vous avez déjà, avec les prix et des recherches chez les vendeurs, ou un assistant IA qui compare les boutiques. Il ne paie jamais : il s'arrête au panier. |
 
 <p align="center"><img src="docs/images/fr/cab.png" width="49%" alt="Dans la cabine"> <img src="docs/images/fr/dark.png" width="49%" alt="Thème sombre"></p>
 

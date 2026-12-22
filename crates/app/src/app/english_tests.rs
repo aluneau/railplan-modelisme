@@ -53,6 +53,7 @@ fn no_french_is_left_in_english() {
         "showcase,operate,dcc,sheet-signal",
         "showcase,operate,analog,sheet-signal",
         "showcase,order",
+        "showcase,owned,order,shelf",
         "designer",
         "bend",
         "handlaid",

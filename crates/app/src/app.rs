@@ -87,6 +87,10 @@ struct Settings {
     #[serde(default)]
     stock: model::stock::Inventory,
 
+    /// The track the user already owns.
+    #[serde(default)]
+    owned: model::shelf::Shelf,
+
     /// Unit prices typed by the user, by article.
     #[serde(default)]
     prices: std::collections::BTreeMap<String, f64>,
@@ -278,6 +282,7 @@ pub struct RailApp {
     flex_from: Option<EndRef>,
     context_world: Option<Vec2>,
     show_order: bool,
+    shelf: shelf_ui::ShelfUi,
     /// Trains saved in the layout have been put on the track.
     trains_restored: bool,
 
@@ -411,6 +416,7 @@ impl RailApp {
             flex_from: None,
             context_world: None,
             show_order: false,
+            shelf: Default::default(),
             trains_restored: false,
             helix_form: None,
             parallel_gap: None,
@@ -511,6 +517,13 @@ impl RailApp {
                 }
                 s if s.starts_with("png:") => self.edit_ui.picture = Some((s[4..].into(), 0)),
                 "order" => self.show_order = true,
+                "owned" => {
+                    let bom = self.analysis().bom.clone();
+                    for (b, n) in bom.iter().zip([12, 12, 1]) {
+                        self.settings.owned.set(b, n);
+                    }
+                }
+                "shelf" => self.shelf.open = true,
                 "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
                 "help" => self.show_help = true,
                 "finder" => self.open_finder(),
@@ -1199,6 +1212,7 @@ impl RailApp {
             || self.show_order
             || self.designer.open
             || self.stock.open
+            || self.shelf.open
             || self.elec.sheets
             || self.examples.open
             || self.report.open
@@ -1210,6 +1224,7 @@ impl RailApp {
             &mut self.report.open,
             &mut self.examples.open,
             &mut self.elec.sheets,
+            &mut self.shelf.open,
             &mut self.stock.open,
             &mut self.designer.open,
             &mut self.show_order,
@@ -1427,6 +1442,10 @@ impl RailApp {
                 }
                 if item(ui, lang::tr!("Notes du projet…", "Project notes…"), "") {
                     self.edit_ui.notes = true;
+                    ui.close();
+                }
+                if item(ui, lang::tr!("Mes voies…", "My track…"), "") {
+                    self.shelf.open = true;
                     ui.close();
                 }
                 if item(ui, lang::tr!("Matériel roulant…", "Rolling stock…"), "") {
@@ -2157,6 +2176,15 @@ round · ⌫: remove")
                     plural(a.item_count()),
                     crate::library::fr(a.track_length / 1000.0, 2)
                 )));
+                if !self.settings.owned.is_empty() {
+                    let n: usize = a.bom.iter().map(|b| self.settings.owned.missing(b)).sum();
+                    let t = if n == 0 {
+                        lang::tr!("Vous avez déjà tout", "You already have everything").to_owned()
+                    } else {
+                        lang::trf!("{n} à acheter, vous avez le reste", "{n} to buy, you have the rest")
+                    };
+                    ui.label(RichText::new(t).small().color(if n == 0 { pal.ok } else { pal.text_weak }));
+                }
                 if ui
                     .button(lang::tr!("Commander…", "Order…"))
                     .on_hover_text(lang::tr!(
@@ -3135,6 +3163,7 @@ impl eframe::App for RailApp {
         self.part_designer_window(&ctx);
 
         self.stock_window(&ctx);
+        self.shelf_window(&ctx);
         self.sheets_window(&ctx);
         self.leave_window(&ctx);
         self.notes_window(&ctx);
@@ -3189,6 +3218,7 @@ mod recorder;
 mod relief;
 mod report;
 mod shaping_tools;
+mod shelf_ui;
 mod showcase;
 mod track_shape;
 

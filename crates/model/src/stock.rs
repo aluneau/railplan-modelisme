@@ -259,12 +259,12 @@ fn column(title: &str) -> Option<Col> {
     })
 }
 
-fn quote(f: &str) -> String {
+pub(crate) fn quote(f: &str) -> String {
     if f.contains([';', ',', '"', '\n', '\r']) { format!("\"{}\"", f.replace('"', "\"\"")) } else { f.to_owned() }
 }
 
 /// Split CSV text into rows of fields, with `sep` as separator.
-fn split_rows(text: &str, sep: char) -> Vec<Vec<String>> {
+pub(crate) fn split_rows(text: &str, sep: char) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut field = String::new();

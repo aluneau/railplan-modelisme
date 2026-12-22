@@ -23,6 +23,7 @@ pub mod units;
 
 pub mod dcc;
 pub mod power;
+pub mod shelf;
 pub mod stock;
 pub mod templates;
 pub mod wiring;

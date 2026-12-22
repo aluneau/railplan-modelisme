@@ -31,7 +31,7 @@ says when the circuit is closed, and shows any joint that does not quite meet.
 | ![Heights](docs/images/heights.png) | **Climb.** Fix a few heights and the grades follow. Slopes that are too steep and bridges that are too low are flagged. |
 | ![Electricity](docs/images/electricity.png) | **Run trains.** Automatic signals, blocks, track detectors, turnout motors, and buttons that set a whole route. If you want it, simulate the electricity too: analog or DCC, short circuits included. |
 | ![Wiring diagram](docs/images/wiring.png) | **Wire it.** Live diagrams for the supply, every turnout and every signal. |
-| ![Shopping list](docs/images/order.png) | **Buy it.** Parts list with prices and shop searches, or let an AI assistant compare shops. It never pays: it stops at the basket. |
+| ![Shopping list](docs/images/order.png) | **Buy it.** Parts list with prices and shop searches, less the track you already own, or let an AI assistant compare shops. It never pays: it stops at the basket. |
 
 <p align="center"><img src="docs/images/cab.png" width="49%" alt="In the cab"> <img src="docs/images/dark.png" width="49%" alt="Dark theme"></p>
 
