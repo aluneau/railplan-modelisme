@@ -1634,3 +1634,33 @@ fn an_idle_window_stops_drawing() {
     // panics when the interface keeps asking to be drawn again
     h.run();
 }
+
+#[test]
+fn a_train_is_uncoupled_and_coupled_from_its_card() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    let net = h.state_mut().network().clone();
+    let at = h.state().layout.world_segments(&h.state().layout.parts[2])[0].point_at(10.0);
+    let id = h.state_mut().sim.place(&net, at, 2).unwrap();
+    h.state_mut().selected_train = Some(id);
+    h.run_steps(3);
+    let scissors: Vec<_> = h.get_all_by_label("✂").collect();
+    assert_eq!(scissors.len(), 2);
+    scissors[1].click();
+    h.run_steps(3);
+    assert_eq!(h.state().sim.trains.iter().map(|t| t.consist.len()).collect::<Vec<_>>(), [2, 1]);
+    screenshot(&mut h, "82_uncoupled");
+    h.get_by_label("Atteler").click();
+    h.run_steps(3);
+    assert_eq!(h.state().sim.trains.len(), 1);
+    assert_eq!(h.state().sim.trains[0].consist.len(), 3);
+    // the card itself is still clicked to choose a train, and its buttons work
+    h.state_mut().selected_train = None;
+    h.run_steps(2);
+    h.get_by_label("Train Rouge").click();
+    h.run_steps(3);
+    assert_eq!(h.state().selected_train, Some(id));
+    h.get_by_label("Retirer").click();
+    h.run_steps(3);
+    assert!(h.state().sim.trains.is_empty());
+}

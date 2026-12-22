@@ -1179,7 +1179,7 @@ impl RailApp {
         // selection and hover outlines
         for (id, strong) in [(hovered, false), (self.decor_sel, true)] {
             let Some(d) = id.and_then(|id| self.layout.decor.iter().find(|d| d.id == id)) else { continue };
-            let b = d.shape.bounds();
+            let b = d.drawn().bounds();
             let r = Rect::from_two_pos(self.cam.to_screen(b.min), self.cam.to_screen(b.max)).expand(4.0);
             painter.rect_stroke(
                 r,

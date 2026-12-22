@@ -9,7 +9,7 @@
 use crate::network::{Network, Step};
 use crate::{EndRef, Layout, PartId, Signal};
 use geom::Vec2;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::f64::consts::FRAC_PI_2;
 
 /// Model acceleration and braking (mm/s²), for an H0 train: 0 → 80 km/h in about 4 s.
@@ -19,6 +19,8 @@ const BRAKE: f64 = 110.0;
 const SIGNAL_MARGIN: f64 = 18.0;
 const BUFFER_MARGIN: f64 = 4.0;
 const TRAIN_MARGIN: f64 = 40.0;
+/// How far beyond the normal gap two vehicles can still be coupled (mm).
+const COUPLING_REACH: f64 = 6.0;
 /// How far a train looks ahead (mm), and how far a block is followed.
 const HORIZON: f64 = 4000.0;
 const BLOCK_STEPS: usize = 400;
@@ -150,6 +152,10 @@ impl Train {
     pub fn cars(&self) -> usize {
         self.consist.iter().filter(|v| v.kind != VehicleKind::Loco).count()
     }
+    /// A rake of cars left on its own goes nowhere.
+    pub fn has_engine(&self) -> bool {
+        self.consist.iter().any(|v| v.kind == VehicleKind::Loco)
+    }
     fn coupling(&self) -> f64 {
         self.gauge * 0.35
     }
@@ -227,6 +233,32 @@ impl Train {
             }
         }
         false
+    }
+
+    /// The stretch of each step under the train, from the start of its path (walked forwards).
+    fn stretches(&self, net: &Network) -> Vec<(Step, f64, f64)> {
+        let mut left = self.length();
+        let mut out = Vec::new();
+        for (i, &st) in self.trail.iter().enumerate() {
+            let l = net.length(st);
+            let front = if i == 0 { self.head_s } else { l };
+            let back = (front - left).max(0.0);
+            out.push(if st.forward { (st, back, front) } else { (st, l - front, l - back) });
+            left -= front;
+            if left <= 0.0 {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Whether two trains stand on the same rails.
+    fn overlaps(&self, other: &Train, net: &Network) -> bool {
+        let mine = self.stretches(net);
+        other.stretches(net).iter().any(|(b, b0, b1)| {
+            // two ways through the same turnout always meet
+            mine.iter().any(|(a, a0, a1)| a.part == b.part && (a.path != b.path || (a0.max(*b0) < a1.min(*b1) - 1.0)))
+        })
     }
 
     /// Covered length: from the head back to the far end of the last step.
@@ -452,8 +484,7 @@ impl Sim {
         advance(&mut train, net, &mut self.positions, len);
         self.positions = positions;
         train.reverse(net);
-        let mine: HashSet<PartId> = train.parts().collect();
-        if self.trains.iter().any(|t| t.parts().any(|p| mine.contains(&p))) {
+        if self.trains.iter().any(|t| t.overlaps(&train, net)) {
             self.next_id -= 1;
             return Err("il y a déjà un train à cet endroit");
         }
@@ -499,16 +530,16 @@ impl Sim {
                 }
             };
             // laid out behind the head, along the way the track was drawn…
-            let Ok(id) = put(self, st.head) else {
-                lost += 1;
-                continue;
-            };
-            let t = self.train_mut(id).unwrap();
-            let tail_ok = t.point_behind(net, t.length()).is_some_and(|(p, _)| p.distance(st.tail) < 30.0);
+            let first = put(self, st.head).ok();
+            let tail_ok = first
+                .and_then(|id| self.trains.iter().find(|t| t.id == id))
+                .is_some_and(|t| t.point_behind(net, t.length()).is_some_and(|(p, _)| p.distance(st.tail) < 30.0));
             if !tail_ok {
                 // …or the other way: lay it behind the tail, then turn it round
-                self.remove(id);
-                self.next_id -= 1;
+                if let Some(id) = first {
+                    self.remove(id);
+                    self.next_id -= 1;
+                }
                 match put(self, st.tail) {
                     Ok(id) => self.train_mut(id).unwrap().reverse(net),
                     Err(_) => {
@@ -539,8 +570,7 @@ impl Sim {
         if !t.trail.iter().all(|s| net.path(*s).is_some()) {
             return Err("La voie où se trouvait ce train a changé");
         }
-        let occupied = self.occupancy();
-        if t.parts().any(|p| occupied.contains_key(&p)) {
+        if self.trains.iter().any(|x| x.overlaps(&t, net)) {
             return Err("Un autre train occupe cette voie");
         }
         if self.trains.iter().any(|x| x.id == t.id) {
@@ -549,6 +579,88 @@ impl Sim {
         t.speed = 0.0;
         let id = t.id;
         self.trains.push(t);
+        Ok(id)
+    }
+
+    /// Uncouple a train after vehicle `k` (0: the first). Both halves stay where they are; the one with
+    /// the locomotive keeps the name. Returns the other one.
+    pub fn uncouple(&mut self, net: &Network, id: u32, k: usize) -> Result<u32, &'static str> {
+        let i = self.trains.iter().position(|t| t.id == id).ok_or("train introuvable")?;
+        let new_id = self.trains.iter().map(|t| t.id).max().unwrap_or(0).max(self.next_id) + 1;
+        let t = &mut self.trains[i];
+        if t.speed > 0.0 {
+            return Err("Arrêtez le train avant de le dételer");
+        }
+        if k + 1 >= t.consist.len() {
+            return Err("Il n'y a rien à dételer ici");
+        }
+        let start = t.spans()[k + 1].0;
+        let mut rear = t.clone();
+        rear.consist = t.consist.split_off(k + 1);
+        // the rear half begins further back on the same track
+        let mut left = start;
+        rear.head_s = loop {
+            let avail = if rear.trail.len() == t.trail.len() { t.head_s } else { net.length(rear.trail[0]) };
+            if left <= avail || rear.trail.len() == 1 {
+                break (avail - left).max(0.0);
+            }
+            left -= avail;
+            rear.trail.pop_front();
+        };
+        rear.trim(net);
+        t.trim(net);
+        let other = if t.has_engine() || !rear.has_engine() { &mut rear } else { &mut *t };
+        other.id = new_id;
+        other.name = if other.has_engine() { format!("{} (2)", other.name) } else { format!("Rame {}", other.name) };
+        other.decoder = Default::default();
+        for half in [&mut *t, &mut rear] {
+            (half.set_speed, half.status) = (0.0, Status::Stopped);
+        }
+        self.next_id = new_id;
+        self.trains.insert(i + 1, rear);
+        Ok(new_id)
+    }
+
+    /// A train standing close enough to be coupled to this one.
+    pub fn coupling_partner(&self, net: &Network, id: u32) -> Option<u32> {
+        let t = self.trains.iter().find(|t| t.id == id)?;
+        self.trains.iter().filter(|o| o.id != id).find(|o| touching(net, t, o).is_some()).map(|o| o.id)
+    }
+
+    /// Couple two trains that stand end to end. The result keeps the name of the one with a locomotive,
+    /// and goes the way `id` was facing.
+    pub fn couple(&mut self, net: &Network, id: u32, other: u32) -> Result<u32, &'static str> {
+        let find = |id: u32| self.trains.iter().position(|t| t.id == id).ok_or("train introuvable");
+        let (i, j) = (find(id)?, find(other)?);
+        let (a, mut b) = (self.trains[i].clone(), self.trains[j].clone());
+        if a.speed > 0.0 || b.speed > 0.0 {
+            return Err("Arrêtez les deux trains avant de les atteler");
+        }
+        let (a_front, b_front) = touching(net, &a, &b).ok_or("Ces trains sont trop loin l'un de l'autre")?;
+        if a_front == b_front {
+            b.back_up(net);
+        }
+        let named = if a.has_engine() || !b.has_engine() { &a } else { &b };
+        let (id, name, color, decoder) = (named.id, named.name.clone(), named.color, named.decoder);
+        // each car keeps the colour it had
+        let paint = |t: &Train| {
+            t.consist
+                .iter()
+                .map(|v| Vehicle { color: v.color.or((t.color != color).then_some(t.color)), ..v.clone() })
+                .collect::<Vec<_>>()
+        };
+        let (front, rear) = if a_front { (&b, &a) } else { (&a, &b) };
+        let mut whole = front.clone();
+        whole.consist = paint(front);
+        whole.consist.extend(paint(rear));
+        let joined = front.trail.back() == rear.trail.front();
+        whole.trail.extend(rear.trail.iter().skip(usize::from(joined)));
+        (whole.id, whole.name, whole.color, whole.decoder) = (id, name, color, decoder);
+        (whole.speed, whole.set_speed, whole.status) = (0.0, 0.0, Status::Stopped);
+        whole.odometer = a.odometer.max(b.odometer);
+        whole.trim(net);
+        self.trains[i] = whole;
+        self.trains.remove(j);
         Ok(id)
     }
 
@@ -566,6 +678,22 @@ impl Sim {
             }
         }
         occ
+    }
+
+    /// Where every other train stands.
+    fn standing(&self, net: &Network, but: usize) -> Standing {
+        let mut out = Standing::new();
+        for (_, t) in self.trains.iter().enumerate().filter(|(i, _)| *i != but) {
+            let rake = !t.has_engine();
+            for (st, from, to) in t.stretches(net) {
+                out.entry(st.part).or_default().push(Stretch { rake, path: st.path, from, to });
+            }
+            // the last step may hold only the end of the train
+            for st in &t.trail {
+                out.entry(st.part).or_default();
+            }
+        }
+        out
     }
 
     /// Recompute signal aspects from occupancy and turnout positions.
@@ -622,8 +750,13 @@ impl Sim {
     /// Advance the simulation by `dt` seconds.
     pub fn step(&mut self, net: &Network, signals: &[Signal], dt: f64) {
         self.update_signals(net, signals);
-        let occ = self.occupancy();
         for i in 0..self.trains.len() {
+            if !self.trains[i].has_engine() {
+                let t = &mut self.trains[i];
+                (t.speed, t.status) = (0.0, Status::Stopped);
+                continue;
+            }
+            let occ = self.standing(net, i);
             let (limit, why) = look_ahead(&self.trains[i], net, &self.positions, &self.aspects, &occ);
             let t = &mut self.trains[i];
             let cap = (2.0 * BRAKE * limit.max(0.0)).sqrt();
@@ -687,17 +820,55 @@ fn advance(t: &mut Train, net: &Network, positions: &mut HashMap<PartId, usize>,
     run.max(0.0)
 }
 
+/// A stretch of track with a train on it, from the start of its path.
+struct Stretch {
+    rake: bool,
+    path: usize,
+    from: f64,
+    to: f64,
+}
+
+type Standing = HashMap<PartId, Vec<Stretch>>;
+
+/// Which ends of two trains face each other within reach of a coupling: (front of `a`, front of `b`).
+fn touching(net: &Network, a: &Train, b: &Train) -> Option<(bool, bool)> {
+    let ends = |t: &Train| {
+        let (h, d) = t.point_behind(net, 0.0)?;
+        let (e, f) = t.point_behind(net, t.length())?;
+        // each end with the direction it looks out to
+        Some([(true, h, d), (false, e, -f)])
+    };
+    let reach = a.coupling() + COUPLING_REACH;
+    let (x, y) = (ends(a)?, ends(b)?);
+    x.iter().find_map(|&(fa, p, u)| {
+        y.iter().find(|&&(_, q, v)| p.distance(q) <= reach && u.dot(v) < -0.9).map(|&(fb, ..)| (fa, fb))
+    })
+}
+
 /// Distance the train may still run, and why it must stop there.
 fn look_ahead(
     t: &Train,
     net: &Network,
     positions: &HashMap<PartId, usize>,
     aspects: &HashMap<EndRef, Aspect>,
-    occ: &HashMap<PartId, Vec<u32>>,
+    occ: &Standing,
 ) -> (f64, Status) {
     let pos = |p: PartId| positions.get(&p).copied().unwrap_or(0);
     let mut step = t.trail[0];
     let mut d = net.length(step) - t.head_s;
+    // distance into a step of the nearest train met there, and the room to leave before it
+    let nearest = |st: Step, after: f64| {
+        let l = net.length(st);
+        occ.get(&st.part)?
+            .iter()
+            .filter(|o| o.path == st.path)
+            .map(|o| (if st.forward { o.from } else { l - o.to }, if o.rake { t.coupling() } else { TRAIN_MARGIN }))
+            .filter(|(at, _)| *at >= after)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    if let Some((at, margin)) = nearest(step, t.head_s - 1.0) {
+        return (at - t.head_s - margin, Status::Blocked);
+    }
     let mut seen = 0;
     while d < HORIZON && seen < BLOCK_STEPS {
         seen += 1;
@@ -706,8 +877,13 @@ fn look_ahead(
             return (d - SIGNAL_MARGIN, Status::AtSignal);
         }
         let Some((next, _)) = net.next(step, &pos) else { return (d - BUFFER_MARGIN, Status::AtBuffer) };
-        if occ.get(&next.part).is_some_and(|ids| ids.iter().any(|&id| id != t.id)) {
-            return (d - TRAIN_MARGIN, Status::Blocked);
+        match occ.get(&next.part).map(|o| o.iter().all(|x| x.rake && x.path == next.path)) {
+            // cars left alone: come up to them, close enough to couple
+            Some(true) if let Some((at, margin)) = nearest(next, 0.0) => {
+                return (d + at - margin, Status::Blocked);
+            }
+            Some(_) => return (d - TRAIN_MARGIN, Status::Blocked),
+            None => {}
         }
         d += net.length(next);
         step = next;
@@ -730,6 +906,7 @@ mod tests {
     use super::*;
     use crate::templates::{Template, build};
     use catalog::{Catalog, PartDef};
+    use std::collections::HashSet;
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -906,6 +1083,55 @@ mod tests {
         st.tail = l.trains[0].tail;
         s2.restore(&n, &[st]);
         assert_eq!(s2.trains[0].consist.len(), 4);
+    }
+
+    #[test]
+    fn cars_are_left_behind_and_picked_up_again() {
+        let l = layout(Template::Oval);
+        let n = net(&l);
+        let mut sim = Sim::default();
+        let id = sim.place(&n, on_track(&l), 3).unwrap();
+        let before = sim.trains[0].vehicles(&n);
+        assert!(sim.uncouple(&n, id, 3).is_err(), "nothing behind the last car");
+        let rake = sim.uncouple(&n, id, 1).unwrap();
+        let after: Vec<_> = sim.trains.iter().flat_map(|t| t.vehicles(&n)).collect();
+        for (a, b) in before.iter().zip(&after) {
+            assert!(a.0.distance(b.0) < 1e-6 && a.1.distance(b.1) < 1e-6, "nothing moved");
+        }
+        assert_eq!((sim.trains[0].consist.len(), sim.trains[1].consist.len()), (2, 2));
+        assert_eq!(sim.coupling_partner(&n, id), Some(rake));
+
+        // both halves survive the file, though they share a piece of track
+        let saved = sim.snapshot(&n);
+        let mut again = Sim::default();
+        assert_eq!(again.restore(&n, &saved), 0);
+        assert_eq!(
+            again.snapshot(&n).iter().map(|t| &t.consist).collect::<Vec<_>>(),
+            saved.iter().map(|t| &t.consist).collect::<Vec<_>>()
+        );
+
+        // the engine leaves, goes all the way round, and stops against the other end of its cars
+        for t in &mut sim.trains {
+            t.set_speed = t.mm_s(60.0);
+        }
+        let still = sim.trains[1].point_behind(&n, 0.0).unwrap().0;
+        run(&mut sim, &n, &l, 5.0);
+        assert_eq!(sim.coupling_partner(&n, id), None);
+        assert!(sim.couple(&n, id, rake).is_err());
+        run(&mut sim, &n, &l, 60.0);
+        assert_eq!((sim.trains[0].status, sim.trains[0].speed), (Status::Blocked, 0.0));
+        assert_eq!(sim.trains[1].point_behind(&n, 0.0).unwrap().0, still, "cars do not move alone");
+        assert!(!sim.trains[0].overlaps(&sim.trains[1], &n));
+        assert_eq!(sim.coupling_partner(&n, id), Some(rake));
+        let whole = sim.couple(&n, id, rake).unwrap();
+        assert_eq!((whole, sim.trains.len(), sim.trains[0].consist.len()), (id, 1, 4));
+        let kinds: Vec<_> = sim.trains[0].consist.iter().map(|v| v.kind == VehicleKind::Loco).collect();
+        assert_eq!(kinds, [false, false, true, false], "the cars are now pushed");
+        let spans = sim.trains[0].vehicles(&n);
+        assert!(spans[0].0.distance(still) < 200.0 * 3.0);
+        sim.trains[0].set_speed = 100.0;
+        run(&mut sim, &n, &l, 10.0);
+        assert!(sim.trains[0].odometer > 100.0 && sim.trains[0].status == Status::Running);
     }
 
     #[test]

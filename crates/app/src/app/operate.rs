@@ -231,6 +231,9 @@ impl RailApp {
         let net = self.network().clone();
         let mut remove = None;
         let mut turn = None;
+        let mut cut = None;
+        let mut join = None;
+        let partner = self.selected_train.and_then(|id| Some((id, self.sim.coupling_partner(&net, id)?)));
         let system = self.electric();
         // fixed width: the cards must not push the panel wider
         let card_w = ui.available_width() - 18.0;
@@ -242,70 +245,105 @@ impl RailApp {
                 .stroke(Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { pal.accent } else { pal.border }))
                 .corner_radius(8)
                 .inner_margin(8);
-            let r = frame
-                .show(ui, |ui| {
-                    ui.set_width(card_w);
-                    ui.horizontal(|ui| {
-                        let (dot, _) = ui.allocate_exact_size(UVec2::splat(12.0), Sense::hover());
-                        ui.painter().circle_filled(
-                            dot.center(),
-                            6.0,
-                            Color32::from_rgb(t.color[0], t.color[1], t.color[2]),
-                        );
-                        ui.label(bold(&t.name));
-                        ui.label(RichText::new(Self::consist_summary(t)).small().color(pal.text_weak));
-                    });
-                    let color = match t.status {
-                        Status::Running => pal.ok,
-                        Status::Stopped => pal.text_weak,
-                        Status::AtSignal | Status::Blocked => pal.warn,
-                        Status::AtBuffer | Status::NoPower => pal.error,
-                    };
-                    ui.label(
-                        RichText::new(format!("{} · vitesse actuelle {:.0} km/h", t.status.label_fr(), t.speed_kmh()))
+            // the card takes clicks from below its buttons, not over them
+            let under = egui::UiBuilder::new().sense(Sense::click());
+            let r = ui
+                .scope_builder(under, |ui| {
+                    frame.show(ui, |ui| {
+                        ui.set_width(card_w);
+                    // a click on the name chooses the train; it does not select text
+                    ui.style_mut().interaction.selectable_labels = false;
+                        ui.horizontal(|ui| {
+                            let (dot, _) = ui.allocate_exact_size(UVec2::splat(12.0), Sense::hover());
+                            ui.painter().circle_filled(
+                                dot.center(),
+                                6.0,
+                                Color32::from_rgb(t.color[0], t.color[1], t.color[2]),
+                            );
+                            ui.label(bold(&t.name));
+                            ui.label(RichText::new(Self::consist_summary(t)).small().color(pal.text_weak));
+                        });
+                        if selected
+                            && t.consist.len() > 1
+                            && let Some(k) = Self::vehicle_chips(ui, &pal, t)
+                        {
+                            cut = Some((t.id, k));
+                        }
+                        if let Some((_, other)) = partner.filter(|p| p.0 == t.id && t.speed == 0.0) {
+                            let tip = "Un autre train est juste à côté : n'en faire qu'un";
+                            if ui.button("Atteler").on_hover_text(tip).clicked() {
+                                join = Some((t.id, other));
+                            }
+                        }
+                        if !t.has_engine() {
+                            let text = "Sans locomotive : approchez-en une, puis attelez.";
+                            ui.label(RichText::new(text).small().color(pal.text_weak));
+                            if ui.button("Retirer").clicked() {
+                                remove = Some(t.id);
+                            }
+                            return;
+                        }
+                        let color = match t.status {
+                            Status::Running => pal.ok,
+                            Status::Stopped => pal.text_weak,
+                            Status::AtSignal | Status::Blocked => pal.warn,
+                            Status::AtBuffer | Status::NoPower => pal.error,
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · vitesse actuelle {:.0} km/h",
+                                t.status.label_fr(),
+                                t.speed_kmh()
+                            ))
                             .small()
                             .color(color),
-                    );
-                    if system == System::Analog {
-                        // the track decides, not the driver
-                        ui.label(
-                            RichText::new("Vitesse et sens : au régulateur du circuit (à droite).")
-                                .small()
-                                .color(pal.text_weak),
                         );
-                        if ui.button("Retirer").clicked() {
-                            remove = Some(t.id);
+                        if system == System::Analog {
+                            // the track decides, not the driver
+                            ui.label(
+                                RichText::new("Vitesse et sens : au régulateur du circuit (à droite).")
+                                    .small()
+                                    .color(pal.text_weak),
+                            );
+                            if ui.button("Retirer").clicked() {
+                                remove = Some(t.id);
+                            }
+                            return;
                         }
-                        return;
-                    }
-                    let mut kmh = t.kmh(t.set_speed);
-                    ui.spacing_mut().slider_width = (card_w - 90.0).max(60.0);
-                    // make the rail visible on the card background
-                    ui.visuals_mut().widgets.inactive.bg_fill = pal.border;
-                    let s = ui
-                        .add(egui::Slider::new(&mut kmh, 0.0..=MAX_KMH).step_by(5.0).fixed_decimals(0).suffix(" km/h"))
-                        .on_hover_text("Vitesse demandée, à l'échelle (↑/↓)");
-                    if s.changed() {
-                        t.set_speed = t.mm_s(kmh);
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button("⇄ Inverser").on_hover_text("Changer de sens (R)").clicked() {
-                            turn = Some(t.id);
+                        let mut kmh = t.kmh(t.set_speed);
+                        ui.spacing_mut().slider_width = (card_w - 90.0).max(60.0);
+                        // make the rail visible on the card background
+                        ui.visuals_mut().widgets.inactive.bg_fill = pal.border;
+                        let s = ui
+                            .add(
+                                egui::Slider::new(&mut kmh, 0.0..=MAX_KMH)
+                                    .step_by(5.0)
+                                    .fixed_decimals(0)
+                                    .suffix(" km/h"),
+                            )
+                            .on_hover_text("Vitesse demandée, à l'échelle (↑/↓)");
+                        if s.changed() {
+                            t.set_speed = t.mm_s(kmh);
                         }
-                        if ui.button("■ Arrêt").clicked() {
-                            t.set_speed = 0.0;
-                        }
-                        if ui.button("Retirer").clicked() {
-                            remove = Some(t.id);
+                        ui.horizontal(|ui| {
+                            if ui.button("⇄ Inverser").on_hover_text("Changer de sens (R)").clicked() {
+                                turn = Some(t.id);
+                            }
+                            if ui.button("■ Arrêt").clicked() {
+                                t.set_speed = 0.0;
+                            }
+                            if ui.button("Retirer").clicked() {
+                                remove = Some(t.id);
+                            }
+                        });
+                        if system == System::Dcc {
+                            Self::decoder_row(ui, t);
                         }
                     });
-                    if system == System::Dcc {
-                        Self::decoder_row(ui, t);
-                    }
                 })
                 .response;
             self.trains_touched |= before != (t.set_speed, t.decoder);
-            if r.interact(Sense::click()).clicked() {
+            if r.clicked() {
                 self.selected_train = Some(t.id);
             }
             ui.add_space(4.0);
@@ -315,6 +353,20 @@ impl RailApp {
         }
         if let Some(id) = remove {
             self.remove_train(id);
+        }
+        let done = match (cut, join) {
+            (Some((id, k)), _) => Some(self.sim.uncouple(&net, id, k).map(|_| (id, "Train dételé"))),
+            (_, Some((id, other))) => Some(self.sim.couple(&net, id, other).map(|id| (id, "Trains attelés"))),
+            _ => None,
+        };
+        match done {
+            Some(Ok((id, msg))) => {
+                self.selected_train = Some(id);
+                self.rev += 1;
+                self.notify(msg, ToastKind::Success);
+            }
+            Some(Err(e)) => self.notify(e, ToastKind::Error),
+            None => {}
         }
         if let Some(name) = self.removed_train.as_ref().map(|t| t.name.clone()) {
             ui.horizontal(|ui| {
@@ -393,6 +445,36 @@ impl RailApp {
                 .color(pal.text_weak),
             );
         }
+    }
+
+    /// The vehicles of a train, with scissors between them. Returns where it was cut.
+    fn vehicle_chips(ui: &mut Ui, pal: &crate::theme::Palette, t: &model::sim::Train) -> Option<usize> {
+        let mut cut = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = UVec2::new(3.0, 4.0);
+            ui.spacing_mut().button_padding = UVec2::splat(2.0);
+            for (k, v) in t.consist.iter().enumerate() {
+                let [r, g, b] = t.vehicle_color(k);
+                let engine = v.kind == model::sim::VehicleKind::Loco;
+                let (chip, resp) =
+                    ui.allocate_exact_size(UVec2::new(if engine { 30.0 } else { 24.0 }, 14.0), Sense::hover());
+                let round = if engine { 6.0 } else { 2.0 };
+                ui.painter().rect_filled(chip, round, Color32::from_rgb(r, g, b));
+                let name = if v.name.is_empty() { v.kind.label_fr() } else { &v.name };
+                resp.on_hover_text(name);
+                if k + 1 < t.consist.len() {
+                    let b = egui::Button::new(RichText::new("✂").color(pal.text_weak)).min_size(UVec2::splat(22.0));
+                    let r = ui
+                        .add_enabled(t.speed == 0.0, b)
+                        .on_hover_text("Dételer ici")
+                        .on_disabled_hover_text("Arrêtez d'abord le train pour le dételer");
+                    if r.clicked() {
+                        cut = Some(k);
+                    }
+                }
+            }
+        });
+        cut
     }
 
     // ------------------------------------------------------------------ canvas

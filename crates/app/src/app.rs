@@ -1321,7 +1321,8 @@ impl RailApp {
     fn zoom_overlay(&mut self, ctx: &egui::Context, canvas: Rect) {
         let pal = self.pal;
         egui::Area::new(egui::Id::unique("zoom"))
-            .fixed_pos(canvas.right_bottom() + UVec2::new(-262.0, -52.0))
+            .pivot(Align2::RIGHT_BOTTOM)
+            .fixed_pos(canvas.right_bottom() - UVec2::splat(12.0))
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 egui::Frame::new()

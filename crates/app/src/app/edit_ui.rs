@@ -386,11 +386,11 @@ impl RailApp {
                 });
                 ui.end_row();
                 ui.label("");
-                ui.label(
-                    RichText::new("Les pièces et le décor s'y alignent. Les raccords de voie restent prioritaires.")
-                        .small()
-                        .color(weak),
-                );
+                ui.vertical(|ui| {
+                    for t in ["Les pièces et le décor s'y alignent.", "Les raccords de voie restent prioritaires."] {
+                        ui.label(RichText::new(t).small().color(weak));
+                    }
+                });
                 ui.end_row();
 
                 ui.label("Taille de l'interface");

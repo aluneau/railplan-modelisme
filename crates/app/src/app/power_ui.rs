@@ -76,14 +76,15 @@ impl RailApp {
         match system {
             System::Off => {
                 if let Some(t) = self.sim.train_mut(id) {
-                    t.reverse(net);
+                    // as on a real line: the locomotive stays at its end, and pushes
+                    t.back_up(net);
                 }
             }
             System::Analog => {
                 self.notify("En analogique, le sens se change au régulateur du circuit", ToastKind::Info);
             }
             System::Dcc => {
-                for t in self.sim.trains.iter_mut().filter(|t| t.decoder.address == address) {
+                for t in self.sim.trains.iter_mut().filter(|t| t.decoder.address == address && t.has_engine()) {
                     t.back_up(net);
                     t.decoder.forward = !t.decoder.forward;
                 }
