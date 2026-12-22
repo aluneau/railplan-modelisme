@@ -1,6 +1,7 @@
 # railplan
 
 A friendly model-railway track planner for macOS and Linux, written in Rust.
+[How it compares with XTrackCAD, command by command](docs/parity.md).
 It reads the track libraries of [XTrackCAD](https://sourceforge.net/projects/xtrkcad-fork/)
 (337 files, 5,000+ parts) and ships a Trix C-Track (H0) library.
 
@@ -53,6 +54,12 @@ cargo run --release -p railplan
   up trains in operating mode.
 - **Commande du réseau** (operating mode): named blocks with live occupancy, sensors that count trains,
   and turnout motor addresses.
+- **Édition** menu: cut, copy, paste (also between two windows), duplicate, group, select everything joined
+  to a piece, stranded pieces or the active layer, bring a track to the active end, and a ruler (`J`) for
+  distances and angles. Arrows nudge the selection by 1 mm (`⇧`: 10 mm).
+- **Fichier**: insert another layout beside yours, keep project notes, save the current view (2D or 3D) as PNG.
+- **Commander…**: type unit prices once to get the total. **Décor** also places the buildings of the XTrackCAD
+  libraries at their real size (mostly American makes).
 - **Your work is kept**: closing, *Nouveau* and *Ouvrir* ask before losing changes, and unsaved work is set
   aside every 15 s and reopened at the next start (⌘Q, crash, power cut).
 - **Électricité** (operating mode, optional): simulate the supply of the track. *Analogique*: a knob per
@@ -64,13 +71,14 @@ cargo run --release -p railplan
   assistant to compare shops and fill a basket (it stops before payment).
 - `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,
   flex track, Cornu/Bézier track; easements are approximated; texts, dimensions, zones
-  and lines come along with their layers. Structures are skipped.
+  and lines come along with their layers. Structures become rectangles of the same size and name;
+  tunnels, bridges and fixed heights are kept both ways.
 - Every export (PDF, SVG, DXF, `.xtc`) includes the annotations.
 
 ## Develop
 
 ```sh
-cargo test --workspace                     # 40 tests, including headless UI tests
+cargo test --workspace                     # 219 tests, including headless UI tests
 RAILPLAN_SCREENS=/tmp/shots cargo test -p railplan   # + screenshots
 cargo run -p catalog --bin railplan-cli -- list "assets/params/HO-Trix C-Track.xtp"
 ```
