@@ -56,6 +56,7 @@ Cliquez une extrémité orange pour repartir de là. `Tab` retourne la dernière
 
 **Déplacer.** Glissez une pièce : elle s'aimante quand une extrémité approche d'une autre. `⇧` + glisser sélectionne
 plusieurs pièces. Les flèches déplacent de 1 mm (10 mm avec `⇧`). Le clic droit donne tout le reste.
+Pour pivoter, glissez depuis l'extérieur d'un coin de la sélection, là où le pointeur devient une flèche courbe (`⇧` : par 15°).
 
 **La voie flexible** (`V`). Cliquez une extrémité libre, puis l'endroit où la voie doit aller. Cliquez une autre extrémité
 libre pour relier les deux par une courbe qui se serre peu à peu, comme sur un vrai réseau. Son rayon le plus serré
@@ -148,6 +149,9 @@ pour courber le trait.
 
 Cliquez un élément pour montrer ses points : glissez-en un pour le déplacer, un petit **+** pour en ajouter un, cliquez-en un
 et appuyez sur `⌫` pour le retirer. Pour un rectangle, choisissez d'abord **Modifier les sommets**.
+
+Pour faire pivoter ce qui est choisi, placez le pointeur juste à l'extérieur d'un coin : il devient une flèche courbe. Glissez
+pour tourner, avec `⇧` par pas de 15°.
 
 Pour travailler des traits déjà faits : `X` en coupe un, `R` enlève le bout cliqué jusqu'aux traits qui le croisent, et `J`
 en joint deux. **Trait parallèle** pose une copie à côté, et **Arrondi** arrondit les coins.

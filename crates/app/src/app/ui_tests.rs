@@ -2111,3 +2111,76 @@ fn every_mode_can_be_reached_on_a_small_screen() {
         screenshot(&mut h, &format!("small_{width}"));
     }
 }
+
+// ---------------------------------------------------------------- turning with the mouse
+
+/// Drag from an arrow at a corner, a quarter turn anticlockwise about `pivot`.
+fn quarter_turn(h: &mut Harness<'_, RailApp>, pivot: Pos2) {
+    let from = h.state().turn_arrows().expect("something to turn")[2];
+    let r = from - pivot;
+    drag(h, from, pivot + UVec2::new(r.y, -r.x));
+}
+
+#[test]
+fn scenery_turns_by_its_corners() {
+    use model::decor::{Preset, Shape};
+    let mut h = harness();
+    decor_mode(&mut h);
+    let center = Vec2::new(900.0, 450.0);
+    let shape =
+        Shape::Rect { center, w: 300.0, h: 120.0, angle: 0.0, preset: Preset::Building, label: "Gare".to_owned() };
+    let id = h.state_mut().edit(|l| l.add_decor(shape.clone(), 0));
+    assert!(h.state().turn_arrows().is_none(), "nothing chosen");
+    h.state_mut().choose_decor(Some(id));
+    h.run_steps(2);
+    let pivot = h.state().cam.to_screen(center);
+    let arrows = h.state().turn_arrows().unwrap();
+    h.hover_at(arrows[2]);
+    h.run_steps(2);
+    screenshot(&mut h, "turn_scenery");
+    // a click there keeps the choice
+    click_canvas(&mut h, arrows[2]);
+    assert_eq!(h.state().decor_sel, Some(id));
+    quarter_turn(&mut h, pivot);
+    let Shape::Rect { center: c, w, h: d, angle, .. } = h.state().layout.decor[0].shape.clone() else { panic!() };
+    assert!((angle.to_degrees() - 90.0).abs() < 1e-6, "{}", angle.to_degrees());
+    assert!(c.distance(center) < 1e-6 && (w, d) == (300.0, 120.0), "turned on the spot, same size");
+    assert!(h.state().turn.is_none());
+    command(&mut h, Key::Z);
+    assert_eq!(h.state().layout.decor[0].shape, shape, "a single step to undo");
+    // the corner itself still resizes
+    let corner = h.state().cam.to_screen(h.state().layout.decor[0].shape.handles()[2]);
+    drag(&mut h, corner, corner + UVec2::new(40.0, -40.0));
+    let Shape::Rect { w, angle, .. } = h.state().layout.decor[0].shape else { panic!() };
+    assert!(w > 310.0 && angle == 0.0);
+}
+
+#[test]
+fn track_turns_by_its_corners() {
+    let mut h = harness();
+    oval(&mut h);
+    let id = h.state().layout.parts[2].id;
+    // away from the rest, so that only its own corners are there
+    h.state_mut().selection = vec![id];
+    h.state_mut().active_end = None;
+    h.state_mut().edit(|l| l.translate(&[id], Vec2::new(0.0, 250.0)));
+    h.run_steps(3);
+    let before = h.state().layout.clone();
+    let heading = |h: &Harness<'_, RailApp>| h.state().layout.part(id).unwrap().transform.heading;
+    let was = heading(&h);
+    let pivot = {
+        let app = h.state();
+        app.cam.to_screen(app.layout.part_bounds(app.layout.part(id).unwrap()).center())
+    };
+    let arrows = h.state().turn_arrows().unwrap();
+    h.hover_at(arrows[2]);
+    h.run_steps(2);
+    screenshot(&mut h, "turn_track");
+    quarter_turn(&mut h, pivot);
+    assert!((geom::wrap_angle(heading(&h) - was).to_degrees() - 90.0).abs() < 1e-6);
+    assert_eq!(h.state().selection, vec![id]);
+    let others = |l: &Layout| l.parts.iter().filter(|p| p.id != id).cloned().collect::<Vec<_>>();
+    assert_eq!(others(&h.state().layout), others(&before), "nothing else moves");
+    command(&mut h, Key::Z);
+    assert_eq!(h.state().layout, before);
+}

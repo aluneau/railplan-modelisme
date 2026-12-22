@@ -54,6 +54,7 @@ carry on from there. `Tab` flips the last piece, `⌫` removes it.
 
 **Moving.** Drag a piece, and it snaps when an end comes close to another. `⇧` + drag selects several pieces.
 Arrows nudge by 1 mm (10 mm with `⇧`). Right-click for everything else.
+To turn, drag from just outside a corner of the selection, where the pointer becomes a curved arrow (`⇧`: steps of 15°).
 
 **Flexible track** (`V`). Click an open end, then where the track should go. Click another open end to join both with a
 smooth curve that tightens gradually, as on real railways. Its tightest radius is shown as you move, in red when too tight.
@@ -141,6 +142,9 @@ Under **Shape**, a line can become a **Bézier** curve. Each point then has two 
 
 Click an item to show its points: drag one to move it, drag a small **+** to add one, click one and press `⌫` to remove
 it. For a rectangle, choose **Change the corners** first.
+
+To turn what is chosen, put the pointer just outside one of its corners: it becomes a curved arrow. Drag to turn, with `⇧` for
+steps of 15°.
 
 To work on lines already drawn: `X` cuts one, `R` trims the piece you click up to the lines that cross it, and `J` joins two.
 **Parallel line** lays a copy beside, and **Rounding** rounds the corners.

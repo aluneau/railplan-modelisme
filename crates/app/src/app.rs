@@ -45,6 +45,8 @@ enum DecorDrag {
         last: Vec2,
     },
     Pan,
+    /// Turning what is chosen; the rest is in `RailApp::turn`.
+    Turn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +168,8 @@ enum Drag {
         grab: Vec2,
     },
     Pan,
+    /// Turning what is chosen; the rest is in `RailApp::turn`.
+    Turn,
     Box {
         start: Pos2,
     },
@@ -297,6 +301,7 @@ pub struct RailApp {
     decor_sel: Option<model::decor::DecorId>,
     decor_pts: Vec<Vec2>,
     decor_drag: Option<DecorDrag>,
+    turn: Option<turning::Turn>,
     decor_style: model::decor::Style,
     /// How arcs are drawn: from three points unless chosen otherwise.
     arc_by: Option<arrange::CurveBy>,
@@ -426,6 +431,7 @@ impl RailApp {
             decor_sel: None,
             decor_pts: Vec::new(),
             decor_drag: None,
+            turn: None,
             decor_style: Default::default(),
             arc_by: None,
             decor_point: None,
@@ -2303,6 +2309,13 @@ round · ⌫: remove")
         // --- clicks
         let shift_now = ctx.input(|i| i.modifiers.shift);
         let edit_table = self.table_editing();
+        let can_turn = !edit_table
+            && !self.arrange.busy()
+            && !self.shaping()
+            && !self.flex_tool
+            && self.edit_ui.ruler.is_none()
+            && !self.edit_ui.bring;
+        let turn_at = |me: &Self, p: Pos2| can_turn && end_under(me, p).is_none() && me.turn_corner_at(p).is_some();
         if edit_table {
             self.table_input(&resp, &ctx);
         } else if self.arrange.busy() {
@@ -2341,7 +2354,7 @@ round · ⌫: remove")
                 } else {
                     self.selection = self.layout.with_groups(&[id]);
                 }
-            } else if !self.settings.habits.keep_selection {
+            } else if !self.settings.habits.keep_selection && !hover.is_some_and(|p| turn_at(self, p)) {
                 self.selection.clear();
             }
         }
@@ -2364,6 +2377,9 @@ round · ⌫: remove")
             let on_part = press.and_then(|p| self.layout.pick(self.cam.to_world(p), pick_tol));
             self.drag = Some(if shift {
                 Drag::Box { start: press.unwrap_or_default() }
+            } else if let Some(p) = press.filter(|p| turn_at(self, *p)) {
+                self.start_turn(p);
+                Drag::Turn
             } else if let Some(id) = on_part {
                 if !self.selection.contains(&id) {
                     self.selection = self.layout.with_groups(&[id]);
@@ -2384,6 +2400,11 @@ round · ⌫: remove")
             });
             match &mut self.drag {
                 Some(Drag::Pan) => self.cam.pan(delta),
+                Some(Drag::Turn) => {
+                    if let Some(p) = ctx.input(|i| i.pointer.latest_pos()) {
+                        self.turn_to(p, shift_now);
+                    }
+                }
                 Some(Drag::Move { moved, snap, .. }) => {
                     if !*moved {
                         self.history.record(&self.layout);
@@ -2403,6 +2424,7 @@ round · ⌫: remove")
             }
         }
         if resp.drag_stopped() {
+            self.turn = None;
             match self.drag.take() {
                 Some(Drag::Move { moved: true, snap: Some(m), .. }) => {
                     let sel = self.selection.clone();
@@ -2429,7 +2451,8 @@ round · ⌫: remove")
 
         self.draw_decor_under(&painter, &ctx);
         self.draw_clearance(&painter);
-        let hl_part = if self.drag.is_none() && !edit_table { hovered_part } else { None };
+        let on_corner = hover.is_some_and(|p| turn_at(self, p));
+        let hl_part = if self.drag.is_none() && !edit_table && !on_corner { hovered_part } else { None };
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             let look = if self.selection.contains(&p.id) {
@@ -2540,6 +2563,9 @@ round · ⌫: remove")
             painter.rect_filled(r, 4.0, pal.accent_soft);
             painter.rect_stroke(r, 4.0, Stroke::new(1.0, pal.accent), StrokeKind::Inside);
         }
+
+        let free = can_turn && self.drag.is_none() && hover.is_some() && hovered_end.is_none();
+        self.draw_turning(&painter, free);
 
         // tooltip-like label for hovered part
         if let (Some(id), Some(hp), None) = (hl_part, hover, &self.drag)
@@ -2822,6 +2848,13 @@ follow on by themselves."))
                     ),
                     ("R / ⇧R", lang::tr!("Pivoter de 15°", "Turn by 15°")),
                     (
+                        lang::tr!("Glisser un coin", "Drag a corner"),
+                        lang::tr!(
+                            "Pivoter, juste à l'extérieur du coin (⇧ : par 15°)",
+                            "Turn, just outside the corner (⇧: by 15°)"
+                        ),
+                    ),
+                    (
                         lang::tr!("Suppr / ⌫", "Del / ⌫"),
                         lang::tr!("Supprimer (et reprendre à l'extrémité)", "Delete (and carry on from the end)"),
                     ),
@@ -2891,6 +2924,13 @@ follow on by themselves."))
                     ),
                     ("⌘G / ⇧⌘G", lang::tr!("Grouper, dégrouper", "Group, ungroup")),
                     ("⌘D", lang::tr!("Dupliquer l'élément", "Duplicate the item")),
+                    (
+                        lang::tr!("Glisser un coin", "Drag a corner"),
+                        lang::tr!(
+                            "Pivoter, juste à l'extérieur du coin (⇧ : par 15°)",
+                            "Turn, just outside the corner (⇧: by 15°)"
+                        ),
+                    ),
                     (
                         lang::tr!("Flèches", "Arrows"),
                         lang::tr!("Décaler de 1 mm (⇧ : 10 mm)", "Nudge by 1 mm (⇧: 10 mm)"),
@@ -3229,6 +3269,7 @@ mod shaping_tools;
 mod shelf_ui;
 mod showcase;
 mod track_shape;
+mod turning;
 
 mod table_edit;
 mod view3d;

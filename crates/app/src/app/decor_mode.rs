@@ -1472,7 +1472,8 @@ draw a rectangle."
                 DecorTool::Cut | DecorTool::Trim | DecorTool::Join => self.rework_line(hovered, w),
                 DecorTool::Select => {
                     self.decor_point = hover.and_then(|p| self.decor_handle_at(p)).filter(|h| !h.1).map(|h| h.0);
-                    if self.decor_point.is_none() {
+                    let on_corner = hovered.is_none() && hover.is_some_and(|p| self.turn_corner_at(p).is_some());
+                    if self.decor_point.is_none() && !on_corner {
                         if shift || (self.settings.habits.click_adds && hovered.is_some()) {
                             self.choose_more(hovered, w, tol);
                         } else if hovered.is_some() || !self.settings.habits.keep_selection {
@@ -1557,6 +1558,9 @@ draw a rectangle."
                     }
                     self.decor_point = Some(index);
                     super::DecorDrag::Handle { index }
+                } else if self.turn_corner_at(self.cam.to_screen(p)).is_some() {
+                    self.start_turn(self.cam.to_screen(p));
+                    super::DecorDrag::Turn
                 } else if tool == DecorTool::Select && on_item.is_some() {
                     if self.decor_sel != on_item {
                         self.decor_point = None;
@@ -1593,6 +1597,11 @@ draw a rectangle."
                     }
                 }
                 Some(super::DecorDrag::Pan) => self.cam.pan(delta),
+                Some(super::DecorDrag::Turn) => {
+                    if let Some(p) = ctx.input(|i| i.pointer.latest_pos()) {
+                        self.turn_to(p, shift);
+                    }
+                }
                 Some(super::DecorDrag::Move { moved, .. }) => {
                     if !*moved {
                         self.history.record(&self.layout);
@@ -1635,6 +1644,7 @@ draw a rectangle."
                 self.drawn();
             }
             self.decor_drag = None;
+            self.turn = None;
         }
 
         // ---- drawing
@@ -1725,6 +1735,8 @@ draw a rectangle."
         if self.decor_tool == DecorTool::Select && hovered.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::Grab);
         }
+        let free = self.decor_drag.is_none() && hover.is_some_and(|p| self.decor_handle_at(p).is_none());
+        self.draw_turning(&painter, free);
         self.calibration_popup(&ctx);
     }
 
