@@ -356,7 +356,7 @@ impl RailApp {
                 "Redimensionnement : au centimètre, aligné sur les bords des autres planches"
             }
             _ => {
-                "Glissez une planche pour la déplacer · tirez un coin pour la redimensionner · ⌫ : retirer · Échap : terminer"
+                "Glissez une planche pour la déplacer · tirez un coin pour la redimensionner · ⌫ : retirer · Échap : désélectionner, puis terminer"
             }
         }
     }
@@ -585,7 +585,7 @@ impl RailApp {
         let frames: Vec<Frame> = self.layout.table.boards.iter().map(|b| b.frame).collect();
         let all = frames.first().copied().filter(|f| frames.iter().all(|g| g == f));
         ui.horizontal(|ui| {
-            ui.label("Cadre");
+            ui.label("Cadre de toutes les planches");
             let text = all.map_or("Mixte", Frame::label_fr);
             egui::ComboBox::from_id_salt("table_frame").selected_text(text).show_ui(ui, |ui| {
                 for f in Frame::ALL {
@@ -656,7 +656,7 @@ impl RailApp {
             });
         }
         ui.horizontal(|ui| {
-            ui.label("Cadre");
+            ui.label("Cadre de cette planche");
             let cur = self.layout.table.boards[i].frame;
             egui::ComboBox::from_id_salt("board_frame").selected_text(cur.label_fr()).show_ui(ui, |ui| {
                 for f in Frame::ALL {

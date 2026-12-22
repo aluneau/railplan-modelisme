@@ -327,8 +327,6 @@ impl RailApp {
             painter.rect(r, 6.0, pal.card, Stroke::new(1.0, pal.border), StrokeKind::Inside);
             painter.galley(r.min + UVec2::new(8.0, 5.0), g, pal.text);
         }
-        let now = ctx.input(|i| i.time);
-        self.draw_toast(&painter, resp.rect, now);
         self.height_editor(&ctx);
     }
 

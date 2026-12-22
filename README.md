@@ -53,6 +53,8 @@ cargo run --release -p railplan
   up trains in operating mode.
 - **Commande du réseau** (operating mode): named blocks with live occupancy, sensors that count trains,
   and turnout motor addresses.
+- **Your work is kept**: closing, *Nouveau* and *Ouvrir* ask before losing changes, and unsaved work is set
+  aside every 15 s and reopened at the next start (⌘Q, crash, power cut).
 - **Électricité** (operating mode, optional): simulate the supply of the track. *Analogique*: a knob per
   circuit sets voltage and direction for every train on it, as NEM 631 defines it. *DCC*: addresses, speed
   steps and functions, with the packets actually sent (RCN-211 to 213). Both show where to connect wires and

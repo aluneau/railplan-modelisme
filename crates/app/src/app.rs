@@ -30,7 +30,7 @@ const ROTATE_STEP: f64 = std::f64::consts::PI / 12.0; // 15°
 enum DecorDrag {
     Create { start: Vec2 },
     Move { moved: bool, last: Vec2 },
-    Background { last: Vec2 },
+    Background { moved: bool, last: Vec2 },
     Pan,
 }
 
@@ -88,6 +88,21 @@ enum ToastKind {
     Error,
 }
 
+/// What waits for the answer about unsaved changes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Leave {
+    Quit,
+    New,
+    Open,
+}
+
+/// Unsaved work, kept aside in case the program stops without asking (⌘Q, crash, power cut).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Draft {
+    json: String,
+    file: Option<PathBuf>,
+}
+
 pub struct RailApp {
     pal: Palette,
     settings: Settings,
@@ -118,6 +133,19 @@ pub struct RailApp {
     context_part: Option<PartId>,
     drag: Option<Drag>,
     toast: Option<(String, f64, ToastKind)>,
+    leaving: Option<Leave>,
+    /// The user agreed to close: do not ask again, keep no draft.
+    quit_ok: bool,
+    /// Started for a demonstration: leaves the user's draft alone.
+    demo: bool,
+    /// Revision last kept aside as a draft.
+    draft_rev: u64,
+    /// The field being edited and the revision it left, so that one edit is one undo step.
+    field_edit: Option<(String, Option<egui::Id>, u64)>,
+    /// The train last taken off the track, to put it back.
+    removed_train: Option<model::sim::Train>,
+    /// Background image that could not be read.
+    bg_missing: Option<String>,
     show_help: bool,
     pointer_world: Option<Vec2>,
 
@@ -214,6 +242,13 @@ impl RailApp {
             context_part: None,
             drag: None,
             toast: None,
+            leaving: None,
+            quit_ok: false,
+            demo: false,
+            draft_rev: 0,
+            field_edit: None,
+            removed_train: None,
+            bg_missing: None,
             show_help: false,
             pointer_world: None,
             mode: Mode::Build,
@@ -262,6 +297,12 @@ impl RailApp {
             && path.is_file()
         {
             app.open_path(&path);
+        }
+        app.demo = std::env::var_os("RAILPLAN_DEMO").is_some();
+        if !app.demo
+            && let Some(d) = cc.storage.and_then(|s| eframe::get_value::<Option<Draft>>(s, "draft")).flatten()
+        {
+            app.restore_draft(d);
         }
         if let Ok(demo) = std::env::var("RAILPLAN_DEMO") {
             app.demo(&demo);
@@ -427,6 +468,18 @@ impl RailApp {
         r
     }
 
+    /// Change a value from a field: one undo step per edit, however many keys or pixels it takes.
+    fn edit_field<R>(&mut self, ctx: &egui::Context, key: impl Into<String>, f: impl FnOnce(&mut Layout) -> R) -> R {
+        let (key, hand) = (key.into(), ctx.memory(|m| m.focused()).or(ctx.dragged_id()));
+        if self.field_edit.as_ref() != Some(&(key.clone(), hand, self.rev)) {
+            self.history.record(&self.layout);
+        }
+        let r = f(&mut self.layout);
+        self.rev += 1;
+        self.field_edit = Some((key, hand, self.rev));
+        r
+    }
+
     fn dirty(&self) -> bool {
         self.rev != self.saved_rev
     }
@@ -579,6 +632,7 @@ impl RailApp {
         } else {
             parts
         };
+        let replaced = !self.layout.parts.is_empty();
         let res = self.edit(|l| templates::build(l, t, |k| parts.iter().find(|p| p.article.ends_with(k)).cloned()));
         match res {
             Ok(()) => {
@@ -586,7 +640,8 @@ impl RailApp {
                 self.active_end = None;
                 self.last_attach = None;
                 self.fit_pending = true;
-                self.notify(format!("Modèle « {} » créé", t.title_fr()), ToastKind::Success);
+                let back = if replaced { " · Annuler rend le réseau précédent" } else { "" };
+                self.notify(format!("Modèle « {} » créé{back}", t.title_fr()), ToastKind::Success);
             }
             Err(e) => self.notify(e, ToastKind::Error),
         }
@@ -594,26 +649,94 @@ impl RailApp {
 
     // ------------------------------------------------------------------ files
 
-    fn confirm_discard(&self) -> bool {
-        !self.dirty()
-            || self.layout.parts.is_empty()
-            || rfd::MessageDialog::new()
-                .set_title("Modifications non enregistrées")
-                .set_description("Le réseau actuel n'est pas enregistré. Continuer quand même ?")
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show()
-                == rfd::MessageDialogResult::Yes
+    /// Do something that closes the current layout, asking first if it has unsaved changes.
+    fn leave(&mut self, ctx: &egui::Context, what: Leave) {
+        if self.dirty() {
+            self.leaving = Some(what);
+        } else {
+            self.leave_now(ctx, what);
+        }
+    }
+
+    fn leave_now(&mut self, ctx: &egui::Context, what: Leave) {
+        self.leaving = None;
+        match what {
+            Leave::Quit => {
+                self.quit_ok = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Leave::New => self.new_layout(),
+            Leave::Open => self.open(),
+        }
+    }
+
+    fn leave_window(&mut self, ctx: &egui::Context) {
+        let Some(what) = self.leaving else { return };
+        let pal = self.pal;
+        let title = match what {
+            Leave::Quit => "Enregistrer les modifications avant de quitter ?",
+            Leave::New => "Enregistrer les modifications avant de commencer un nouveau réseau ?",
+            Leave::Open => "Enregistrer les modifications avant d'ouvrir un autre réseau ?",
+        };
+        let modal = egui::Modal::new(egui::Id::unique("leave")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.label(bold(title).size(15.0));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Sinon, les changements faits depuis le dernier enregistrement seront perdus.")
+                    .color(pal.text_weak),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let save = egui::Button::new(bold("Enregistrer").color(Color32::WHITE)).fill(pal.accent);
+                if ui.add(save).clicked() {
+                    self.save(false);
+                    // cancelling the file dialog keeps everything as it was
+                    if self.dirty() {
+                        self.leaving = None;
+                    } else {
+                        self.leave_now(ui.ctx(), what);
+                    }
+                }
+                if ui.button(RichText::new("Ne pas enregistrer").color(pal.error)).clicked() {
+                    self.leave_now(ui.ctx(), what);
+                }
+                if ui.button("Annuler").clicked() {
+                    self.leaving = None;
+                }
+            });
+        });
+        if modal.should_close() {
+            self.leaving = None;
+        }
+    }
+
+    /// The layout as it is saved: with the trains on the track.
+    fn document(&mut self) -> Layout {
+        let mut l = self.layout.clone();
+        if self.trains_restored {
+            self.network();
+            l.trains = self.sim.snapshot(&self.net);
+        }
+        l
+    }
+
+    fn restore_draft(&mut self, d: Draft) {
+        let Ok(l) = Layout::from_json(&d.json) else { return };
+        self.layout = l;
+        self.file = d.file;
+        self.rev += 1;
+        self.fit_pending = true;
+        self.notify("Votre travail non enregistré a été retrouvé et rouvert. Pensez à l'enregistrer.", ToastKind::Info);
     }
 
     fn new_layout(&mut self) {
-        if !self.confirm_discard() {
-            return;
-        }
         let table = self.layout.table.clone();
         self.layout = Layout::default();
         self.layout.table = table;
         self.sim = Default::default();
         self.elec = Default::default();
+        self.removed_train = None;
         self.trains_restored = false;
         self.history.clear();
         self.file = None;
@@ -634,9 +757,6 @@ impl RailApp {
     }
 
     fn open(&mut self) {
-        if !self.confirm_discard() {
-            return;
-        }
         let mut d = rfd::FileDialog::new()
             .add_filter("Réseaux (railplan, XTrackCAD)", &["json", "xtc"])
             .add_filter("Réseau railplan", &["json"])
@@ -670,6 +790,7 @@ impl RailApp {
         self.layout = layout;
         self.sim = Default::default();
         self.elec = Default::default();
+        self.removed_train = None;
         self.trains_restored = false;
         self.history.clear();
         self.rev += 1;
@@ -707,15 +828,7 @@ impl RailApp {
                 }
             }
         };
-        // the trains on the track go into the file too
-        if self.trains_restored {
-            self.network();
-            self.layout.trains = self.sim.snapshot(&self.net);
-        }
-        let result = self.layout.save(&path);
-        if self.trains_restored {
-            self.layout.trains.clear();
-        }
+        let result = self.document().save(&path);
         match result {
             Ok(()) => {
                 self.settings.last_dir = path.parent().map(Into::into);
@@ -801,16 +914,30 @@ impl RailApp {
 
     // ------------------------------------------------------------------ keyboard
 
+    fn window_open(&self) -> bool {
+        self.show_help || self.show_order || self.designer.open || self.stock.open || self.elec.sheets
+    }
+
+    /// Close one window, the last drawn first.
+    fn close_window(&mut self) {
+        let open = [
+            &mut self.elec.sheets,
+            &mut self.stock.open,
+            &mut self.designer.open,
+            &mut self.show_order,
+            &mut self.show_help,
+        ];
+        if let Some(w) = open.into_iter().find(|w| **w) {
+            *w = false;
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let cmd = Modifiers::COMMAND;
         let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let take = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-        if (take(cmd_shift, Key::Z) || take(cmd, Key::Y)) && self.history.redo(&mut self.layout) {
-            self.rev += 1;
-        }
-        if take(cmd, Key::Z) && self.history.undo(&mut self.layout) {
-            self.rev += 1;
-            self.last_attach = None;
+        if self.leaving.is_some() {
+            return;
         }
         if take(cmd_shift, Key::S) {
             self.save(true);
@@ -825,18 +952,37 @@ impl RailApp {
             self.export(ExportFormat::Pdf);
         }
         if take(cmd, Key::O) {
-            self.open();
+            self.leave(ctx, Leave::Open);
         }
         if take(cmd, Key::N) {
-            self.new_layout();
+            self.leave(ctx, Leave::New);
         }
-        if take(cmd, Key::A) {
-            self.selection = self.layout.parts.iter().map(|p| p.id).collect();
-        }
+        // in a text field these keys are for the text
         if ctx.egui_wants_keyboard_input() {
             return;
         }
+        if (take(cmd_shift, Key::Z) || take(cmd, Key::Y)) && self.history.redo(&mut self.layout) {
+            self.rev += 1;
+        }
+        if take(cmd, Key::Z) && self.history.undo(&mut self.layout) {
+            self.rev += 1;
+            self.last_attach = None;
+        }
+        if self.mode == Mode::Build && take(cmd, Key::A) {
+            self.selection = self.layout.parts.iter().map(|p| p.id).collect();
+        }
         let none = Modifiers::NONE;
+        // a window is open: Échap closes it, and the plan behind takes no keys
+        if self.window_open() {
+            if take(none, Key::Escape) {
+                self.close_window();
+            } else if self.show_help && (take(none, Key::Questionmark) || take(none, Key::H)) {
+                self.show_help = false;
+            } else if self.elec.sheets && !self.show_help && self.mode == Mode::Operate {
+                self.operate_shortcuts(ctx);
+            }
+            return;
+        }
         if take(none, Key::M) {
             self.toggle_3d();
         }
@@ -880,7 +1026,10 @@ impl RailApp {
             self.delete_selection();
         }
         if take(none, Key::Escape) {
-            if self.flex_from.is_some() {
+            if self.helix_form.is_some() || self.table_form.open.is_some() {
+                self.helix_form = None;
+                self.table_form.open = None;
+            } else if self.flex_from.is_some() {
                 self.flex_from = None;
             } else if self.flex_tool {
                 self.flex_tool = false;
@@ -925,14 +1074,14 @@ impl RailApp {
             ui.menu_button("Fichier ▾", |ui| {
                 ui.set_min_width(270.0);
                 let item = |ui: &mut Ui, title: &str, key: &str| {
-                    ui.add(egui::Button::new(title).shortcut_text(key).min_size(UVec2::new(250.0, 0.0))).clicked()
+                    ui.add(egui::Button::new(title).shortcut_text(keys(key)).min_size(UVec2::new(250.0, 0.0))).clicked()
                 };
                 if item(ui, "Nouveau", "⌘N") {
-                    self.new_layout();
+                    self.leave(ui.ctx(), Leave::New);
                     ui.close();
                 }
                 if item(ui, "Ouvrir…", "⌘O") {
-                    self.open();
+                    self.leave(ui.ctx(), Leave::Open);
                     ui.close();
                 }
                 if item(ui, "Enregistrer", "⌘S") {
@@ -959,7 +1108,7 @@ impl RailApp {
                         (ExportFormat::Dxf, "Dessin DXF", "Pour un logiciel de CAO ou une découpe laser"),
                         (ExportFormat::Xtc, "Fichier XTrackCAD (.xtc)", "Pour ouvrir le réseau dans XTrackCAD"),
                     ] {
-                        if ui.add(egui::Button::new(two_tone(&format!("{title}\n"), sub, &pal))).clicked() {
+                        if ui.add(egui::Button::new(two_tone(&format!("{title}\n"), &keys(sub), &pal))).clicked() {
                             self.export(fmt);
                             ui.close();
                         }
@@ -981,20 +1130,21 @@ impl RailApp {
                     let r =
                         ui.add(egui::Button::new(two_tone(&format!("{}\n", t.title_fr()), t.description_fr(), &pal)));
                     if r.clicked() {
-                        if self.layout.parts.is_empty() || self.confirm_discard() {
-                            self.apply_template(t);
-                        }
+                        self.apply_template(t);
                         ui.close();
                     }
                 }
             });
             ui.separator();
-            if ui.add_enabled(self.history.can_undo(), egui::Button::new("Annuler")).on_hover_text("⌘Z").clicked()
+            if ui.add_enabled(self.history.can_undo(), egui::Button::new("Annuler")).on_hover_text(keys("⌘Z")).clicked()
                 && self.history.undo(&mut self.layout)
             {
                 self.rev += 1;
             }
-            if ui.add_enabled(self.history.can_redo(), egui::Button::new("Rétablir")).on_hover_text("⇧⌘Z").clicked()
+            if ui
+                .add_enabled(self.history.can_redo(), egui::Button::new("Rétablir"))
+                .on_hover_text(keys("⇧⌘Z"))
+                .clicked()
                 && self.history.redo(&mut self.layout)
             {
                 self.rev += 1;
@@ -1068,10 +1218,13 @@ impl RailApp {
                                 }
                             }
                             ui.separator();
-                            if ui.button(RichText::new("−").size(15.0)).on_hover_text("Dézoomer").clicked() {
+                            let cab = on && self.view3d.in_cab();
+                            let b = egui::Button::new(RichText::new("−").size(15.0));
+                            if ui.add_enabled(!cab, b).on_hover_text("Dézoomer").clicked() {
                                 if on { self.view3d.zoom(0.8) } else { self.cam.zoom_at(anchor, 0.8) }
                             }
-                            if ui.button(RichText::new("+").size(15.0)).on_hover_text("Zoomer").clicked() {
+                            let b = egui::Button::new(RichText::new("+").size(15.0));
+                            if ui.add_enabled(!cab, b).on_hover_text("Zoomer").clicked() {
                                 if on { self.view3d.zoom(1.25) } else { self.cam.zoom_at(anchor, 1.25) }
                             }
                             if ui.button("Ajuster").on_hover_text("Voir tout le réseau (F)").clicked() {
@@ -1087,6 +1240,8 @@ impl RailApp {
         let empty = self.layout.parts.is_empty();
         ui.horizontal_centered(|ui| {
             let operate_hint = match self.mode {
+                // a tool in hand says what to do, in 3D too
+                Mode::Operate if self.view3d.on && self.tool != Tool::Drive => Some(self.operate_status()),
                 _ if self.view3d.on => Some(self.status_3d().to_owned()),
                 Mode::Operate => Some(self.operate_status()),
                 Mode::Relief => Some(
@@ -1102,13 +1257,20 @@ impl RailApp {
                 "Cliquez une pièce du catalogue — ou S droite · C courbe · G/D aiguillage · Tab : changer le sens · ⌫ : retirer"
             } else if empty {
                 "Choisissez un modèle, ou cliquez une pièce du catalogue pour commencer"
+            } else if !self.selection.is_empty() {
+                "Clic droit : plus d'actions · R : pivoter · ⌫ : supprimer · glissez pour déplacer · Échap : désélectionner"
             } else {
                 "Cliquez un point orange pour prolonger la voie · glissez une pièce pour la déplacer · ⇧ + glisser : sélection"
             };
-            ui.label(RichText::new(hint).color(pal.text_weak).small());
+            ui.label(RichText::new(keys(hint)).color(pal.text_weak).small());
             ui.with_layout(ULayout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(format!("{:.0} %", self.cam.scale * 100.0 / 0.5)).small().color(pal.text_weak));
-                if let Some(p) = self.pointer_world {
+                let flat = !self.view3d.on;
+                if flat {
+                    ui.label(
+                        RichText::new(format!("{:.0} %", self.cam.scale * 100.0 / 0.5)).small().color(pal.text_weak),
+                    );
+                }
+                if let Some(p) = self.pointer_world.filter(|_| flat) {
                     ui.label(
                         RichText::new(crate::library::frenchify(&format!("x {:.1} cm   y {:.1} cm", p.x / 10.0, p.y / 10.0)))
                             .small()
@@ -1116,7 +1278,7 @@ impl RailApp {
                             .color(pal.text_weak),
                     );
                 }
-                if self.dirty() && !empty {
+                if self.dirty() {
                     ui.label(RichText::new("● non enregistré").small().color(pal.warn));
                 }
             });
@@ -1189,9 +1351,9 @@ impl RailApp {
         if self.flex_tool {
             ui.label(
                 RichText::new(if self.flex_from.is_none() {
-                    "Cliquez une extrémité libre pour commencer."
+                    "Cliquez une extrémité libre pour commencer.".to_owned()
                 } else {
-                    "Cliquez où finir la voie, ou sur une autre extrémité pour les relier. ⇧ : droite · Échap : terminer."
+                    keys("Cliquez où finir la voie, ou sur une autre extrémité pour les relier. ⇧ : droite · Échap : terminer.")
                 })
                 .small()
                 .color(pal.accent),
@@ -1213,7 +1375,7 @@ impl RailApp {
             Some(Ok(l)) => {
                 if l.skipped > 0 {
                     ui.label(
-                        RichText::new(format!("{} pièce(s) non lisible(s) ignorée(s)", l.skipped))
+                        RichText::new(format!("{0} pièce{1} non lisible{1} ignorée{1}", l.skipped, plural(l.skipped)))
                             .small()
                             .color(pal.text_weak),
                     );
@@ -1284,9 +1446,12 @@ impl RailApp {
                             if ui.button("Modifier…").clicked() {
                                 edit_own = Some((p.id.clone(), false));
                             }
-                            if ui.button("Supprimer de Mes pièces").clicked() {
-                                edit_own = Some((p.id.clone(), true));
-                            }
+                            ui.menu_button("Supprimer de Mes pièces", |ui| {
+                                if ui.button(RichText::new("Confirmer la suppression").color(pal.error)).clicked() {
+                                    edit_own = Some((p.id.clone(), true));
+                                    ui.close();
+                                }
+                            });
                         });
                     }
                 }
@@ -1472,13 +1637,16 @@ impl RailApp {
                     if ui.button("⟲ 15°").on_hover_text("R").clicked() {
                         self.rotate_selection(ROTATE_STEP);
                     }
-                    if ui.button("⟳ 15°").on_hover_text("⇧R").clicked() {
+                    if ui.button("⟳ 15°").on_hover_text(keys("⇧R")).clicked() {
                         self.rotate_selection(-ROTATE_STEP);
                     }
                     if ui.button(RichText::new("Supprimer").color(pal.error)).on_hover_text("Suppr").clicked() {
                         self.delete_selection();
                     }
                 });
+                if let Some(&id) = self.selection.first() {
+                    self.shaping_buttons(ui, id);
+                }
             }
 
             self.table_section(ui);
@@ -1797,7 +1965,6 @@ impl RailApp {
         if self.layout.parts.is_empty() && !edit_table {
             self.empty_state(ui, resp.rect);
         }
-        self.draw_toast(&painter, resp.rect, t);
     }
 
     fn draw_backdrop(&self, painter: &egui::Painter) {
@@ -1857,81 +2024,186 @@ impl RailApp {
         }
     }
 
-    fn draw_toast(&mut self, painter: &egui::Painter, canvas: Rect, now: f64) {
+    /// The current message, over everything; long ones and errors stay longer and can be closed.
+    fn toast_area(&mut self, ctx: &egui::Context, canvas: Rect) {
+        let now = ctx.input(|i| i.time);
         let Some((msg, born, kind)) = &mut self.toast else { return };
         if born.is_nan() {
             *born = now;
         }
-        let age = now - *born;
-        if age > 2.6 {
+        let lasting = *kind == ToastKind::Error || msg.chars().count() > 70;
+        let left = *born + if lasting { 9.0 } else { 2.8 } - now;
+        if left <= 0.0 {
             self.toast = None;
             return;
         }
-        let alpha = (1.0 - ((age - 2.1).max(0.0) / 0.5)) as f32;
-        let pal = &self.pal;
+        let pal = self.pal;
         let color = match kind {
             ToastKind::Info => pal.text,
             ToastKind::Success => pal.ok,
             ToastKind::Error => pal.error,
         };
-        let galley = painter.layout_no_wrap(msg.clone(), FontId::proportional(13.5), color.gamma_multiply(alpha));
-        let pos = Pos2::new(canvas.center().x - galley.size().x / 2.0, canvas.max.y - 56.0);
-        let r = Rect::from_min_size(pos, galley.size()).expand2(UVec2::new(14.0, 8.0));
-        painter.rect(
-            r,
-            18.0,
-            pal.card.gamma_multiply(alpha),
-            Stroke::new(1.0, pal.border.gamma_multiply(alpha)),
-            StrokeKind::Inside,
-        );
-        painter.galley(pos, galley, color);
-        painter.ctx().request_repaint();
+        let msg = msg.clone();
+        let mut close = false;
+        egui::Area::new(egui::Id::unique("toast"))
+            .order(egui::Order::Foreground)
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(Pos2::new(canvas.center().x, canvas.max.y - 64.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).fill(pal.card).corner_radius(14).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let room = (canvas.width() * 0.6).clamp(220.0, 760.0);
+                        let g = ui.painter().layout(msg, FontId::proportional(13.5), color, room);
+                        ui.add(egui::Label::new(g).selectable(false));
+                        if lasting {
+                            close = ui.small_button("✕").on_hover_text("Fermer ce message").clicked();
+                        }
+                    });
+                });
+            });
+        if close {
+            self.toast = None;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
     }
 
     fn help_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
+        let pal = self.pal;
+        let own = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+            v.iter().map(|(k, t)| (keys(k), (*t).to_owned())).collect()
+        };
+        let (title, rows) = match self.mode {
+            Mode::Build if self.table_editing() => (
+                "Édition de la table",
+                own(&[
+                    ("Glisser", "Déplacer une planche ou la redimensionner par un coin"),
+                    ("R", "Tourner la planche d'un quart de tour"),
+                    ("Suppr / ⌫", "Retirer la planche"),
+                    ("Échap", "Désélectionner, puis terminer"),
+                ]),
+            ),
+            Mode::Build => (
+                "Construire",
+                own(&[
+                    ("S / C", "Poser une droite / une courbe"),
+                    ("G / D", "Poser un aiguillage à gauche / à droite"),
+                    ("Tab", "Changer le sens de la dernière pièce"),
+                    ("V", "Voie flexible : tracer ou relier deux extrémités"),
+                    ("R / ⇧R", "Pivoter de 15°"),
+                    ("Suppr / ⌫", "Supprimer (et reprendre à l'extrémité)"),
+                    ("⌘A", "Tout sélectionner"),
+                    ("Clic droit", "Tunnel, pont, voie parallèle, miroir…"),
+                    ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
+                    ("⇧ + glisser", "Sélection rectangle"),
+                    ("Échap", "Quitter l'outil, puis désélectionner"),
+                ]),
+            ),
+            Mode::Relief => (
+                "Altitudes",
+                own(&[
+                    ("Clic", "Sur un raccord : fixer sa hauteur · sur une voie : son profil"),
+                    ("Échap", "Abandonner la saisie ou le profil"),
+                ]),
+            ),
+            Mode::Decor => {
+                let mut rows: Vec<(String, String)> = decor_mode::DecorTool::ALL
+                    .iter()
+                    .filter(|t| t.3 != Key::Escape)
+                    .map(|(_, label, _, key)| (format!("{key:?}"), (*label).to_owned()))
+                    .collect();
+                rows.extend(own(&[
+                    ("Entrée", "Finir le polygone ou la ligne"),
+                    ("⌘D", "Dupliquer l'élément"),
+                    ("Flèches", "Décaler de 1 mm (⇧ : 10 mm)"),
+                    ("Suppr / ⌫", "Supprimer l'élément"),
+                    ("⌥ + glisser", "Déplacer l'image de fond"),
+                    ("Échap", "Revenir à la sélection"),
+                ]));
+                ("Décor", rows)
+            }
+            Mode::Operate => (
+                "Exploiter",
+                own(&[
+                    ("Espace", "Marche / pause des trains"),
+                    ("↑ / ↓", "Vitesse du train sélectionné, ou son régulateur en analogique"),
+                    ("R", "Inverser le train sélectionné"),
+                    ("Suppr / ⌫", "Retirer le train sélectionné"),
+                    ("Clic", "Basculer un aiguillage, fermer/ouvrir un signal, choisir un train"),
+                    ("Échap", "Quitter l'outil en cours"),
+                ]),
+            ),
+        };
+        let view =
+            own(&[("Glisser", "Tourner autour (⇧ : déplacer la vue)"), ("Molette / pincer", "Approcher, éloigner")]);
+        let everywhere = own(&[
+            ("F", "Voir tout le réseau"),
+            ("M", "Plan 2D / maquette 3D"),
+            ("Pincer / ⌘ molette", "Zoom"),
+            ("⌘Z / ⇧⌘Z", "Annuler / rétablir"),
+            ("⌘S / ⇧⌘S", "Enregistrer / enregistrer sous"),
+            ("⌘O / ⌘N", "Ouvrir / nouveau"),
+            ("⌘P", "Imprimer à taille réelle (PDF, feuilles A4)"),
+            ("⌘E", "Exporter le plan (SVG 1:1)"),
+            ("? / H", "Afficher ou fermer cette aide"),
+            ("Échap", "Fermer une fenêtre"),
+        ]);
         egui::Window::new("Raccourcis")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, UVec2::ZERO)
             .show(ctx, |ui| {
-                egui::Grid::new("keys").num_columns(2).spacing([18.0, 6.0]).show(ui, |ui| {
-                    let rows = [
-                        ("S", "Droite (62188)"),
-                        ("C", "Courbe R1 30° (62130)"),
-                        ("G / D", "Aiguillage gauche / droit"),
-                        ("Tab", "Changer le sens de la dernière pièce"),
-                        ("V", "Voie flexible : tracer ou relier deux extrémités"),
-                        ("Suppr / ⌫", "Supprimer (et reprendre à l'extrémité)"),
-                        ("R / ⇧R", "Pivoter de 15°"),
-                        ("Échap", "Tout désélectionner"),
-                        ("F", "Voir tout le réseau"),
-                        ("M", "Plan 2D / maquette 3D"),
-                        ("⌘Z / ⇧⌘Z", "Annuler / rétablir"),
-                        ("⌘S / ⌘O / ⌘N", "Enregistrer / ouvrir / nouveau"),
-                        ("⌘P", "Imprimer à taille réelle (PDF, feuilles A4)"),
-                        ("⌘E", "Exporter le plan (SVG 1:1)"),
-                        ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
-                        ("⇧ + glisser", "Sélection rectangle"),
-                        ("Pincer / ⌘ molette", "Zoom"),
-                        ("", ""),
-                        ("Mode Exploiter", ""),
-                        ("Espace", "Marche / pause des trains"),
-                        ("↑ / ↓", "Vitesse du train sélectionné (±10 km/h)"),
-                        ("R", "Inverser le train sélectionné"),
-                        ("⌫", "Retirer le train sélectionné"),
-                        ("Clic", "Basculer un aiguillage, fermer/ouvrir un signal"),
-                    ];
-                    for (k, v) in rows {
-                        ui.label(RichText::new(k).monospace().strong());
-                        ui.label(v);
-                        ui.end_row();
+                let mut sections = vec![(title, rows)];
+                if self.view3d.on {
+                    sections.push(("Vue 3D", view));
+                }
+                sections.push(("Partout", everywhere));
+                let room = ui.ctx().content_rect().height() - 130.0;
+                egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+                    for (title, rows) in sections {
+                        Self::section(ui, &pal, title);
+                        egui::Grid::new(title).num_columns(2).min_col_width(130.0).spacing([18.0, 6.0]).show(
+                            ui,
+                            |ui| {
+                                for (k, v) in rows {
+                                    ui.label(RichText::new(k).monospace().strong());
+                                    ui.label(v);
+                                    ui.end_row();
+                                }
+                            },
+                        );
                     }
                 });
             });
-        self.show_help = open;
+        self.show_help = open && self.show_help;
     }
+}
+
+/// Key names as printed on this computer's keyboard: the Mac signs, or their names elsewhere.
+fn keys(s: &str) -> String {
+    if cfg!(target_os = "macos") { s.to_owned() } else { key_names(s) }
+}
+
+fn key_names(s: &str) -> String {
+    let mut s = s.replace("⇧⌘", "Ctrl+Maj+").replace("⌘ ", "Ctrl + ");
+    for (sign, name) in [('⌘', "Ctrl"), ('⇧', "Maj"), ('⌥', "Alt")] {
+        // "⇧ + glisser" keeps its plus, "⇧R" gets one
+        let mut out = String::new();
+        let mut rest = s.chars().peekable();
+        while let Some(c) = rest.next() {
+            if c == sign {
+                out += name;
+                if rest.peek().is_some_and(|n| n.is_alphanumeric()) {
+                    out.push('+');
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        s = out;
+    }
+    s
 }
 
 /// A strong label followed by a weaker one, in one widget.
@@ -1959,12 +2231,23 @@ impl eframe::App for RailApp {
         if ctx.cumulative_pass_nr() == 0 {
             theme::apply(&ctx, &self.pal);
         }
+        if ctx.input(|i| i.viewport().close_requested()) && self.dirty() && !self.quit_ok {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.leaving = Some(Leave::Quit);
+        }
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            self.field_edit = None;
+        }
+        if self.rev != self.draft_rev {
+            // wake up for the next automatic save, even if nothing moves meanwhile
+            ctx.request_repaint_after(self.auto_save_interval());
+        }
         self.shortcuts(&ctx);
         let pal = self.pal;
 
         let title = format!(
             "{}{} — railplan",
-            if self.dirty() && !self.layout.parts.is_empty() { "● " } else { "" },
+            if self.dirty() { "● " } else { "" },
             self.file
                 .as_ref()
                 .and_then(|p| p.file_name())
@@ -2064,10 +2347,22 @@ impl eframe::App for RailApp {
 
         self.stock_window(&ctx);
         self.sheets_window(&ctx);
+        self.leave_window(&ctx);
+        self.toast_area(&ctx, self.cam.viewport);
+    }
+
+    fn auto_save_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(15)
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "settings", &self.settings);
+        if !self.demo {
+            let draft = (self.dirty() && !self.quit_ok)
+                .then(|| Draft { json: self.document().to_json(), file: self.file.clone() });
+            eframe::set_value(storage, "draft", &draft);
+            self.draft_rev = self.rev;
+        }
     }
 }
 

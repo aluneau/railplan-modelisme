@@ -4,7 +4,7 @@
 use super::{RailApp, ToastKind, plural};
 use crate::fonts::bold;
 use crate::library::fr;
-use egui::{Color32, RichText, Sense, Stroke, Ui, Vec2 as UVec2};
+use egui::{Color32, RichText, Sense, Ui, Vec2 as UVec2};
 use model::sim::{Vehicle, VehicleKind};
 use model::stock::{SortKey, StockItem};
 
@@ -18,6 +18,8 @@ pub struct StockUi {
     pub compose: Vec<u32>,
     /// Place trains from `compose` rather than a quick train of N coaches.
     pub from_stock: bool,
+    /// Vehicle whose deletion waits for a second click.
+    confirm_delete: Option<u32>,
 }
 
 impl Default for StockUi {
@@ -30,6 +32,7 @@ impl Default for StockUi {
             selected: None,
             compose: Vec::new(),
             from_stock: false,
+            confirm_delete: None,
         }
     }
 }
@@ -73,11 +76,12 @@ impl RailApp {
         });
         let placing = self.tool == super::operate::Tool::PlaceTrain;
         if !self.stock.from_stock {
+            let unit = if self.new_train_cars < 2 { " voiture" } else { " voitures" };
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::selectable(placing, "＋ Ajouter un train de")).clicked() {
                     self.toggle_place_train();
                 }
-                ui.add(crate::library::num(&mut self.new_train_cars).range(0..=12).suffix(" voitures"))
+                ui.add(crate::library::num(&mut self.new_train_cars).range(0..=12).suffix(unit))
                     .on_hover_text("Nombre de voitures ou wagons");
             });
             return;
@@ -392,8 +396,17 @@ impl RailApp {
             if ui.button("Dupliquer").clicked() {
                 self.stock.selected = self.settings.stock.duplicate(id);
             }
-            let del = egui::Button::new(RichText::new("Supprimer").color(pal.error)).stroke(Stroke::NONE);
-            if ui.add(del).clicked() {
+            // the collection is outside undo: ask twice
+            let sure = self.stock.confirm_delete == Some(id);
+            let text = if sure { "Confirmer la suppression" } else { "Supprimer" };
+            let del = egui::Button::new(RichText::new(text).color(pal.error)).frame(sure);
+            let del = ui.add(del);
+            if del.clicked() && !sure {
+                self.stock.confirm_delete = Some(id);
+            } else if del.clicked_elsewhere() && sure {
+                self.stock.confirm_delete = None;
+            } else if del.clicked() {
+                self.stock.confirm_delete = None;
                 self.settings.stock.remove(id);
                 self.stock.compose.retain(|&c| c != id);
                 self.stock.selected = None;

@@ -33,6 +33,11 @@ pub struct PowerUi {
     pulse: Option<(PartId, f64)>,
     /// One knob for every circuit.
     linked: bool,
+    /// The supply cut itself off, as opposed to the user's emergency stop.
+    fault: bool,
+    /// Track of the row under the pointer, in the panel and in the diagrams window.
+    pub glow: Vec<PartId>,
+    sheet_glow: Vec<PartId>,
 }
 
 fn color(i: Ink) -> Color32 {
@@ -54,6 +59,7 @@ impl RailApp {
         let news = self.elec.power.drive(&self.layout.power, &self.elec.wiring, &self.net, &mut self.sim);
         if !news.is_empty() {
             let what = if self.electric() == System::Dcc {
+                self.elec.fault = true;
                 "Court-circuit ou surcharge : la centrale a coupé le courant".to_owned()
             } else {
                 format!("Court-circuit : {} hors tension", news.join(", "))
@@ -82,6 +88,29 @@ impl RailApp {
                 }
             }
         }
+    }
+
+    fn set_knob(&mut self, id: ZoneId, volts: f64) {
+        for z in self.elec.wiring.zones.iter().map(|z| z.id).filter(|z| *z == id || self.elec.linked) {
+            self.elec.power.volts.insert(z, volts);
+        }
+        // turning the knob is what starts the trains
+        self.playing |= volts != 0.0;
+    }
+
+    /// ↑ and ↓ turn the knob of the circuit a train stands on, keeping its direction.
+    pub(super) fn nudge_knob(&mut self, train: u32, by: f64) {
+        let Some(at) = self.sim.trains.iter().find(|t| t.id == train).and_then(|t| t.trail.front()) else { return };
+        let Some(id) = self.elec.wiring.zone_of(at.part).map(|z| z.id) else { return };
+        let v = self.elec.power.volts_of(id);
+        let way = if v < 0.0 { -1.0 } else { 1.0 };
+        self.set_knob(id, way * (v.abs() + by).clamp(0.0, MAX_VOLTS));
+    }
+
+    /// Analog, with every knob at zero: nothing can move.
+    pub(super) fn no_volts(&self) -> bool {
+        self.electric() == System::Analog
+            && self.elec.wiring.zones.iter().all(|z| self.elec.power.volts_of(z.id).abs() < 0.1)
     }
 
     /// Throw a turnout, telling its decoder in DCC.
@@ -157,14 +186,20 @@ impl RailApp {
 
     fn analog_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        let zones: Vec<(ZoneId, String)> = self.elec.wiring.zones.iter().map(|z| (z.id, z.name.clone())).collect();
+        // each circuit with the trains it drives
+        let zones: Vec<(ZoneId, String)> = (self.elec.wiring.zones.iter())
+            .map(|z| {
+                let on = self.sim.trains.iter().filter(|t| t.parts().any(|p| z.parts.contains(&p)));
+                (z.id, on.fold(z.name.clone(), |s, t| s + " · " + &t.name))
+            })
+            .collect();
         if zones.len() > 1 {
             ui.checkbox(&mut self.elec.linked, "Régler tous les circuits ensemble");
         }
         for (id, name) in zones {
             let tripped = self.elec.power.tripped.contains(&id);
             let mut v = self.elec.power.volts_of(id);
-            ui.horizontal(|ui| {
+            let head = ui.horizontal(|ui| {
                 ui.label(bold(&name).small());
                 let state = if tripped {
                     ("disjoncté", pal.error)
@@ -177,7 +212,7 @@ impl RailApp {
                 };
                 ui.label(RichText::new(state.0).small().color(state.1));
             });
-            ui.horizontal(|ui| {
+            let knob = ui.horizontal(|ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() - 120.0).max(70.0);
                 ui.visuals_mut().widgets.inactive.bg_fill = pal.border;
                 let s = egui::Slider::new(&mut v, -MAX_VOLTS..=MAX_VOLTS)
@@ -189,14 +224,14 @@ impl RailApp {
                     v = 0.0;
                 }
                 if r.changed() || stop {
-                    let all: Vec<ZoneId> = self.elec.wiring.zones.iter().map(|z| z.id).collect();
-                    for z in all.into_iter().filter(|z| *z == id || self.elec.linked) {
-                        self.elec.power.volts.insert(z, v);
-                    }
-                    // turning the knob is what starts the trains
-                    self.playing |= v != 0.0;
+                    self.set_knob(id, v);
                 }
             });
+            if ui.rect_contains_pointer(head.response.rect.union(knob.response.rect))
+                && let Some(z) = self.elec.wiring.zone(id)
+            {
+                self.elec.glow = z.parts.to_vec();
+            }
         }
         if !self.elec.power.tripped.is_empty() && ui.button("Réarmer").clicked() {
             self.elec.power.reset();
@@ -206,6 +241,14 @@ impl RailApp {
     fn dcc_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let on = self.elec.power.on;
+        self.elec.fault &= !on;
+        if self.elec.fault {
+            ui.label(
+                RichText::new("Courant coupé : court-circuit ou surcharge. Corrigez, puis remettez le courant.")
+                    .small()
+                    .color(pal.error),
+            );
+        }
         ui.horizontal(|ui| {
             let label = if on { "■ Couper le courant" } else { "Remettre le courant" };
             if ui.button(label).on_hover_text("Arrêt d'urgence : toute la voie hors tension").clicked() {
@@ -225,7 +268,7 @@ impl RailApp {
                 .on_hover_text("Courant maximal de votre centrale ou booster")
                 .changed()
             {
-                self.edit(|l| l.power.booster_amps = m);
+                self.edit_field(ui.ctx(), "booster", |l| l.power.booster_amps = m);
             }
         });
         let crossed = self.elec.wiring.crossed_zones();
@@ -295,6 +338,18 @@ impl RailApp {
     }
 
     // ------------------------------------------------------------------ plan
+
+    /// The track a row of the panels speaks of, while the pointer is on it.
+    pub(super) fn draw_glow(&self, painter: &egui::Painter, net: &Network) {
+        for node in self.elec.glow.iter().chain(&self.elec.sheet_glow).filter_map(|p| net.nodes.get(p)) {
+            for pi in 0..node.paths.len() {
+                for seg in node.path_segments(pi) {
+                    let pts: Vec<Pos2> = seg.points(0.5).into_iter().map(|p| self.cam.to_screen(p)).collect();
+                    painter.add(egui::Shape::line(pts, Stroke::new(9.0, self.pal.accent.gamma_multiply(0.55))));
+                }
+            }
+        }
+    }
 
     /// Feeds, joints to insulate and dead circuits, over the track.
     pub(super) fn draw_power(&self, painter: &egui::Painter, net: &Network) {
@@ -390,6 +445,7 @@ impl RailApp {
         let mut save = false;
         let sheet = self.elec.sheet;
         let d = self.diagram(&net, sheet);
+        let mut glow = Vec::new();
         egui::Window::new("Schémas de câblage")
             .open(&mut open)
             .default_size([940.0, 520.0])
@@ -400,8 +456,17 @@ impl RailApp {
                     ui.vertical(|ui| {
                         ui.set_width(180.0);
                         egui::ScrollArea::vertical().id_salt("sheets").max_height(440.0).show(ui, |ui| {
+                            let signals = &self.layout.signals;
                             let mut pick = |ui: &mut Ui, s: Sheet, label: &str| {
-                                if ui.add(egui::Button::selectable(sheet == s, label)).clicked() {
+                                let r = ui.add(egui::Button::selectable(sheet == s, label));
+                                if r.hovered() {
+                                    glow = match s {
+                                        Sheet::Turnout(id) => vec![id],
+                                        Sheet::Signal(i) => signals.get(i).map(|s| s.part).into_iter().collect(),
+                                        _ => Vec::new(),
+                                    };
+                                }
+                                if r.clicked() {
                                     self.elec.sheet = s;
                                 }
                             };
@@ -445,6 +510,7 @@ impl RailApp {
                 });
             });
         self.elec.sheets = open;
+        self.elec.sheet_glow = glow;
         let now = ctx.input(|i| i.time);
         if self.elec.pulse.is_some_and(|p| p.1 < now) {
             self.elec.pulse = None;
@@ -469,6 +535,7 @@ impl RailApp {
             Some(Action::Signal(i)) => {
                 if let Some(s) = self.layout.signals.get_mut(i) {
                     s.closed = !s.closed;
+                    self.rev += 1;
                 }
             }
             None => {}

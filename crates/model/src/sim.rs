@@ -524,6 +524,24 @@ impl Sim {
         self.trains.retain(|t| t.id != id);
     }
 
+    /// Put back a train taken off earlier, where it was, if the track is still there and free.
+    pub fn put_back(&mut self, net: &Network, mut t: Train) -> Result<u32, &'static str> {
+        if !t.trail.iter().all(|s| net.path(*s).is_some()) {
+            return Err("La voie où se trouvait ce train a changé");
+        }
+        let occupied = self.occupancy();
+        if t.parts().any(|p| occupied.contains_key(&p)) {
+            return Err("Un autre train occupe cette voie");
+        }
+        if self.trains.iter().any(|x| x.id == t.id) {
+            t.id = self.trains.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+        }
+        t.speed = 0.0;
+        let id = t.id;
+        self.trains.push(t);
+        Ok(id)
+    }
+
     /// Forget trains and turnout positions that no longer match the track.
     pub fn sync(&mut self, net: &Network) {
         self.trains.retain(|t| t.trail.iter().all(|s| net.path(*s).is_some()));

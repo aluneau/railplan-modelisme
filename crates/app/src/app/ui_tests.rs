@@ -940,6 +940,8 @@ fn the_rolling_stock_window_adds_duplicates_and_deletes() {
     screenshot(&mut h, "31_stock");
     h.get_by_label("Supprimer").click();
     h.run_steps(2);
+    h.get_by_label("Confirmer la suppression").click();
+    h.run_steps(2);
     assert_eq!(h.state().settings.stock.items.len(), 1);
     assert!(h.state().stock.compose.is_empty(), "the deleted wagon leaves the train");
 }
@@ -1243,4 +1245,132 @@ fn dcc_sends_packets_and_diagrams_throw_turnouts() {
     let json = serde_json::to_string(&h.state().layout).unwrap();
     assert!(json.contains("Dcc"));
     assert!(!serde_json::to_string(&Layout::default()).unwrap().contains("power"));
+}
+
+// ---------------------------------------------------------------- second UX review
+
+#[test]
+fn closing_a_modified_layout_asks_and_a_draft_brings_it_back() {
+    let mut h = harness();
+    // a table or a drawing alone is work too
+    h.state_mut().edit(|l| {
+        l.table.boards[0].width += 100.0;
+        let at = Vec2::new(300.0, 300.0);
+        l.add_decor(model::decor::Shape::Text { at, text: "Gare".into(), size: 20.0, angle: 0.0 }, 0)
+    });
+    assert!(h.state().dirty());
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::N);
+    h.run_steps(3);
+    assert_eq!(h.state().leaving, Some(Leave::New));
+    press(&mut h, Key::S);
+    assert!(h.state().layout.parts.is_empty(), "no key reaches the plan behind the question");
+    // the other one is the undo button of the top bar
+    h.get_all_by_label("Annuler").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(h.state().leaving, None);
+    assert!(h.state().dirty());
+    let kept = h.state().layout.clone();
+    // what the program keeps aside every few seconds, through the real storage format
+    #[derive(Default)]
+    struct Mem(std::collections::HashMap<String, String>);
+    impl eframe::Storage for Mem {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.into(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+    let mut mem = Mem::default();
+    let draft = |m: &Mem| eframe::get_value::<Option<Draft>>(m, "draft").flatten();
+    eframe::App::save(h.state_mut(), &mut mem);
+    let saved = draft(&mem).expect("a draft of unsaved work");
+    h.state_mut().leave(&egui::Context::default(), Leave::New);
+    h.run_steps(2);
+    h.get_by_label("Ne pas enregistrer").click();
+    h.run_steps(3);
+    assert!(!h.state().dirty() && h.state().layout != kept);
+    eframe::App::save(h.state_mut(), &mut mem);
+    assert!(draft(&mem).is_none(), "nothing kept once the user let it go");
+    h.state_mut().restore_draft(saved);
+    assert!(h.state().dirty() && h.state().layout == kept);
+}
+
+#[test]
+fn editing_a_text_is_one_undo_step() {
+    use model::decor::Shape;
+    let mut h = harness();
+    h.state_mut().set_mode(Mode::Decor);
+    let shape = Shape::Text { at: Vec2::new(300.0, 300.0), text: "Texte".into(), size: 20.0, angle: 0.0 };
+    let id = h.state_mut().edit(|l| l.add_decor(shape, 0));
+    h.state_mut().decor_sel = Some(id);
+    h.state_mut().focus_text = true;
+    h.run_steps(3);
+    for c in ["G", "a", "r", "e"] {
+        h.event(egui::Event::Text(c.into()));
+        h.run_steps(1);
+    }
+    let text = |h: &Harness<'_, RailApp>| match &h.state().layout.decor[0].shape {
+        Shape::Text { text, .. } => text.clone(),
+        _ => unreachable!(),
+    };
+    assert_eq!(text(&h), "Gare", "typing replaces the placeholder");
+    let app = h.state_mut();
+    assert!(app.history.undo(&mut app.layout));
+    assert_eq!(text(&h), "Texte");
+    // drawing on a hidden layer is refused, with the reason
+    h.state_mut().edit(|l| l.layers[0].visible = false);
+    assert!(!h.state_mut().layer_ready());
+}
+
+#[test]
+fn windows_keep_keys_from_the_plan() {
+    let mut h = harness();
+    oval(&mut h);
+    let n = h.state().layout.parts.len();
+    h.state_mut().stock.open = true;
+    h.run_steps(2);
+    press(&mut h, Key::S);
+    assert_eq!(h.state().layout.parts.len(), n);
+    press(&mut h, Key::Escape);
+    assert!(!h.state().stock.open);
+    press(&mut h, Key::H);
+    assert!(h.state().show_help);
+    press(&mut h, Key::H);
+    assert!(!h.state().show_help);
+}
+
+#[test]
+fn removed_trains_come_back_and_arrows_turn_the_knob() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().demo_trains();
+    h.run_steps(2);
+    let n = h.state().sim.trains.len();
+    let id = h.state().sim.trains[0].id;
+    h.state_mut().selected_train = Some(id);
+    press(&mut h, Key::Delete);
+    assert_eq!(h.state().sim.trains.len(), n - 1);
+    h.get_by_label("Remettre").click();
+    h.run_steps(3);
+    assert_eq!(h.state().sim.trains.len(), n);
+    h.state_mut().edit(|l| l.power.system = model::power::System::Analog);
+    h.state_mut().playing = true;
+    h.run_steps(3);
+    h.get_by_label_contains("Montez un régulateur");
+    press(&mut h, Key::ArrowUp);
+    let z = h.state().elec.wiring.zones[0].id;
+    assert_eq!(h.state().elec.power.volts_of(z), 1.0);
+}
+
+#[test]
+fn key_names_off_the_mac() {
+    assert_eq!(key_names("⇧⌘S"), "Ctrl+Maj+S");
+    assert_eq!(key_names("⌘Z / ⇧⌘Z"), "Ctrl+Z / Ctrl+Maj+Z");
+    assert_eq!(key_names("Pincer / ⌘ molette"), "Pincer / Ctrl + molette");
+    assert_eq!(key_names("⇧ + glisser · ⇧R · ⌥ + glisser"), "Maj + glisser · Maj+R · Alt + glisser");
 }

@@ -27,7 +27,7 @@ pub enum DecorTool {
 }
 
 impl DecorTool {
-    const ALL: [(DecorTool, &'static str, &'static str, Key); 7] = [
+    pub const ALL: [(DecorTool, &'static str, &'static str, Key); 7] = [
         (DecorTool::Select, "Sélection", "Choisir, déplacer, supprimer (Échap)", Key::Escape),
         (DecorTool::Text, "Texte", "Cliquez pour poser un texte (T)", Key::T),
         (DecorTool::Dimension, "Cote", "Cliquez deux points pour afficher leur distance (K)", Key::K),
@@ -160,7 +160,8 @@ impl RailApp {
                     Align2::CENTER_CENTER,
                     text,
                     FontId::proportional(12.0),
-                    pal.text.gamma_multiply(alpha),
+                    // the fills are pale in both themes
+                    Color32::from_gray(30).gamma_multiply(alpha),
                 );
             }
         };
@@ -197,7 +198,7 @@ impl RailApp {
             }
             Shape::Dimension { a, b } => {
                 let (pa, pb) = (s(*a), s(*b));
-                let ink = Color32::from_rgb(0x1F, 0x4E, 0x99);
+                let ink = if pal.dark { pal.accent } else { Color32::from_rgb(0x1F, 0x4E, 0x99) };
                 let d = (pb - pa).normalized();
                 let n = UVec2::new(-d.y, d.x) * 6.0;
                 painter.line_segment([pa, pb], Stroke::new(1.3, ink));
@@ -223,11 +224,15 @@ impl RailApp {
 
     fn draw_background(&mut self, painter: &egui::Painter, ctx: &egui::Context) {
         let Some(bg) = self.layout.background.clone() else { return };
+        if self.bg_missing.as_ref() == Some(&bg.path) {
+            return;
+        }
         if self.bg_tex.as_ref().is_none_or(|(p, _, _)| *p != bg.path) {
             self.bg_tex = load_texture(ctx, &bg.path).map(|(t, size)| (bg.path.clone(), t, size));
             if self.bg_tex.is_none() {
                 self.notify(format!("Image de fond introuvable : {}", bg.path), ToastKind::Error);
-                self.layout.background = None;
+                // the record stays: the file may only be on an unplugged disk
+                self.bg_missing = Some(bg.path);
                 return;
             }
         }
@@ -257,7 +262,7 @@ impl RailApp {
                 let key_name = if *key == Key::Escape { "Échap".to_owned() } else { format!("{key:?}") };
                 let b = egui::Button::selectable(self.decor_tool == *tool, format!("{label}  ·  {key_name}"))
                     .min_size(UVec2::new(140.0, 28.0));
-                if ui.add(b).on_hover_text(*tip).clicked() {
+                if ui.add(b).on_hover_text(super::keys(tip)).clicked() {
                     self.set_decor_tool(*tool);
                 }
                 if k % 2 == 1 {
@@ -319,12 +324,16 @@ impl RailApp {
                 if ui.radio(current, "").on_hover_text("Calque actif : les nouveaux éléments y vont").clicked() {
                     self.layout.current_layer = i;
                 }
-                let l = &mut self.layout.layers[i];
-                ui.add(egui::TextEdit::singleline(&mut l.name).desired_width(110.0));
-                ui.checkbox(&mut l.visible, "").on_hover_text("Visible");
+                let mut l = self.layout.layers[i].clone();
+                if ui.add(egui::TextEdit::singleline(&mut l.name).desired_width(110.0)).changed() {
+                    self.edit_field(ui.ctx(), format!("layer {i}"), |x| x.layers[i].name = l.name.clone());
+                }
+                if ui.checkbox(&mut l.visible, "").on_hover_text("Visible").changed() {
+                    self.edit(|x| x.layers[i].visible = l.visible);
+                }
                 let lock = if l.locked { "Verrouillé" } else { "Libre" };
                 if ui.small_button(lock).on_hover_text("Un calque verrouillé ne peut pas être modifié").clicked() {
-                    l.locked = !l.locked;
+                    self.edit(|x| x.layers[i].locked = !l.locked);
                 }
                 if i > 0
                     && ui
@@ -368,6 +377,27 @@ impl RailApp {
         };
         let name =
             std::path::Path::new(&bg.path).file_name().map_or(bg.path.clone(), |n| n.to_string_lossy().into_owned());
+        if self.bg_missing.as_ref() == Some(&bg.path) {
+            ui.label(RichText::new(format!("Image introuvable : {name}")).small().color(pal.error));
+            ui.horizontal(|ui| {
+                if ui.button("Retrouver le fichier…").clicked()
+                    && let Some(p) = image_dialog()
+                {
+                    // same place, same scale
+                    self.edit(|l| {
+                        if let Some(b) = &mut l.background {
+                            b.path = p;
+                        }
+                    });
+                    self.bg_missing = None;
+                }
+                if ui.button("Retirer").clicked() {
+                    self.edit(|l| l.background = None);
+                    self.bg_missing = None;
+                }
+            });
+            return;
+        }
         ui.label(RichText::new(name).small());
         let mut changed = false;
         ui.horizontal(|ui| {
@@ -383,7 +413,7 @@ impl RailApp {
             }
         });
         if changed {
-            self.layout.background = Some(bg);
+            self.edit_field(ui.ctx(), "background", |l| l.background = Some(bg));
         }
         ui.horizontal(|ui| {
             if ui
@@ -397,14 +427,12 @@ impl RailApp {
                 self.edit(|l| l.background = None);
             }
         });
-        ui.label(RichText::new("Glissez l'image avec ⌥ pour la déplacer.").small().color(pal.text_weak));
+        ui.label(RichText::new(super::keys("⌥ + glisser : déplacer l'image.")).small().color(pal.text_weak));
     }
 
     fn pick_background(&mut self) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg"]).pick_file() else {
-            return;
-        };
-        let path = path.to_string_lossy().into_owned();
+        let Some(path) = image_dialog() else { return };
+        self.bg_missing = None;
         let width = self.layout.table.size().x;
         self.edit(|l| l.background = Some(Background { path, origin: Vec2::ZERO, width, opacity: 0.5 }));
         self.set_decor_tool(DecorTool::Calibrate);
@@ -439,11 +467,18 @@ impl RailApp {
             match &mut shape {
                 Shape::Text { text, size, angle, .. } => {
                     ui.label("Texte");
-                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(170.0));
+                    let mut out = egui::TextEdit::singleline(text).desired_width(170.0).show(ui);
                     if focus {
-                        r.request_focus();
+                        // typing replaces the placeholder
+                        let all = egui::text::CCursorRange::two(
+                            egui::text::CCursor::new(0),
+                            egui::text::CCursor::new(text.chars().count()),
+                        );
+                        out.state.cursor.set_char_range(Some(all));
+                        out.state.store(ui.ctx(), out.response.id);
+                        out.response.request_focus();
                     }
-                    changed |= r.changed();
+                    changed |= out.response.changed();
                     ui.end_row();
                     ui.label("Hauteur");
                     let mut c = *size / 10.0;
@@ -524,16 +559,16 @@ impl RailApp {
             ui.end_row();
         });
         if changed {
-            // typing edits in place; the item was recorded for undo when it was created or selected
-            if let Some(d) = self.layout.decor_mut(id) {
-                d.shape = shape;
-                d.layer = layer;
-            }
-            self.rev += 1;
+            self.edit_field(ui.ctx(), format!("decor {id}"), |l| {
+                if let Some(d) = l.decor_mut(id) {
+                    d.shape = shape;
+                    d.layer = layer;
+                }
+            });
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Dupliquer").on_hover_text("⌘D").clicked() {
+            if ui.button("Dupliquer").on_hover_text(super::keys("⌘D")).clicked() {
                 self.duplicate_decor();
             }
             if ui.button("Supprimer").on_hover_text("⌫").clicked() {
@@ -607,6 +642,20 @@ impl RailApp {
         }
     }
 
+    /// New elements go to the current layer: say so when they would vanish or be stuck there.
+    pub(super) fn layer_ready(&mut self) -> bool {
+        let Some(l) = self.layout.layers.get(self.layout.current_layer) else { return true };
+        let msg = if !l.visible {
+            format!("Le calque « {} » est masqué : affichez-le ou choisissez-en un autre.", l.name)
+        } else if l.locked {
+            format!("Le calque « {} » est verrouillé : libérez-le ou choisissez-en un autre.", l.name)
+        } else {
+            return true;
+        };
+        self.notify(msg, ToastKind::Info);
+        false
+    }
+
     /// Close the polygon or end the line being drawn.
     fn finish_points(&mut self) {
         let pts = std::mem::take(&mut self.decor_pts);
@@ -671,7 +720,10 @@ impl RailApp {
             && let Some(w) = world
         {
             let layer = self.layout.current_layer;
+            let draws = !matches!(self.decor_tool, DecorTool::Select | DecorTool::Calibrate);
+            let refused = draws && !self.layer_ready();
             match self.decor_tool {
+                _ if refused => self.decor_pts.clear(),
                 DecorTool::Select => self.decor_sel = hovered,
                 DecorTool::Text => {
                     let size = (self.layout.table.size().x / 60.0).clamp(10.0, 60.0);
@@ -719,10 +771,11 @@ impl RailApp {
             if let Some(p) = press {
                 let on_item = self.layout.pick_decor(p, tol);
                 let tool = self.decor_tool;
-                self.decor_drag = Some(if matches!(tool, DecorTool::Rect | DecorTool::Circle) {
+                let area = matches!(tool, DecorTool::Rect | DecorTool::Circle);
+                self.decor_drag = Some(if area && self.layer_ready() {
                     super::DecorDrag::Create { start: p }
                 } else if alt && self.layout.background.is_some() {
-                    super::DecorDrag::Background { last: p }
+                    super::DecorDrag::Background { moved: false, last: p }
                 } else if tool == DecorTool::Select && on_item.is_some() {
                     self.decor_sel = on_item;
                     super::DecorDrag::Move { moved: false, last: p }
@@ -755,10 +808,15 @@ impl RailApp {
                         self.rev += 1;
                     }
                 }
-                Some(super::DecorDrag::Background { last }) => {
+                Some(super::DecorDrag::Background { moved, last }) => {
                     let d = step(last);
+                    if !*moved {
+                        self.history.record(&self.layout);
+                        *moved = true;
+                    }
                     if let Some(bg) = &mut self.layout.background {
                         bg.origin = bg.origin + d;
+                        self.rev += 1;
                     }
                 }
                 _ => {}
@@ -848,8 +906,6 @@ impl RailApp {
         if self.decor_tool == DecorTool::Select && hovered.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::Grab);
         }
-        let now = ctx.input(|i| i.time);
-        self.draw_toast(&painter, resp.rect, now);
         self.calibration_popup(&ctx);
     }
 
@@ -926,6 +982,11 @@ impl RailApp {
     pub(super) fn decor_status(&self) -> String {
         self.decor_tool.hint().to_owned()
     }
+}
+
+fn image_dialog() -> Option<String> {
+    let p = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg"]).pick_file()?;
+    Some(p.to_string_lossy().into_owned())
 }
 
 /// Load a PNG/JPEG file as a texture.

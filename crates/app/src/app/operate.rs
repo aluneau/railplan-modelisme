@@ -66,7 +66,11 @@ impl RailApp {
                 let lost = self.sim.restore(&self.net, &saved);
                 if lost > 0 {
                     self.notify(
-                        format!("{lost} train(s) n'ont pas pu être replacés sur la voie"),
+                        if lost == 1 {
+                            "Un train n'a pas pu être replacé sur la voie".to_owned()
+                        } else {
+                            format!("{lost} trains n'ont pas pu être replacés sur la voie")
+                        },
                         super::ToastKind::Info,
                     );
                 }
@@ -129,6 +133,13 @@ impl RailApp {
         if take(egui::Key::R) {
             self.reverse_train(id, &net);
         }
+        if self.electric() == System::Analog {
+            for (key, d) in [(egui::Key::ArrowUp, 1.0), (egui::Key::ArrowDown, -1.0)] {
+                if take(key) {
+                    self.nudge_knob(id, d);
+                }
+            }
+        }
         let Some(t) = self.sim.train_mut(id) else { return };
         if take(egui::Key::ArrowUp) {
             t.set_speed = t.mm_s((t.kmh(t.set_speed) + SPEED_STEP_KMH).min(MAX_KMH));
@@ -137,8 +148,32 @@ impl RailApp {
             t.set_speed = t.mm_s((t.kmh(t.set_speed) - SPEED_STEP_KMH).max(0.0));
         }
         if take(egui::Key::Delete) || take(egui::Key::Backspace) {
-            self.sim.remove(id);
+            self.remove_train(id);
+        }
+    }
+
+    /// Take a train off the track; it can be put back from the panel.
+    pub(super) fn remove_train(&mut self, id: u32) {
+        self.removed_train = self.sim.trains.iter().find(|t| t.id == id).cloned();
+        self.sim.remove(id);
+        if self.selected_train == Some(id) {
             self.selected_train = None;
+        }
+        self.rev += 1;
+    }
+
+    fn put_train_back(&mut self) {
+        let Some(t) = self.removed_train.take() else { return };
+        let net = self.network().clone();
+        match self.sim.put_back(&net, t.clone()) {
+            Ok(id) => {
+                self.selected_train = Some(id);
+                self.rev += 1;
+            }
+            Err(e) => {
+                self.removed_train = Some(t);
+                self.notify(e, super::ToastKind::Error);
+            }
         }
     }
 
@@ -171,6 +206,13 @@ impl RailApp {
                 .response
                 .on_hover_text("Vitesse de la simulation");
         });
+        if self.playing && !self.sim.trains.is_empty() && self.no_volts() {
+            ui.label(
+                RichText::new("Montez un régulateur, à droite, pour faire avancer les trains.")
+                    .small()
+                    .color(pal.accent),
+            );
+        }
 
         if self.layout.parts.is_empty() {
             ui.add_space(12.0);
@@ -267,10 +309,15 @@ impl RailApp {
             self.reverse_train(id, &net);
         }
         if let Some(id) = remove {
-            self.sim.remove(id);
-            if self.selected_train == Some(id) {
-                self.selected_train = None;
-            }
+            self.remove_train(id);
+        }
+        if let Some(name) = self.removed_train.as_ref().map(|t| t.name.clone()) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{name} retiré")).small().color(pal.text_weak));
+                if ui.small_button("Remettre").on_hover_text("Le remettre où il était").clicked() {
+                    self.put_train_back();
+                }
+            });
         }
         self.compose_ui(ui);
         if self.tool == Tool::PlaceTrain {
@@ -285,7 +332,7 @@ impl RailApp {
                 "Aucun signal : les trains ne s'arrêtent qu'en bout de voie ou derrière un autre train.".to_owned()
             } else {
                 format!(
-                    "{n} {} automatique{}. Rouge : canton occupé · jaune : le suivant est rouge.",
+                    "{n} {} automatique{}. Rouge : un train avant le signal suivant · jaune : le signal suivant est rouge.",
                     if n > 1 { "signaux" } else { "signal" },
                     plural(n)
                 )
@@ -306,6 +353,7 @@ impl RailApp {
         }
         if self.layout.signals.iter().any(|s| s.closed) && ui.small_button("Ouvrir tous les signaux").clicked() {
             self.layout.signals.iter_mut().for_each(|s| s.closed = false);
+            self.rev += 1;
         }
 
         // ---- turnouts
@@ -401,6 +449,7 @@ impl RailApp {
             Tool::PlaceTrain => match self.place_next_train(net, w) {
                 Ok(id) => {
                     self.selected_train = Some(id);
+                    self.rev += 1;
                     self.tool = Tool::Drive;
                     self.notify("Train posé — réglez sa vitesse à gauche, puis ▶ Démarrer", ToastKind::Success);
                 }
@@ -425,6 +474,7 @@ impl RailApp {
                     let s = &mut self.layout.signals[i];
                     s.closed = !s.closed;
                     let msg = if s.closed { "Signal fermé (arrêt imposé)" } else { "Signal rendu automatique" };
+                    self.rev += 1;
                     self.notify(msg, ToastKind::Info);
                 } else if let Some(id) = turnout_under.filter(|id| net.nodes[id].bridge) {
                     self.click_table(net, id, w, now);
@@ -551,6 +601,7 @@ impl RailApp {
                 }
             }
         }
+        self.draw_glow(&painter, &net);
         self.draw_power(&painter, &net);
         self.draw_control_marks(&painter, &net, hover);
         // trains
@@ -664,7 +715,6 @@ impl RailApp {
                 pal.text_weak,
             );
         }
-        self.draw_toast(&painter, resp.rect, now);
     }
 
     pub(super) fn draw_signal(

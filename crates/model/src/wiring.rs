@@ -213,12 +213,18 @@ pub fn supply(layout: &Layout, w: &Wiring, power: &Power, sim: &Sim) -> Diagram 
             (500.0, y + 80.0),
             11.0,
             0.0,
-            format!("{:.1} m · {} raccordement(s)", z.length / 1000.0, z.feeds.len()).replace('.', ","),
+            format!(
+                "{:.1} m · {} raccordement{}",
+                z.length / 1000.0,
+                z.feeds.len(),
+                if z.feeds.len() > 1 { "s" } else { "" }
+            )
+            .replace('.', ","),
         );
     }
     if !w.cuts.is_empty() {
         d.notes.push(format!(
-            "Entre deux circuits, isolez les deux rails : {} joint(s) à préparer, marqués d'un double trait sur le plan.",
+            "Entre deux circuits, isolez les deux rails. Joints à préparer : {}, marqués d'un double trait sur le plan.",
             w.cuts.len()
         ));
     }

@@ -182,6 +182,7 @@ impl RailApp {
             return;
         }
         let net = self.network().clone();
+        self.elec.glow.clear();
         self.power_panel(ui, &net);
 
         // ---- blocks
@@ -204,7 +205,7 @@ impl RailApp {
                 let mut name = b.name.clone();
                 if ui.add(egui::TextEdit::singleline(&mut name).desired_width(96.0)).changed() {
                     let id = b.id;
-                    self.edit(|l| {
+                    self.edit_field(ui.ctx(), format!("block {id}"), |l| {
                         if let Some(x) = l.control.block_mut(id) {
                             x.name = name;
                         }
@@ -273,7 +274,7 @@ impl RailApp {
                 let mut name = s.name.clone();
                 if ui.add(egui::TextEdit::singleline(&mut name).desired_width(96.0)).changed() {
                     let id = s.id;
-                    self.edit(|l| {
+                    self.edit_field(ui.ctx(), format!("sensor {id}"), |l| {
                         if let Some(x) = l.control.sensors.iter_mut().find(|x| x.id == id) {
                             x.name = name;
                         }
@@ -325,11 +326,14 @@ impl RailApp {
         let dups = self.layout.control.duplicate_addresses();
         for (id, _) in &turnouts {
             let pos = self.sim.position(*id);
-            ui.horizontal(|ui| {
+            let row = ui.horizontal(|ui| {
                 ui.label(RichText::new(if pos == 0 { "direct" } else { "dévié" }).small().color(pal.text_weak))
                     .on_hover_text("Position actuelle");
                 self.motor_row(ui, *id, &dups);
             });
+            if ui.rect_contains_pointer(row.response.rect) {
+                self.elec.glow = vec![*id];
+            }
         }
         let missing = turnouts.iter().filter(|(id, _)| self.layout.control.motor(*id).is_none()).count();
         if missing > 0 && ui.small_button("Numéroter les aiguillages sans adresse").clicked() {
@@ -361,7 +365,7 @@ impl RailApp {
             .add(crate::library::num(&mut address).range(1..=2048).prefix("adr. "))
             .on_hover_text("Adresse numérique (DCC) du moteur");
         if r.changed() || a.changed() {
-            self.edit(|l| {
+            self.edit_field(ui.ctx(), format!("motor {id}"), |l| {
                 let x = l.control.motor_mut(id);
                 x.name = name;
                 x.address = address;

@@ -56,6 +56,57 @@ impl RailApp {
         let Some(id) = part else { return };
         let Some(p) = self.layout.part(id) else { return };
         let structure = p.structure;
+        self.parallel_menu(ui, id);
+        if ui.button("Redresser").on_hover_text("Aligne la voie sur les bords de la table").clicked() {
+            self.straighten_selection(id);
+            ui.close();
+        }
+        if ui.button("Retourner (miroir)").on_hover_text("Échange gauche et droite, aiguillages compris").clicked() {
+            self.mirror_selection();
+            ui.close();
+        }
+        ui.menu_button("La voie passe…", |ui| {
+            for s in [Structure::Ground, Structure::Tunnel, Structure::Bridge] {
+                if ui.selectable_label(structure == s, s.label_fr()).clicked() {
+                    let ids = self.selection.clone();
+                    self.edit(|l| l.set_structure(&ids, s));
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    /// The same tools as buttons, in the panel of the selection.
+    pub(super) fn shaping_buttons(&mut self, ui: &mut Ui, id: PartId) {
+        if !egui::Popup::is_any_open(ui.ctx()) {
+            self.parallel_preview = None;
+        }
+        let Some(structure) = self.layout.part(id).map(|p| p.structure) else { return };
+        ui.add_space(4.0);
+        ui.label(RichText::new("La voie passe").small().color(self.pal.text_weak));
+        ui.horizontal_wrapped(|ui| {
+            for s in [Structure::Ground, Structure::Tunnel, Structure::Bridge] {
+                if ui.add(egui::Button::selectable(structure == s, s.label_fr())).clicked() && structure != s {
+                    let ids = self.selection.clone();
+                    self.edit(|l| l.set_structure(&ids, s));
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if self.selection.len() == 1 {
+                self.parallel_menu(ui, id);
+            }
+            if ui.button("Redresser").on_hover_text("Aligne la voie sur les bords de la table").clicked() {
+                self.straighten_selection(id);
+            }
+            if ui.button("Miroir").on_hover_text("Échange gauche et droite, aiguillages compris").clicked() {
+                self.mirror_selection();
+            }
+        });
+    }
+
+    fn parallel_menu(&mut self, ui: &mut Ui, id: PartId) {
+        let Some(p) = self.layout.part(id) else { return };
         let gauge = catalog::gauge_mm(&self.layout.def_of(p).scale);
         if self.layout.def_of(p).ends.len() == 2 {
             ui.menu_button("Voie parallèle", |ui| {
@@ -80,23 +131,6 @@ impl RailApp {
                 }
             });
         }
-        if ui.button("Redresser").on_hover_text("Aligne la voie sur les bords de la table").clicked() {
-            self.straighten_selection(id);
-            ui.close();
-        }
-        if ui.button("Retourner (miroir)").on_hover_text("Échange gauche et droite, aiguillages compris").clicked() {
-            self.mirror_selection();
-            ui.close();
-        }
-        ui.menu_button("La voie passe…", |ui| {
-            for s in [Structure::Ground, Structure::Tunnel, Structure::Bridge] {
-                if ui.selectable_label(structure == s, s.label_fr()).clicked() {
-                    let ids = self.selection.clone();
-                    self.edit(|l| l.set_structure(&ids, s));
-                    ui.close();
-                }
-            }
-        });
     }
 
     pub(super) fn lay_parallel(&mut self, id: PartId, distance: f64) {
@@ -127,7 +161,10 @@ impl RailApp {
         let cat = self.catalog_parts();
         let failed = self.edit(|l| shaping::mirror(l, &ids, &cat));
         if failed > 0 {
-            self.notify(format!("{failed} pièce(s) sans équivalent symétrique, laissée(s) en place"), ToastKind::Info);
+            self.notify(
+                format!("{failed} pièce{0} sans équivalent symétrique, laissée{0} en place", super::plural(failed)),
+                ToastKind::Info,
+            );
         }
     }
 
@@ -141,12 +178,10 @@ impl RailApp {
                 None
             } else {
                 let gauge = catalog::gauge_mm(&self.current_scale());
-                Some(Helix {
-                    radius: (gauge * 26.5 / 10.0).round() * 10.0,
-                    turns: 2.25,
-                    rise: (model::elevation::default_clearance(gauge) + DECK).ceil(),
-                    left: true,
-                })
+                let rise = (model::elevation::default_clearance(gauge) + DECK).ceil();
+                // wide enough for the slope this layout accepts
+                let gentle = rise * 100.0 / (std::f64::consts::TAU * self.layout.relief.max_grade.max(0.5));
+                Some(Helix { radius: (gentle.max(gauge * 26.5) / 10.0).ceil() * 10.0, turns: 2.25, rise, left: true })
             };
         }
     }

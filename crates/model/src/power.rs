@@ -555,7 +555,14 @@ pub fn advice(layout: &Layout, w: &Wiring, net: &Network, sim: &Sim) -> Vec<Advi
             .filter(|(id, n)| n.positions > 1 && !n.bridge && layout.control.motor(**id).is_none())
             .count();
         if bare > 0 {
-            add(false, format!("{bare} aiguillage(s) sans adresse : la centrale ne peut pas les commander."));
+            add(
+                false,
+                if bare == 1 {
+                    "Un aiguillage sans adresse : la centrale ne peut pas le commander.".into()
+                } else {
+                    format!("{bare} aiguillages sans adresse : la centrale ne peut pas les commander.")
+                },
+            );
         }
         if !layout.control.duplicate_addresses().is_empty() {
             add(false, "Des aiguillages ont la même adresse : ils basculeront ensemble.".into());

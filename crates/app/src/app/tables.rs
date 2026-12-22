@@ -203,7 +203,7 @@ impl RailApp {
             self.table_form.open = None;
             self.place_part(def);
             self.notify(
-                "Posée — en mode Exploitation, cliquez une voie de la fosse pour y tourner le pont",
+                "C'est posé — en mode Exploiter, cliquez une voie de la fosse pour y amener le pont",
                 ToastKind::Success,
             );
         }

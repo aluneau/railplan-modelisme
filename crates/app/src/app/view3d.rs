@@ -97,6 +97,10 @@ impl View3d {
         Shot { eye, at: self.target, fov: 0.7, near: (self.dist * 0.02).max(3.0), far: self.dist + 30_000.0 }
     }
 
+    pub fn in_cab(&self) -> bool {
+        self.view == View::Cab
+    }
+
     pub fn zoom(&mut self, k: f64) {
         self.dist = (self.dist / k).clamp(80.0, 40_000.0);
         self.moved = true;
@@ -196,6 +200,9 @@ impl RailApp {
             self.table_ui.edit = false;
             self.helix_form = None;
             self.height_edit = None;
+            if self.tool == Tool::Sensors {
+                self.tool = Tool::Drive;
+            }
             self.set_decor_tool(decor_mode::DecorTool::Select);
             if !self.view3d.moved {
                 self.fit_3d();
@@ -210,6 +217,8 @@ impl RailApp {
         let drawing = self.flex_tool
             || self.table_editing()
             || self.helix_form.is_some()
+            // sensors are only drawn on the plan
+            || (self.mode == Mode::Operate && self.tool == Tool::Sensors)
             || (self.mode == Mode::Decor && self.decor_tool != decor_mode::DecorTool::Select);
         if self.view3d.on && drawing {
             self.view3d.on = false;
@@ -838,7 +847,6 @@ impl RailApp {
         let front = ui.painter_at(rect);
         self.labels_3d(&front, &net, &elev, &shot, rect, now);
         self.pointer_3d(&resp, &front, &shot);
-        self.draw_toast(&front, rect, now);
     }
 
     fn signal_under(&self, elev: &Elevations, shot: &Shot, rect: Rect, at: Pos2) -> Option<Vec2> {
