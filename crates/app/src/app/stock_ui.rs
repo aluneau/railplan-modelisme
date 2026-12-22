@@ -77,7 +77,7 @@ impl RailApp {
                 if ui.add(egui::Button::selectable(placing, "＋ Ajouter un train de")).clicked() {
                     self.toggle_place_train();
                 }
-                ui.add(egui::DragValue::new(&mut self.new_train_cars).range(0..=12).suffix(" voitures"))
+                ui.add(crate::library::num(&mut self.new_train_cars).range(0..=12).suffix(" voitures"))
                     .on_hover_text("Nombre de voitures ou wagons");
             });
             return;
@@ -344,7 +344,7 @@ impl RailApp {
             ui.add(egui::TextEdit::singleline(&mut it.article).hint_text("n° d'article").desired_width(180.0));
             ui.label("Longueur");
             ui.add(
-                egui::DragValue::new(&mut it.length)
+                crate::library::num(&mut it.length)
                     .range(10.0..=1000.0)
                     .speed(0.5)
                     .custom_formatter(|v, _| fr(v, 1))
@@ -357,7 +357,7 @@ impl RailApp {
             let mut price = it.price.unwrap_or(0.0);
             if ui
                 .add(
-                    egui::DragValue::new(&mut price)
+                    crate::library::num(&mut price)
                         .range(0.0..=100_000.0)
                         .speed(1.0)
                         .custom_formatter(|v, _| if v == 0.0 { "—".into() } else { fr(v, 2) })

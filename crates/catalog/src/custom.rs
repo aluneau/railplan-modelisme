@@ -302,6 +302,7 @@ impl Design {
             .map(|(name, segments)| Route { name: name.to_owned(), segments: segments.to_vec() })
             .collect();
         Ok(PartDef {
+            mover: None,
             id: self.id(),
             scale: self.scale.clone(),
             system: self.system_or_default(),

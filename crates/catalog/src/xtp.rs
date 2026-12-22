@@ -218,7 +218,19 @@ fn parse_turnout(header: &str, body: &[&str], category: &str) -> Result<PartDef,
     let kind = crate::classify(ends.len(), &segments);
 
     let id = if article.is_empty() { format!("{system}/{description}") } else { format!("{system}/{article}") };
-    Ok(PartDef { id, scale, system, description, article, category: category.to_owned(), kind, segments, routes, ends })
+    Ok(PartDef {
+        id,
+        scale,
+        system,
+        description,
+        article,
+        category: category.to_owned(),
+        kind,
+        segments,
+        routes,
+        ends,
+        mover: None,
+    })
 }
 
 fn dedupe_ids(parts: &mut [PartDef]) {

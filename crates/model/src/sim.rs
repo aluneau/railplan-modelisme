@@ -254,6 +254,19 @@ impl Train {
     }
 }
 
+/// A turn of a turntable or a slide of a traverser.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BridgeMove {
+    pub part: PartId,
+    /// Bridge positions (routes) before and after.
+    pub from: usize,
+    pub to: usize,
+    /// Rigid motion of the bridge, in the part's local frame.
+    pub motion: geom::Pose,
+    /// Trains carried round on the bridge.
+    pub carried: usize,
+}
+
 const COLORS: [[u8; 3]; 6] =
     [[200, 40, 40], [37, 99, 235], [22, 140, 80], [230, 140, 20], [130, 60, 190], [40, 40, 48]];
 const NAMES: [&str; 6] = ["Rouge", "Bleu", "Vert", "Orange", "Violet", "Noir"];
@@ -294,12 +307,69 @@ impl Sim {
         if n < 2 {
             return Err("cette pièce n'est pas un aiguillage");
         }
+        if net.nodes[&part].bridge {
+            let next = (self.position(part) + 1) % n;
+            return self.move_bridge(net, part, next, false).map(|m| m.to);
+        }
         if self.trains.iter().any(|t| t.parts().any(|p| p == part)) {
             return Err("un train est sur l'aiguillage");
         }
         let next = (self.position(part) + 1) % n;
         self.positions.insert(part, next);
         Ok(next)
+    }
+
+    /// Turn a turntable (or slide a traverser) to bridge position `to`, with a
+    /// half turn added when `half_turn`. A train standing wholly on the bridge
+    /// goes round with it; a train half on it makes the move refused.
+    pub fn move_bridge(
+        &mut self,
+        net: &Network,
+        part: PartId,
+        to: usize,
+        half_turn: bool,
+    ) -> Result<BridgeMove, &'static str> {
+        let node = net.nodes.get(&part).ok_or("pièce introuvable")?;
+        let mover = node.def.mover.as_ref().ok_or("cette pièce n'a pas de pont mobile")?;
+        if to >= node.positions {
+            return Err("position inconnue");
+        }
+        let from = self.position(part);
+        let track = |route: usize| node.def.segments[node.paths[route].segs[0].0];
+        let half_turn = half_turn && matches!(mover, catalog::Mover::Turntable { .. });
+        let motion = mover.motion(&track(from), &track(to), half_turn);
+        let on: Vec<usize> = (0..self.trains.len()).filter(|&i| self.trains[i].parts().any(|p| p == part)).collect();
+        if on.iter().any(|&i| self.trains[i].trail.len() > 1) {
+            return Err("un train est à cheval sur le pont : avancez-le ou reculez-le d'abord");
+        }
+        // direction of travel along a path, local frame
+        let along = |pi: usize| {
+            let (si, rev) = node.paths[pi].segs[0];
+            let s = &node.def.segments[si];
+            let d = (s.end_point() - s.start_point()).normalized();
+            if rev { -d } else { d }
+        };
+        for &i in &on {
+            let t = &mut self.trains[i];
+            let st = t.trail[0];
+            let dir = if st.forward { along(st.path) } else { -along(st.path) };
+            let turned = dir.rotate(motion.heading);
+            // the train keeps its place on the bridge: same distance from the end it faces away from
+            t.trail[0] = Step { part, path: to, forward: turned.dot(along(to)) > 0.0 };
+        }
+        self.positions.insert(part, to);
+        Ok(BridgeMove { part, from, to, motion, carried: on.len() })
+    }
+
+    /// Turn a turntable / slide a traverser to line its bridge up with exit `end`.
+    /// When it already is and a train stands on it, a turntable makes a half turn
+    /// (to turn a locomotive round).
+    pub fn bridge_to_exit(&mut self, net: &Network, part: PartId, end: usize) -> Result<BridgeMove, &'static str> {
+        let node = net.nodes.get(&part).ok_or("pièce introuvable")?;
+        let route = node.paths.iter().find(|p| p.has_end(end)).ok_or("sortie inconnue")?.route;
+        let again = route == self.position(part);
+        let carrying = self.trains.iter().any(|t| t.trail.len() == 1 && t.trail[0].part == part);
+        self.move_bridge(net, part, route, again && carrying)
     }
 
     /// Put a train with a locomotive and `cars` cars on the track nearest `at`,

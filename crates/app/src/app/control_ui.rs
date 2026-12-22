@@ -311,7 +311,7 @@ impl RailApp {
         let mut turnouts: Vec<(PartId, Vec2)> = net
             .nodes
             .iter()
-            .filter(|(_, n)| n.positions > 1)
+            .filter(|(_, n)| n.positions > 1 && !n.bridge)
             .filter_map(|(&id, _)| Some((id, self.layout.part_bounds(self.layout.part(id)?).center())))
             .collect();
         if turnouts.is_empty() {
@@ -357,7 +357,7 @@ impl RailApp {
         let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("Aiguillage").desired_width(84.0));
         let mut address = m.address;
         let a = ui
-            .add(egui::DragValue::new(&mut address).range(1..=2048).prefix("adr. "))
+            .add(crate::library::num(&mut address).range(1..=2048).prefix("adr. "))
             .on_hover_text("Adresse numérique (DCC) du moteur");
         if r.changed() || a.changed() {
             self.edit(|l| {
@@ -377,7 +377,8 @@ impl RailApp {
     /// Build-mode inspector: the motor of the selected turnout.
     pub(super) fn motor_inspector(&mut self, ui: &mut Ui, id: PartId) {
         let Some(p) = self.layout.part(id) else { return };
-        if self.layout.def_of(p).routes.len() < 2 {
+        let def = self.layout.def_of(p);
+        if def.routes.len() < 2 || def.mover.is_some() {
             return;
         }
         Self::section(ui, &self.pal.clone(), "Moteur d'aiguillage");

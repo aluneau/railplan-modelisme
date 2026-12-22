@@ -200,7 +200,7 @@ fn track_samples(layout: &Layout) -> Vec<Vec2> {
     let mut out = Vec::new();
     for part in &layout.parts {
         let half = catalog::gauge_mm(&layout.def_of(part).scale) * 1.25;
-        for s in layout.world_segments(part) {
+        for s in layout.world_track(part).into_iter().chain(layout.world_outline(part)) {
             let n = (s.length() / 5.0).ceil().max(1.0) as usize;
             for k in 0..=n {
                 let (p, t) = s.point_and_tangent_at(s.length() * k as f64 / n as f64);
@@ -271,11 +271,22 @@ fn draw_plan(
     }
     let tol = 0.2 / scale.max(1e-3);
     let pts = |s: &Segment| -> Vec<Vec2> { s.points(tol).into_iter().map(to_page).collect() };
+    // turntable and traverser pits
+    for part in &layout.parts {
+        let outline = layout.world_outline(part);
+        if outline.is_empty() {
+            continue;
+        }
+        let ring: Vec<Vec2> = outline.iter().flat_map(&pts).collect();
+        page.fill_gray(0.8);
+        page.stroke_gray(0.15, (0.35 * scale).max(0.12));
+        page.polygon(&ring);
+    }
     for part in &layout.parts {
         let gauge = catalog::gauge_mm(&layout.def_of(part).scale);
         page.stroke_gray(0.88, gauge * 2.45 * scale);
         page.ops.push_str("0 J\n");
-        for s in layout.world_segments(part) {
+        for s in layout.world_track(part) {
             page.polyline(&pts(&s));
         }
         page.ops.push_str("1 J\n");
@@ -283,7 +294,7 @@ fn draw_plan(
     page.stroke_gray(0.15, (0.35 * scale).max(0.12));
     for part in &layout.parts {
         let gauge = catalog::gauge_mm(&layout.def_of(part).scale);
-        for s in layout.world_segments(part) {
+        for s in layout.world_track(part) {
             if scale >= 0.5 {
                 page.polyline(&pts(&s.offset(gauge / 2.0)));
                 page.polyline(&pts(&s.offset(-gauge / 2.0)));

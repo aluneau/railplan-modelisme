@@ -5,8 +5,11 @@
 //! app renders track itself from the centreline geometry.
 
 pub mod custom;
+mod mover;
 mod xtp;
 pub mod xtp_write;
+
+pub use mover::{BridgePosition, Mover, TRAVERSER_SYSTEM, TURNTABLE_PRESETS, TURNTABLE_SYSTEM, partial_motion};
 
 pub use xtp::{MM_PER_INCH, ParseError, parse_xtp, segment_from_tokens, tokenize, xtc_angle_to_rad};
 
@@ -67,11 +70,19 @@ pub struct PartDef {
     pub routes: Vec<Route>,
     /// Connection points, headings pointing outward.
     pub ends: Vec<Pose>,
+    /// Turntable or traverser: the pit, its bridge positions are the routes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mover: Option<Mover>,
 }
 
 impl PartDef {
     pub fn bounds(&self) -> Bounds {
-        self.segments.iter().fold(Bounds::EMPTY, |b, s| b.union(s.bounds()))
+        self.segments.iter().chain(&self.outline()).fold(Bounds::EMPTY, |b, s| b.union(s.bounds()))
+    }
+
+    /// Drawing-only outline (the pit of a turntable or traverser), local frame.
+    pub fn outline(&self) -> Vec<Segment> {
+        self.mover.as_ref().map_or_else(Vec::new, |m| m.outline(gauge_mm(&self.scale)))
     }
 
     /// Track length of the longest route (mm).

@@ -38,6 +38,9 @@ impl PathDef {
 
 /// Every path through a part definition.
 pub fn paths_of(def: &PartDef) -> Vec<PathDef> {
+    if def.mover.is_some() {
+        return bridge_paths(def);
+    }
     let mut out: Vec<PathDef> = Vec::new();
     let near = |a: Vec2, b: Vec2| a.distance(b) < CHAIN_TOL;
     for (ri, route) in def.routes.iter().enumerate() {
@@ -87,6 +90,24 @@ pub fn paths_of(def: &PartDef) -> Vec<PathDef> {
     out
 }
 
+/// Turntable / traverser: one path per bridge position (path index = route index),
+/// across the whole bridge. With an exit at one end only, the path stops at the other.
+fn bridge_paths(def: &PartDef) -> Vec<PathDef> {
+    let Some(m) = &def.mover else { return Vec::new() };
+    m.positions()
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let length = p.track.length();
+            match (p.at_start, p.at_end) {
+                (Some(a), b) => PathDef { from: a, to: b, segs: vec![(i, false)], length, route: i },
+                (None, Some(b)) => PathDef { from: b, to: None, segs: vec![(i, true)], length, route: i },
+                (None, None) => PathDef { from: 0, to: None, segs: vec![(i, false)], length, route: i },
+            }
+        })
+        .collect()
+}
+
 fn same_segments(a: &[(usize, bool)], b: &[(usize, bool)]) -> bool {
     let mut x: Vec<usize> = a.iter().map(|s| s.0).collect();
     let mut y: Vec<usize> = b.iter().map(|s| s.0).collect();
@@ -103,6 +124,8 @@ pub struct Node {
     pub paths: Arc<Vec<PathDef>>,
     /// Number of turnout positions (routes); > 1 means it can be thrown.
     pub positions: usize,
+    /// Turntable or traverser: trains only get on along the bridge's position.
+    pub bridge: bool,
     pub gauge: f64,
 }
 
@@ -157,7 +180,8 @@ impl Network {
             let paths = cache.entry(p.def.as_str()).or_insert_with(|| Arc::new(paths_of(&def))).clone();
             let positions = def.routes.len();
             let gauge = catalog::gauge_mm(&def.scale);
-            nodes.insert(p.id, Node { transform: p.transform, def, paths, positions, gauge });
+            let bridge = def.mover.is_some();
+            nodes.insert(p.id, Node { transform: p.transform, def, paths, positions, gauge, bridge });
         }
         let mut links = HashMap::new();
         for (a, b, _) in &analysis.joints {
@@ -209,6 +233,11 @@ impl Network {
         let first = *candidates.peek()?;
         let want = positions(into.part);
         let all: Vec<(usize, &PathDef)> = candidates.collect();
+        if node.bridge {
+            // the bridge is lined up with this exit, or the track ends at the pit
+            let (pi, p) = all.iter().copied().find(|(_, p)| p.route == want)?;
+            return Some((Step { part: into.part, path: pi, forward: p.from == into.end }, None));
+        }
         let (pi, p) = all.iter().copied().find(|(_, p)| p.route == want).unwrap_or(first);
         let forward = p.from == into.end;
         let thrown = (node.positions > 1 && p.route != want).then_some(p.route);

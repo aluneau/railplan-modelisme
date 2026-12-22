@@ -58,7 +58,7 @@ impl RailApp {
                 let mut gap = self.parallel_gap.unwrap_or_else(|| shaping::track_spacing(gauge));
                 ui.horizontal(|ui| {
                     ui.label("Entraxe");
-                    let field = egui::DragValue::new(&mut gap).range(gauge..=500.0).speed(0.5).suffix(" mm");
+                    let field = crate::library::num(&mut gap).range(gauge..=500.0).speed(0.5).suffix(" mm");
                     if ui.add(field).changed() {
                         self.parallel_gap = Some(gap);
                     }
@@ -157,7 +157,7 @@ impl RailApp {
             let length = |ui: &mut Ui, name: &str, v: &mut f64, min: f64, max: f64| {
                 ui.label(name);
                 let mut c = *v / 10.0;
-                if ui.add(egui::DragValue::new(&mut c).range(min..=max).speed(0.1).suffix(" cm")).changed() {
+                if ui.add(crate::library::num(&mut c).range(min..=max).speed(0.1).suffix(" cm")).changed() {
                     *v = c * 10.0;
                 }
                 ui.end_row();
@@ -165,7 +165,7 @@ impl RailApp {
             length(ui, "Rayon", &mut h.radius, 5.0, 300.0);
             length(ui, "Montée par tour", &mut h.rise, 0.5, 50.0);
             ui.label("Tours");
-            ui.add(egui::DragValue::new(&mut h.turns).range(0.25..=20.0).speed(0.05));
+            ui.add(crate::library::num(&mut h.turns).range(0.25..=20.0).speed(0.05));
             ui.end_row();
             ui.label("Sens");
             ui.horizontal(|ui| {

@@ -77,10 +77,14 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
     let mut beds = String::new();
     let mut rails = String::new();
     let mut labels = String::new();
+    let mut pits = String::new();
     for part in &layout.parts {
         let def = layout.def_of(part);
         let gauge = catalog::gauge_mm(&def.scale);
-        for seg in layout.world_segments(part) {
+        for seg in layout.world_outline(part) {
+            let _ = write!(pits, "{}", path(&seg));
+        }
+        for seg in layout.world_track(part) {
             let _ = writeln!(beds, r#"<path d="{}" stroke-width="{:.1}"/>"#, path(&seg), gauge * 2.45);
             for side in [gauge / 2.0, -gauge / 2.0] {
                 let _ = writeln!(rails, r#"<path d="{}"/>"#, path(&seg.offset(side)));
@@ -90,6 +94,10 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
             let (lx, ly) = p(seg.point_at(seg.length() / 2.0));
             let _ = writeln!(labels, r#"<text x="{lx:.1}" y="{ly:.1}">{}</text>"#, esc(&def.article));
         }
+    }
+    if !pits.is_empty() {
+        // turntable and traverser pits
+        let _ = writeln!(s, r##"<path d="{pits}" fill="#d8d4cc" stroke="#4a5058" stroke-width="1.2"/>"##);
     }
     let _ = writeln!(s, r##"<g fill="none" stroke="#c8c2b8" stroke-linecap="butt">{beds}</g>"##);
     let _ = writeln!(s, r##"<g fill="none" stroke="#4a5058" stroke-width="0.8">{rails}</g>"##);

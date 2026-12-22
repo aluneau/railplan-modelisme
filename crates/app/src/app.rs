@@ -168,6 +168,9 @@ pub struct RailApp {
 
     // table editing
     table_ui: table_edit::TableUi,
+    // turntables and traversers
+    table_form: tables::TableForm,
+    bridge_anim: Vec<(PartId, model::sim::BridgeMove, f64)>,
 }
 
 impl RailApp {
@@ -245,6 +248,8 @@ impl RailApp {
             designer: part_designer::PartDesigner::new(),
 
             table_ui: Default::default(),
+            table_form: tables::TableForm::default(),
+            bridge_anim: Vec::new(),
         };
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
@@ -298,6 +303,10 @@ impl RailApp {
                 "stock" => self.demo_stock(),
                 "stockwin" => self.stock.open = true,
                 "control" => self.demo_control(),
+                "turntable" => self.demo_turntable(false),
+                "turntable-run" => self.demo_turntable(true),
+                "turntable-form" => self.table_form.open = Some(tables::TableKind::Turntable),
+                "traverser-form" => self.table_form.open = Some(tables::TableKind::Traverser),
                 "decor" => {
                     use model::decor::{Preset, Shape};
                     let l = &mut self.layout;
@@ -1136,6 +1145,7 @@ impl RailApp {
             self.helix_button(ui);
         });
         self.helix_panel(ui);
+        self.table_tools(ui);
         if self.flex_tool {
             ui.label(
                 RichText::new(if self.flex_from.is_none() {
@@ -1242,7 +1252,8 @@ impl RailApp {
                 }
             }
         });
-        self.hovered_card = hovered;
+        // the turntable / traverser form shows its part at the active end while open
+        self.hovered_card = hovered.or_else(|| self.table_preview());
         if let Some(p) = clicked {
             self.place_part(p);
         }
@@ -2025,5 +2036,6 @@ mod shaping_tools;
 mod table_edit;
 
 mod stock_ui;
+mod tables;
 #[cfg(test)]
 mod ui_tests;

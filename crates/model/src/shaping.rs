@@ -88,6 +88,9 @@ pub fn add_helix(layout: &mut Layout, scale: &str, h: &Helix, from: Pose, from_e
 pub fn parallel(layout: &Layout, part: PartId, distance: f64) -> Option<(Vec<Segment>, Pose, Pose)> {
     let p = layout.part(part)?;
     let def = layout.def_of(p);
+    if def.mover.is_some() {
+        return None; // a bridge is not track to run beside
+    }
     let route = def.routes.first()?;
     let ends = layout.world_ends(p);
     let start = *ends.first()?;

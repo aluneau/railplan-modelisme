@@ -297,7 +297,7 @@ impl RailApp {
                         ui.label(label);
                         let angle = field == Field::Angle;
                         let v = d.design.value_mut(field);
-                        let drag = egui::DragValue::new(v)
+                        let drag = crate::library::num(v)
                             .speed(if angle { 0.1 } else { 0.5 })
                             .range(if angle { 0.1..=180.0 } else { 1.0..=10_000.0 })
                             .custom_formatter(|v, _| short(v))

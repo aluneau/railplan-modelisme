@@ -15,9 +15,12 @@ pub const LAYER_TABLE: &str = "TABLE";
 pub const LAYER_CENTERLINE: &str = "CENTERLINE";
 pub const LAYER_RAILS: &str = "RAILS";
 pub const LAYER_LABELS: &str = "LABELS";
+/// Pits of turntables and traversers.
+pub const LAYER_PITS: &str = "PITS";
 
 /// Layers with their AutoCAD colour index.
-const LAYERS: [(&str, u8); 4] = [(LAYER_TABLE, 8), (LAYER_CENTERLINE, 1), (LAYER_RAILS, 7), (LAYER_LABELS, 3)];
+const LAYERS: [(&str, u8); 5] =
+    [(LAYER_TABLE, 8), (LAYER_CENTERLINE, 1), (LAYER_RAILS, 7), (LAYER_LABELS, 3), (LAYER_PITS, 5)];
 
 /// DXF text, written as `group code` / `value` line pairs.
 struct Dxf(String);
@@ -153,7 +156,10 @@ pub fn export_dxf(layout: &Layout) -> String {
         for p in &layout.parts {
             let def = layout.def_of(p);
             let half_gauge = catalog::gauge_mm(&def.scale) / 2.0;
-            let segments = layout.world_segments(p);
+            let segments = layout.world_track(p);
+            for s in &layout.world_outline(p) {
+                d.segment(LAYER_PITS, s);
+            }
             for s in &segments {
                 d.segment(LAYER_CENTERLINE, s);
             }

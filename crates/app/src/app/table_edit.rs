@@ -495,7 +495,7 @@ impl RailApp {
             let field = |ui: &mut Ui, label: &str, mm: &mut f64, max: f64| {
                 ui.label(label);
                 let mut v = *mm / 10.0;
-                let r = ui.add(egui::DragValue::new(&mut v).range(10.0..=max).suffix(" cm").speed(1.0));
+                let r = ui.add(crate::library::num(&mut v).range(10.0..=max).suffix(" cm").speed(1.0));
                 *mm = if r.changed() { (v * 10.0).round() } else { *mm };
                 r.changed().then_some(r)
             };
@@ -521,7 +521,7 @@ impl RailApp {
                 }
                 if s.kind == ShapeKind::Modules {
                     ui.label("Nombre de modules");
-                    let r = ui.add(egui::DragValue::new(&mut s.count).range(1..=20).speed(0.1));
+                    let r = ui.add(crate::library::num(&mut s.count).range(1..=20).speed(0.1));
                     if r.changed() {
                         resp = Some(r);
                     }
@@ -620,7 +620,7 @@ impl RailApp {
             let cm_field = |ui: &mut Ui, label: &str, mm: &mut f64, range: std::ops::RangeInclusive<f64>| {
                 ui.label(label);
                 let mut v = *mm / 10.0;
-                let r = ui.add(egui::DragValue::new(&mut v).range(range).suffix(" cm").speed(1.0));
+                let r = ui.add(crate::library::num(&mut v).range(range).suffix(" cm").speed(1.0));
                 *mm = if r.changed() { (v * 10.0).round() } else { *mm };
                 r.changed().then_some(r)
             };
@@ -636,7 +636,7 @@ impl RailApp {
             }
             ui.label("Angle");
             let mut deg = b.angle.to_degrees();
-            let r = ui.add(egui::DragValue::new(&mut deg).range(-180.0..=180.0).suffix(" °").speed(1.0));
+            let r = ui.add(crate::library::num(&mut deg).range(-180.0..=180.0).suffix(" °").speed(1.0));
             if r.changed() {
                 b.angle = deg.round().to_radians();
                 resp = Some(r);
@@ -687,14 +687,14 @@ impl RailApp {
         ui.horizontal(|ui| {
             ui.label("Tasseaux");
             let mut h = w.height;
-            let r = ui.add(egui::DragValue::new(&mut h).range(10.0..=300.0).speed(1.0));
+            let r = ui.add(crate::library::num(&mut h).range(10.0..=300.0).speed(1.0));
             if r.changed() {
                 w.height = h.round();
                 resp = Some(r);
             }
             ui.label("×");
             let mut t = w.thickness;
-            let r = ui.add(egui::DragValue::new(&mut t).range(5.0..=100.0).suffix(" mm").speed(1.0));
+            let r = ui.add(crate::library::num(&mut t).range(5.0..=100.0).suffix(" mm").speed(1.0));
             if r.changed() {
                 w.thickness = t.round();
                 resp = Some(r);
@@ -703,7 +703,7 @@ impl RailApp {
         ui.horizontal(|ui| {
             ui.label("Traverses tous les");
             let mut s = w.spacing / 10.0;
-            let r = ui.add(egui::DragValue::new(&mut s).range(10.0..=150.0).suffix(" cm").speed(1.0));
+            let r = ui.add(crate::library::num(&mut s).range(10.0..=150.0).suffix(" cm").speed(1.0));
             if r.changed() {
                 w.spacing = (s * 10.0).round();
                 resp = Some(r);

@@ -377,7 +377,7 @@ impl RailApp {
         let mut width_cm = bg.width / 10.0;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Largeur réelle").small());
-            if ui.add(egui::DragValue::new(&mut width_cm).range(1.0..=5000.0).speed(0.5).suffix(" cm")).changed() {
+            if ui.add(crate::library::num(&mut width_cm).range(1.0..=5000.0).speed(0.5).suffix(" cm")).changed() {
                 bg.width = width_cm * 10.0;
                 changed = true;
             }
@@ -447,14 +447,14 @@ impl RailApp {
                     ui.end_row();
                     ui.label("Hauteur");
                     let mut c = *size / 10.0;
-                    if ui.add(egui::DragValue::new(&mut c).range(0.3..=50.0).speed(0.05).suffix(" cm")).changed() {
+                    if ui.add(crate::library::num(&mut c).range(0.3..=50.0).speed(0.05).suffix(" cm")).changed() {
                         *size = c * 10.0;
                         changed = true;
                     }
                     ui.end_row();
                     ui.label("Angle");
                     let mut deg = angle.to_degrees();
-                    if ui.add(egui::DragValue::new(&mut deg).speed(1.0).suffix("°")).changed() {
+                    if ui.add(crate::library::num(&mut deg).speed(1.0).suffix("°")).changed() {
                         *angle = deg.to_radians();
                         changed = true;
                     }
@@ -467,7 +467,7 @@ impl RailApp {
                     for (name, v) in [("Largeur", w), ("Profondeur", h)] {
                         ui.label(name);
                         let mut c = *v / 10.0;
-                        if ui.add(egui::DragValue::new(&mut c).range(0.5..=2000.0).speed(0.2).suffix(" cm")).changed() {
+                        if ui.add(crate::library::num(&mut c).range(0.5..=2000.0).speed(0.2).suffix(" cm")).changed() {
                             *v = c * 10.0;
                             changed = true;
                         }
@@ -475,7 +475,7 @@ impl RailApp {
                     }
                     ui.label("Angle");
                     let mut deg = angle.to_degrees();
-                    if ui.add(egui::DragValue::new(&mut deg).speed(1.0).suffix("°")).changed() {
+                    if ui.add(crate::library::num(&mut deg).speed(1.0).suffix("°")).changed() {
                         *angle = deg.to_radians();
                         changed = true;
                     }
@@ -487,7 +487,7 @@ impl RailApp {
                     ui.end_row();
                     ui.label("Diamètre");
                     let mut c = *radius / 5.0;
-                    if ui.add(egui::DragValue::new(&mut c).range(0.5..=2000.0).speed(0.2).suffix(" cm")).changed() {
+                    if ui.add(crate::library::num(&mut c).range(0.5..=2000.0).speed(0.2).suffix(" cm")).changed() {
                         *radius = c * 5.0;
                         changed = true;
                     }
@@ -501,7 +501,7 @@ impl RailApp {
                 Shape::Line { width, .. } => {
                     ui.label("Épaisseur");
                     let mut c = *width;
-                    if ui.add(egui::DragValue::new(&mut c).range(0.5..=200.0).speed(0.2).suffix(" mm")).changed() {
+                    if ui.add(crate::library::num(&mut c).range(0.5..=200.0).speed(0.2).suffix(" mm")).changed() {
                         *width = c;
                         changed = true;
                     }
@@ -899,7 +899,7 @@ impl RailApp {
             egui::Frame::popup(ui.style()).fill(pal.card).show(ui, |ui| {
                 ui.label(bold("Distance réelle entre ces deux points"));
                 ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut self.calib_cm).range(0.1..=10_000.0).speed(0.5).suffix(" cm"));
+                    ui.add(crate::library::num(&mut self.calib_cm).range(0.1..=10_000.0).speed(0.5).suffix(" cm"));
                     if ui.button("OK").clicked() {
                         done = Some(self.calib_cm);
                     }

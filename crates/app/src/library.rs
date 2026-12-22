@@ -169,6 +169,27 @@ pub fn fr(v: f64, decimals: usize) -> String {
     format!("{v:.decimals$}").replace('.', ",")
 }
 
+/// A number field that shows a decimal comma, and accepts a comma or a point,
+/// with or without the unit.
+pub fn num<N: egui::emath::Numeric>(v: &mut N) -> egui::DragValue<'_> {
+    egui::DragValue::new(v)
+        .custom_formatter(|v, decimals| egui::emath::format_with_decimals_in_range(v, decimals).replace('.', ","))
+        .custom_parser(parse_num)
+}
+
+fn parse_num(s: &str) -> Option<f64> {
+    let s: String = s
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| match c {
+            ',' => '.',
+            '−' => '-',
+            c => c,
+        })
+        .collect();
+    s.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.').parse().ok()
+}
+
 /// A length in mm shown in cm: "180", or "85,6" when not a whole number.
 pub fn cm(mm: f64) -> String {
     let v = (mm.round() / 10.0 * 10.0).round() / 10.0;
@@ -187,6 +208,16 @@ pub fn cut_text(c: &model::table::CutLine) -> String {
 #[cfg(test)]
 mod fr_tests {
     use super::*;
+
+    #[test]
+    fn typed_numbers_accept_a_comma_and_a_unit() {
+        for (text, v) in
+            [("25,5", 25.5), ("25.5", 25.5), ("25,5 cm", 25.5), ("−3", -3.0), ("1 200 mm", 1200.0), ("7,5°", 7.5)]
+        {
+            assert_eq!(super::parse_num(text), Some(v), "{text}");
+        }
+        assert_eq!(super::parse_num("abc"), None);
+    }
 
     #[test]
     fn french_numbers() {

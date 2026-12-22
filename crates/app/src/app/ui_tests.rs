@@ -1036,3 +1036,60 @@ fn the_plan_stays_in_view_between_the_side_panels() {
     h.run_steps(2);
     assert!(h.state().fitted.is_none());
 }
+
+#[test]
+fn a_turntable_is_built_from_the_form_attached_and_turned() {
+    let mut h = harness();
+    press(&mut h, Key::S);
+    h.get_by_label("↻ Plaque tournante").click();
+    h.run_steps(2);
+    assert_eq!(h.state().table_form.open, Some(tables::TableKind::Turntable));
+    {
+        let f = &mut h.state_mut().table_form;
+        f.exits = 3;
+        f.step = 15.0;
+        f.through = true;
+    }
+    h.run_steps(2);
+    // live preview at the active end
+    let preview = h.state().hovered_card.clone().expect("ghost preview");
+    assert_eq!(preview.ends.len(), 6);
+    assert!(preview.mover.is_some());
+    screenshot(&mut h, "40_turntable_form");
+    h.get_by_label("Ajouter à l'extrémité active").click();
+    h.run_steps(3);
+    let app = h.state_mut();
+    assert_eq!(app.table_form.open, None, "the form closes once placed");
+    let tt = app.layout.parts.iter().find(|p| app.layout.def_of(p).mover.is_some()).unwrap().id;
+    let a = app.analysis().clone();
+    assert_eq!(a.joints.len(), 1, "joined to the straight");
+    assert!(a.gaps.is_empty());
+    assert!(a.bom.iter().any(|b| b.system == catalog::TURNTABLE_SYSTEM && b.count == 1));
+    // building goes on from one of its exits
+    assert_eq!(app.active_end.map(|e| e.part), Some(tt));
+
+    h.get_by_label("▶ Exploiter").click();
+    h.run_steps(3);
+    let net = h.state_mut().network().clone();
+    assert!(net.nodes[&tt].bridge);
+    assert_eq!(h.state().sim.position(tt), 0);
+    // click just inside the pit, by the 15° exit
+    let app = h.state();
+    let p = app.layout.part(tt).unwrap();
+    let exit = app.layout.def_of(p).ends[1];
+    let at = app.cam.to_screen(p.transform.apply(exit.pos - geom::Vec2::from_angle(exit.heading) * 25.0));
+    click_canvas(&mut h, at);
+    let want = net.nodes[&tt].paths.iter().find(|q| q.has_end(1)).unwrap().route;
+    assert_eq!(h.state().sim.position(tt), want);
+    assert!(!h.state().bridge_anim.is_empty(), "the bridge turns, animated");
+    h.run_steps(5);
+    screenshot(&mut h, "41_turntable_turning");
+    // the centre: on to the next position
+    let c = h.state().cam.to_screen(p_center(&h, tt));
+    click_canvas(&mut h, c);
+    assert_eq!(h.state().sim.position(tt), (want + 1) % net.nodes[&tt].positions);
+}
+
+fn p_center(h: &Harness<'_, RailApp>, id: PartId) -> geom::Vec2 {
+    h.state().layout.part(id).unwrap().transform.pos
+}

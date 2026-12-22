@@ -118,7 +118,7 @@ impl RailApp {
         ui.label(RichText::new("Les flèches sur la voie montrent le sens de la montée.").small().color(pal.text_weak));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Pente maximale admise").small());
-            ui.add(egui::DragValue::new(&mut self.layout.relief.max_grade).range(0.5..=8.0).speed(0.1).suffix(" %"))
+            ui.add(crate::library::num(&mut self.layout.relief.max_grade).range(0.5..=8.0).speed(0.1).suffix(" %"))
                 .on_hover_text("Au-delà, la voie est en rouge. 2 à 3 % conviennent à la plupart des trains H0.");
         });
 
@@ -150,7 +150,7 @@ impl RailApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Hauteur libre minimale").small());
             let r = ui
-                .add(egui::DragValue::new(&mut clear_cm).range(2.0..=30.0).speed(0.1).fixed_decimals(1).suffix(" cm"))
+                .add(crate::library::num(&mut clear_cm).range(2.0..=30.0).speed(0.1).fixed_decimals(1).suffix(" cm"))
                 .on_hover_text("D'un rail à l'autre, tablier compris");
             if r.changed() {
                 self.layout.relief.min_clearance = Some(clear_cm * 10.0);
@@ -348,7 +348,7 @@ impl RailApp {
                     ui.label(bold("Hauteur du rail"));
                     ui.horizontal(|ui| {
                         let r = ui.add(
-                            egui::DragValue::new(&mut ed.cm)
+                            crate::library::num(&mut ed.cm)
                                 .range(-30.0..=200.0)
                                 .speed(0.1)
                                 .fixed_decimals(1)

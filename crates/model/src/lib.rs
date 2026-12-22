@@ -213,8 +213,21 @@ impl Layout {
         self.def_of(p).segments.iter().map(|s| s.transformed(&p.transform)).collect()
     }
 
+    /// Track to draw on plans: every segment, except for a turntable or a
+    /// traverser, whose bridge is shown at its first position only.
+    pub fn world_track(&self, p: &PlacedPart) -> Vec<Segment> {
+        let def = self.def_of(p);
+        let n = if def.mover.is_some() { 1 } else { def.segments.len() };
+        def.segments.iter().take(n).map(|s| s.transformed(&p.transform)).collect()
+    }
+
+    /// Drawing-only outline of a part (the pit of a turntable or traverser).
+    pub fn world_outline(&self, p: &PlacedPart) -> Vec<Segment> {
+        self.def_of(p).outline().iter().map(|s| s.transformed(&p.transform)).collect()
+    }
+
     pub fn part_bounds(&self, p: &PlacedPart) -> Bounds {
-        self.world_segments(p).iter().fold(Bounds::EMPTY, |b, s| b.union(s.bounds()))
+        self.world_segments(p).iter().chain(&self.world_outline(p)).fold(Bounds::EMPTY, |b, s| b.union(s.bounds()))
     }
 
     pub fn bounds(&self) -> Bounds {
@@ -227,7 +240,17 @@ impl Layout {
             .iter()
             .filter(|p| self.layer_usable(p.layer))
             .filter_map(|p| {
-                let d = self.world_segments(p).iter().map(|s| s.distance_to(at)).fold(f64::INFINITY, f64::min);
+                let def = self.def_of(p);
+                let inside = def
+                    .mover
+                    .as_ref()
+                    .is_some_and(|m| m.contains(p.transform.inverse_apply(at), catalog::gauge_mm(&def.scale)));
+                // inside a pit counts as on it, a little behind its bridge tracks
+                let d = if inside {
+                    tol * 0.5
+                } else {
+                    self.world_segments(p).iter().map(|s| s.distance_to(at)).fold(f64::INFINITY, f64::min)
+                };
                 (d <= tol).then_some((d, p.id))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -409,5 +432,7 @@ impl Layout {
     }
 }
 
+#[cfg(test)]
+mod mover_tests;
 #[cfg(test)]
 mod tests;

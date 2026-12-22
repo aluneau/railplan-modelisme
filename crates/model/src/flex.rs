@@ -211,6 +211,7 @@ pub fn flex_part(scale: &str, world: &[Segment], start: Pose, end: Pose) -> (Par
         routes: vec![Route { name: "Normal".into(), segments: (0..segments.len()).collect() }],
         segments,
         ends,
+        mover: None,
     };
     (def, place)
 }

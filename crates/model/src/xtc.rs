@@ -7,7 +7,8 @@
 //! their ends. Layout control objects come along: blocks (`BLOCK`), switch
 //! motors (`SWITCHMOTOR`, the address taken from the first number of their
 //! « normal » field or name) and sensors (`SENSOR`, put on the nearest track).
-//! Turntables, structures and drawings are counted and left out.
+//! Turntables become railplan turntables; structures and drawings are counted
+//! and left out.
 
 use crate::network::Network;
 use crate::{Layout, PartId, Table};
@@ -146,6 +147,15 @@ impl Importer {
         let system = fields.next().unwrap_or_default().to_owned();
         let description = fields.next().unwrap_or_default().to_owned();
         let article = fields.next().unwrap_or_default().to_owned();
+        // a traverser written by railplan: rebuilt from its exits
+        if system == catalog::TRAVERSER_SYSTEM
+            && let Some(m) = traverser_from_ends(&ends)
+        {
+            let def = self.intern(m.to_def(&scale));
+            self.layout.add_part(&def, place);
+            self.report.parts += 1;
+            return Some(());
+        }
         let kind = catalog::classify(ends.len(), &segments);
         let id = if article.is_empty() { format!("{system}/{description}") } else { format!("{system}/{article}") };
         let def = self.intern(PartDef {
@@ -159,8 +169,25 @@ impl Importer {
             segments,
             routes,
             ends,
+            mover: None,
         });
         self.layout.add_part(&def, place);
+        self.report.parts += 1;
+        Some(())
+    }
+
+    /// `TURNTABLE index layer 0 0 0 scale visible x y elev radius currentEnd`, then its exits.
+    fn turntable(&mut self, header: &[String], body: &[Vec<String>]) -> Option<()> {
+        let scale = header.get(6)?.clone();
+        let center = mm(num(header, 8)?, num(header, 9)?);
+        let radius = num(header, 11)? * MM_PER_INCH;
+        let exits: Vec<f64> = body.iter().filter_map(|t| endpoint(t)).map(|e| e.heading.to_degrees()).collect();
+        if radius < 1.0 || exits.is_empty() {
+            return None;
+        }
+        let mover = catalog::Mover::Turntable { diameter: 2.0 * radius, exits }.normalized();
+        let def = self.intern(mover.to_def(&scale));
+        self.layout.add_part(&def, Pose::new(center, 0.0));
         self.report.parts += 1;
         Some(())
     }
@@ -181,6 +208,7 @@ impl Importer {
             segments: vec![local],
             routes: vec![Route { name: "Normal".into(), segments: vec![0] }],
             ends,
+            mover: None,
         });
         self.layout.add_part(&def, place);
         self.report.flex += 1;
@@ -204,6 +232,7 @@ impl Importer {
             routes: vec![Route { name: "Normal".into(), segments: (0..segments.len()).collect() }],
             segments,
             ends,
+            mover: None,
         });
         self.layout.add_part(&def, place);
         self.report.flex += 1;
@@ -270,6 +299,25 @@ impl Importer {
         self.flex(&scale, local, desc, PartKind::Curve, place);
         Some(())
     }
+}
+
+/// Traverser exits (local frame): facing left (π) or right (0), on two lines across x.
+fn traverser_from_ends(ends: &[Pose]) -> Option<catalog::Mover> {
+    let (mut left, mut right, mut half) = (Vec::new(), Vec::new(), 0.0f64);
+    for e in ends {
+        if angle_diff(e.heading, PI) < 1e-6 {
+            left.push(e.pos.y);
+        } else if angle_diff(e.heading, 0.0) < 1e-6 {
+            right.push(e.pos.y);
+        } else {
+            return None;
+        }
+        half = half.max(e.pos.x.abs());
+    }
+    let m = catalog::Mover::Traverser { length: 2.0 * half, left, right }.normalized();
+    // only if it really is one: exits back where they were
+    let same = m.exits().len() == ends.len() && m.exits().iter().zip(ends).all(|(a, b)| a.pos.distance(b.pos) < 0.05);
+    same.then_some(m)
 }
 
 /// Import the text of an `.xtc` file.
@@ -371,7 +419,9 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                     }
                 }
             }
-            "TURNTABLE" => *imp.report.skipped.entry("plaques tournantes".into()).or_default() += 1,
+            "TURNTABLE" if imp.turntable(&header, &body).is_none() => {
+                *imp.report.skipped.entry("plaques tournantes illisibles".into()).or_default() += 1;
+            }
             _ => {}
         }
     }
@@ -443,7 +493,9 @@ mod tests {
         let mut inside = false;
         for l in text.lines() {
             if !l.starts_with([' ', '\t']) {
-                inside = ["TURNOUT", "STRAIGHT", "CURVE", "JOINT", "CORNU", "BZRTRK"].iter().any(|k| l.starts_with(k));
+                inside = ["TURNOUT", "STRAIGHT", "CURVE", "JOINT", "CORNU", "BZRTRK", "TURNTABLE"]
+                    .iter()
+                    .any(|k| l.starts_with(k));
             } else if inside && (l.trim_start().starts_with("E ") || l.trim_start().starts_with("E4 ")) {
                 n += 1;
             }
@@ -460,7 +512,10 @@ mod tests {
             let (layout, report) = import_xtc(text);
             assert_eq!(report.skipped.get("pièces illisibles"), None, "{name}");
             let a = layout.analyze();
-            if report.skipped_total() == 0 && report.parts + report.flex > 0 {
+            // (files with turntables used to be skipped here; some have other, older
+            // approximations, and their turntables are checked on their own below)
+            let has_turntable = text.lines().any(|l| l.starts_with("TURNTABLE"));
+            if report.skipped_total() == 0 && report.parts + report.flex > 0 && !has_turntable {
                 // Every joint XTrackCAD recorded is found again: either exact, or reported
                 // as an imperfect joint when the file itself has a gap (XTrackCAD tolerates them).
                 let unexplained = a.open.iter().filter(|(e, _)| !a.gaps.iter().any(|g| g.a == *e || g.b == *e)).count();
@@ -509,9 +564,30 @@ mod tests {
         assert!(report.approximated > 50, "{report:?}");
         let a = layout.analyze();
         let free = a.open.iter().filter(|(e, _)| !a.gaps.iter().any(|g| g.a == *e || g.b == *e)).count();
-        // free in the file, plus tracks that were connected to the (unsupported) turntable
-        let bound = declared_free_ends(&text) + turntable_links(&text);
+        // free in the file (the turntable's tracks are joined to it)
+        let bound = declared_free_ends(&text);
         assert!(free <= bound, "{free} free ends, at most {bound} expected");
+    }
+
+    #[test]
+    fn turntables_are_imported_with_their_tracks_joined() {
+        let mut checked = 0;
+        for (name, text) in fixtures() {
+            let tables = text.lines().filter(|l| l.starts_with("TURNTABLE")).count();
+            if tables == 0 {
+                continue;
+            }
+            let (layout, report) = import_xtc(&text);
+            assert_eq!(report.skipped_total(), 0, "{name}: {report:?}");
+            let ids: Vec<_> = layout.parts.iter().filter(|p| layout.def_of(p).mover.is_some()).map(|p| p.id).collect();
+            assert_eq!(ids.len(), tables, "{name}");
+            let a = layout.analyze();
+            let linked = a.joints.iter().filter(|(x, y, _)| ids.contains(&x.part) || ids.contains(&y.part)).count();
+            let near = a.gaps.iter().filter(|g| ids.contains(&g.a.part) || ids.contains(&g.b.part)).count();
+            assert!(linked + near >= turntable_links(&text) * 9 / 10, "{name}: {linked} + {near} joined");
+            checked += 1;
+        }
+        assert!(checked >= 5, "{checked} files with turntables");
     }
 
     #[test]

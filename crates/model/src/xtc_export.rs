@@ -1,7 +1,8 @@
 //! Export a layout as an XTrackCAD layout file (`.xtc`), the reverse of
 //! [`crate::xtc::import_xtc`].
 //!
-//! Every placed part, flex track included, is written as a `TURNOUT` record:
+//! Turntables are written as `TURNTABLE` records (centre, radius, exits).
+//! Every other placed part, flex track and traversers included, is written as a `TURNOUT` record:
 //! XTrackCAD stores every library piece that way. A record carries the part's
 //! segments in its local frame, its routes (`P`), and its ends in world
 //! coordinates: `T4 <index>` when joined to another record, `E4` when free.
@@ -75,6 +76,33 @@ pub fn export_xtc(layout: &Layout) -> String {
     for p in &layout.parts {
         let def = layout.def_of(p);
         let t = p.transform;
+        let ends = |o: &mut String| {
+            for (i, e) in layout.world_ends(p).into_iter().enumerate() {
+                let at = format!("{} {:.6} {END_TAIL}", point(e.pos), xtc_angle(e.heading));
+                match joined.get(&EndRef { part: p.id, end: i }) {
+                    Some(other) => {
+                        let _ = writeln!(o, "\tT4 {} {at}", index[other]);
+                    }
+                    None => {
+                        let _ = writeln!(o, "\tE4 {at}");
+                    }
+                }
+            }
+        };
+        if let Some(catalog::Mover::Turntable { diameter, .. }) = &def.mover {
+            // TURNTABLE index layer 0 0 0 scale visible x y elev radius currentEnd
+            let _ = writeln!(
+                o,
+                "TURNTABLE {} 0 0 0 0 {} 2 {} 0 {} 0",
+                index[&p.id],
+                def.scale,
+                point(t.pos),
+                inch(diameter / 2.0)
+            );
+            ends(o);
+            let _ = writeln!(o, "\tEND$SEGS");
+            continue;
+        }
         // TURNOUT index layer options position lineType scale visible x y elev angle "title"
         let _ = writeln!(
             o,
@@ -85,17 +113,7 @@ pub fn export_xtc(layout: &Layout) -> String {
             rotation(t.heading),
             title(def)
         );
-        for (i, e) in layout.world_ends(p).into_iter().enumerate() {
-            let at = format!("{} {:.6} {END_TAIL}", point(e.pos), xtc_angle(e.heading));
-            match joined.get(&EndRef { part: p.id, end: i }) {
-                Some(other) => {
-                    let _ = writeln!(o, "\tT4 {} {at}", index[other]);
-                }
-                None => {
-                    let _ = writeln!(o, "\tE4 {at}");
-                }
-            }
-        }
+        ends(o);
         let _ = writeln!(o, "\tD 0.000000 0.000000");
         for r in &def.routes {
             let segs: Vec<String> = r.segments.iter().map(|i| (i + 1).to_string()).collect();
@@ -351,6 +369,28 @@ mod tests {
             segment_line(&right.segments[arc], rev[arc]),
             "C 0 0.000000 14.211787 0.648601 -14.211787 0.000000 24.300000"
         );
+    }
+
+    #[test]
+    fn turntables_and_traversers_survive_a_round_trip() {
+        let cat = trix();
+        let s = Arc::new(cat.parts.iter().find(|p| p.article == "62188").unwrap().clone());
+        let mut l = Layout::default();
+        let tt = Arc::new(catalog::Mover::turntable(314.0, 15.0, 3, true).to_def("HO"));
+        let id = l.add_part(&tt, geom::Pose::new(Vec2::new(400.0, 400.0), 0.0));
+        let target = l.world_end(id, 1).unwrap();
+        l.attach_part(&s, 0, target);
+        let tv = Arc::new(catalog::Mover::traverser(250.0, 60.0, 3, true).to_def("HO"));
+        let id = l.add_part(&tv, geom::Pose::new(Vec2::new(1200.0, 400.0), 0.3));
+        let target = l.world_end(id, 4).unwrap();
+        l.attach_part(&s, 0, target);
+        let text = export_xtc(&l);
+        assert_eq!(text.lines().filter(|l| l.starts_with("TURNTABLE ")).count(), 1);
+        assert!(text.contains("TURNTABLE 1 0 0 0 0 HO 2 15.748031 15.748031 0 6.181102 0"), "{text}");
+        assert_round_trip("tables", &l);
+        let (back, _) = import_xtc(&text);
+        assert_eq!(back.parts.iter().filter(|p| back.def_of(p).mover.is_some()).count(), 2);
+        assert_eq!(back.analyze().joints.len(), 2);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use super::{RailApp, ToastKind, plural};
 use crate::fonts::bold;
-use crate::render::PartLook;
+use crate::render::{self, PartLook};
 use egui::{Align2, Color32, FontId, Pos2, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2 as UVec2};
 use geom::Vec2;
 use model::network::Network;
@@ -279,7 +279,8 @@ impl RailApp {
 
         // ---- turnouts
         super::RailApp::section(ui, &pal, "Aiguillages");
-        let turnouts = net.nodes.values().filter(|n| n.positions > 1).count();
+        let turnouts = net.nodes.values().filter(|n| n.positions > 1 && !n.bridge).count();
+        let bridges = net.nodes.values().filter(|n| n.bridge).count();
         ui.label(
             RichText::new(if turnouts == 0 {
                 "Aucun aiguillage sur ce réseau.".to_owned()
@@ -294,7 +295,19 @@ impl RailApp {
         );
         if turnouts > 0 && ui.button("Tout en voie directe").clicked() {
             let busy: Vec<PartId> = self.sim.trains.iter().flat_map(|t| t.parts().collect::<Vec<_>>()).collect();
-            self.sim.positions.retain(|p, _| busy.contains(p));
+            self.sim.positions.retain(|p, _| busy.contains(p) || net.nodes.get(p).is_some_and(|n| n.bridge));
+        }
+        if bridges > 0 {
+            super::RailApp::section(ui, &pal, "Plaques et ponts");
+            ui.label(
+                RichText::new(
+                    "Cliquez près d'une voie de la fosse pour y amener le pont, ou au milieu pour passer à la suivante. \
+                     Une locomotive entièrement sur le pont tourne avec lui ; cliquez la voie où pointe déjà le pont \
+                     pour lui faire faire demi-tour.",
+                )
+                .small()
+                .color(pal.text_weak),
+            );
         }
     }
 
@@ -401,6 +414,8 @@ impl RailApp {
                         s.closed = !s.closed;
                         let msg = if s.closed { "Signal fermé (arrêt imposé)" } else { "Signal rendu automatique" };
                         self.notify(msg, ToastKind::Info);
+                    } else if let Some(id) = turnout_under.filter(|id| net.nodes[id].bridge) {
+                        self.click_table(&net, id, w, ctx.input(|i| i.time));
                     } else if let Some(id) = turnout_under {
                         match self.sim.throw(&net, id) {
                             Ok(_) => {}
@@ -415,6 +430,10 @@ impl RailApp {
         }
 
         // ---- drawing
+        let now = ctx.input(|i| i.time);
+        if self.bridge_anim_running(now) {
+            ctx.request_repaint();
+        }
         painter.rect_filled(resp.rect, 0.0, pal.canvas);
         self.draw_backdrop(&painter);
         self.draw_decor_under(&painter, &ctx);
@@ -426,12 +445,19 @@ impl RailApp {
             } else {
                 PartLook::NORMAL
             };
-            self.draw_track(&painter, p, &look);
+            let def = self.layout.def_of(p);
+            if def.mover.is_some() {
+                let lag = self.bridge_lag(p.id, now).unwrap_or(geom::Pose::IDENTITY);
+                let route = self.sim.position(p.id);
+                render::draw_mover(&painter, &self.cam, def, &p.transform, &look, &pal, route, lag);
+            } else {
+                self.draw_track(&painter, p, &look);
+            }
         }
         // the way each turnout is set
         let route_w = (self.cam.scale as f32 * 3.0).clamp(1.5, 4.0);
         for (&id, node) in &net.nodes {
-            if node.positions < 2 {
+            if node.positions < 2 || node.bridge {
                 continue;
             }
             let pos = self.sim.position(id);
@@ -486,7 +512,13 @@ impl RailApp {
         for t in &self.sim.trains {
             let selected = self.selected_train == Some(t.id);
             let half = (t.gauge * 1.0) as f32 * self.cam.scale as f32;
+            // a train on a turning bridge goes round with it
+            let on_bridge = (t.trail.len() == 1).then(|| t.trail[0].part).filter(|p| net.nodes[p].bridge);
             for (a, b, k) in t.vehicles(&net) {
+                let (a, b) = match on_bridge {
+                    Some(id) => (self.lagged(id, a, now), self.lagged(id, b, now)),
+                    None => (a, b),
+                };
                 let own = t.consist[k].color.is_some();
                 let color = super::stock_ui::rgb(t.vehicle_color(k));
                 let loco = k == 0;
@@ -549,6 +581,8 @@ impl RailApp {
                     Some("Sélectionner ce train".into())
                 } else if signal_under.is_some() {
                     Some("Fermer / ouvrir ce signal".into())
+                } else if turnout_under.is_some_and(|id| net.nodes[&id].bridge) {
+                    Some("Tourner le pont : vers la voie cliquée, ou à la suivante".into())
                 } else if let Some(id) = turnout_under {
                     Some(match self.layout.control.motor(id) {
                         Some(m) if !m.name.is_empty() => format!("Basculer « {} » (adresse {})", m.name, m.address),
@@ -585,7 +619,6 @@ impl RailApp {
                 pal.text_weak,
             );
         }
-        let now = ctx.input(|i| i.time);
         self.draw_toast(&painter, resp.rect, now);
     }
 
