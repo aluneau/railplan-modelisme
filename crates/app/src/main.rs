@@ -1,4 +1,6 @@
 //! railplan — a friendly model railway track planner.
+// no console behind the window on Windows
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
 mod camera;

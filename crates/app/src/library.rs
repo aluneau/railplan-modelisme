@@ -45,8 +45,8 @@ fn data_dir(name: &str) -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(d) = exe.parent()
     {
-        // cargo has an "examples" folder of its own beside what it builds
-        if name == "params" {
+        // cargo has an "examples" folder of its own beside what it builds; ours says where it comes from
+        if name == "params" || d.join(name).join("README.md").is_file() {
             candidates.push(d.join(name));
         }
         candidates.push(d.join("../Resources").join(name)); // macOS .app bundle

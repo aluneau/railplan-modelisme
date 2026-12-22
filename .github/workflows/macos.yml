@@ -1,4 +1,4 @@
-name: macOS build
+name: Builds
 
 on:
   push:
@@ -79,16 +79,64 @@ jobs:
           # 124: still running when the time was up
           test "$code" = 124 || { echo "::error::the application stopped with $code"; exit 1; }
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # the test files are compared byte for byte
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: tools/bundle-windows.sh
+      - name: The application starts and draws
+        # these machines have no graphics card: Mesa draws instead, in a copy that is not published
+        run: |
+          cp -R dist/railplan try
+          curl -sSfL -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z
+          echo "c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08  mesa.7z" | sha256sum -c
+          7z x -y -omesa mesa.7z > /dev/null
+          cp mesa/x64/*.dll try/
+          mkdir -p pictures/plan pictures/3d pictures/examples
+          export GALLIUM_DRIVER=llvmpipe
+          RAILPLAN_DEMO=english,showcase,film:still:1:pictures/plan timeout 90 try/railplan.exe
+          RAILPLAN_DEMO=french,showcase,semaphores,operate,3d,film:still:1:pictures/3d timeout 90 try/railplan.exe
+          RAILPLAN_DEMO=english,examples,film:still:1:pictures/examples timeout 90 try/railplan.exe
+          ls -l pictures/*/0000.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-pictures
+          path: pictures
+      - uses: actions/upload-artifact@v7
+        with:
+          name: railplan-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
   release:
-    if: github.ref_type == 'tag'
-    needs: [test, app, linux]
+    # a machine that never came must not hold back the others
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.linux.result == 'success' && needs.windows.result == 'success' }}
+    needs: [test, app, linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: railplan-macos
-      - run: gh release create "$GITHUB_REF_NAME" *.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          pattern: railplan-*
+          merge-multiple: true
+      - name: Publish what is not there yet
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          there=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          for f in *.zip; do
+            echo "$there" | grep -qxF "$f" || gh release upload "$GITHUB_REF_NAME" "$f"
+          done
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

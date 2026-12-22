@@ -1,4 +1,4 @@
-//! Use the platform's UI font (SF Pro on macOS, Inter/Noto/DejaVu on Linux)
+//! Use the platform's UI font (SF Pro on macOS, Segoe UI on Windows, Inter/Noto/DejaVu on Linux)
 //! with real bold via variable-font weights, and system symbol fonts as fallback
 //! so arrows, ⌘ ⇧ ⌫ and friends always render.
 
@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 const UI: &[&str] = &[
     "/System/Library/Fonts/SFNS.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
     "/usr/share/fonts/opentype/inter/InterVariable.ttf",
     "/usr/share/fonts/truetype/inter/InterVariable.ttf",
     "/usr/share/fonts/inter/InterVariable.ttf",
@@ -19,12 +20,14 @@ const UI: &[&str] = &[
 
 const MONO: &[&str] = &[
     "/System/Library/Fonts/SFNSMono.ttf",
+    "C:/Windows/Fonts/consola.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
 ];
 
 const SERIF: &[&str] = &[
     "/System/Library/Fonts/Supplemental/Georgia.ttf",
+    "C:/Windows/Fonts/georgia.ttf",
     "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
     "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
     "/usr/share/fonts/noto/NotoSerif-Regular.ttf",
@@ -36,6 +39,7 @@ const SERIF: &[&str] = &[
 const SYMBOLS: &[&str] = &[
     "/System/Library/Fonts/Apple Symbols.ttf",
     "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "C:/Windows/Fonts/seguisym.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
