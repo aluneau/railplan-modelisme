@@ -181,6 +181,16 @@ const COLORS: [[u8; 3]; 6] =
 const NAMES: [&str; 6] = ["Rouge", "Bleu", "Vert", "Orange", "Violet", "Noir"];
 
 /// Everything that moves: trains, turnout positions, signal aspects.
+/// A train as written in the layout file: where its two ends stand.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedTrain {
+    pub name: String,
+    pub color: [u8; 3],
+    pub cars: usize,
+    pub head: Vec2,
+    pub tail: Vec2,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Sim {
     pub trains: Vec<Train>,
@@ -252,6 +262,52 @@ impl Sim {
         }
         self.trains.push(train);
         Ok(self.next_id)
+    }
+
+    /// The trains, to write in the layout file.
+    pub fn snapshot(&self, net: &Network) -> Vec<SavedTrain> {
+        self.trains
+            .iter()
+            .filter_map(|t| {
+                Some(SavedTrain {
+                    name: t.name.clone(),
+                    color: t.color,
+                    cars: t.cars,
+                    head: t.point_behind(net, 0.0)?.0,
+                    tail: t.point_behind(net, t.length())?.0,
+                })
+            })
+            .collect()
+    }
+
+    /// Put saved trains back where they stood, facing the same way. Returns how many could not be placed.
+    pub fn restore(&mut self, net: &Network, saved: &[SavedTrain]) -> usize {
+        let mut lost = 0;
+        for st in saved {
+            // laid out behind the head, along the way the track was drawn…
+            let Ok(id) = self.place(net, st.head, st.cars) else {
+                lost += 1;
+                continue;
+            };
+            let t = self.train_mut(id).unwrap();
+            let tail_ok = t.point_behind(net, t.length()).is_some_and(|(p, _)| p.distance(st.tail) < 30.0);
+            if !tail_ok {
+                // …or the other way: lay it behind the tail, then turn it round
+                self.remove(id);
+                self.next_id -= 1;
+                match self.place(net, st.tail, st.cars) {
+                    Ok(id) => self.train_mut(id).unwrap().reverse(net),
+                    Err(_) => {
+                        lost += 1;
+                        continue;
+                    }
+                }
+            }
+            let t = self.trains.last_mut().unwrap();
+            t.name = st.name.clone();
+            t.color = st.color;
+        }
+        lost
     }
 
     pub fn train_mut(&mut self, id: u32) -> Option<&mut Train> {
@@ -513,6 +569,29 @@ mod tests {
         assert!(t.point_behind(&n, 0.0).unwrap().0.distance(tail) < 1e-6);
         t.reverse(&n);
         assert!(t.point_behind(&n, 0.0).unwrap().0.distance(head) < 1e-6);
+    }
+
+    #[test]
+    fn saved_trains_come_back_where_and_how_they_stood() {
+        let mut l = layout(Template::Oval);
+        let n = net(&l);
+        let mut sim = Sim::default();
+        let a = sim.place(&n, on_track(&l), 2).unwrap();
+        let far = l.world_segments(&l.parts[12])[0].point_at(10.0);
+        let b = sim.place(&n, far, 1).unwrap();
+        sim.train_mut(b).unwrap().reverse(&n);
+        sim.train_mut(a).unwrap().name = "Mon express".into();
+        l.trains = sim.snapshot(&n);
+        // through the file format
+        let back: Layout = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back.trains, l.trains);
+        let mut again = Sim::default();
+        assert_eq!(again.restore(&n, &back.trains), 0);
+        assert_eq!(again.snapshot(&n).len(), 2);
+        for (was, now) in l.trains.iter().zip(again.snapshot(&n)) {
+            assert_eq!((was.name.as_str(), was.cars), (now.name.as_str(), now.cars));
+            assert!(was.head.distance(now.head) < 1.0 && was.tail.distance(now.tail) < 1.0, "{was:?} vs {now:?}");
+        }
     }
 
     #[test]

@@ -93,6 +93,9 @@ pub struct Layout {
     pub relief: elevation::ReliefSettings,
     #[serde(default)]
     pub decor: Vec<decor::Decor>,
+    /// Trains standing on the track, put back when the layout is opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trains: Vec<sim::SavedTrain>,
     #[serde(default = "decor::default_layers")]
     pub layers: Vec<decor::Layer>,
     /// Layer new parts and decor go on.
@@ -115,6 +118,7 @@ impl Default for Layout {
             heights: Vec::new(),
             relief: elevation::ReliefSettings::default(),
             decor: Vec::new(),
+            trains: Vec::new(),
             layers: decor::default_layers(),
             current_layer: 0,
             background: None,
@@ -303,6 +307,7 @@ impl Layout {
         self.signals.clear();
         self.heights.clear();
         self.decor.clear();
+        self.trains.clear();
     }
 
     fn prune_defs(&mut self) {

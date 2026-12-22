@@ -47,6 +47,17 @@ impl RailApp {
             self.net = Network::build(&self.layout, &self.analysis);
             self.net_rev = self.rev;
             self.sim.sync(&self.net);
+            if !self.trains_restored {
+                self.trains_restored = true;
+                let saved = std::mem::take(&mut self.layout.trains);
+                let lost = self.sim.restore(&self.net, &saved);
+                if lost > 0 {
+                    self.notify(
+                        format!("{lost} train(s) n'ont pas pu être replacés sur la voie"),
+                        super::ToastKind::Info,
+                    );
+                }
+            }
         }
         &self.net
     }

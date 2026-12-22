@@ -133,6 +133,8 @@ pub struct RailApp {
     flex_from: Option<EndRef>,
     context_world: Option<Vec2>,
     show_order: bool,
+    /// Trains saved in the layout have been put on the track.
+    trains_restored: bool,
 
     // décor mode
     decor_tool: decor_mode::DecorTool,
@@ -202,6 +204,7 @@ impl RailApp {
             flex_from: None,
             context_world: None,
             show_order: false,
+            trains_restored: false,
             decor_tool: decor_mode::DecorTool::Select,
             decor_preset: model::decor::Preset::Building,
             decor_sel: None,
@@ -528,6 +531,8 @@ impl RailApp {
         let table = self.layout.table;
         self.layout = Layout::default();
         self.layout.table = table;
+        self.sim = Default::default();
+        self.trains_restored = false;
         self.history.clear();
         self.file = None;
         self.rev += 1;
@@ -581,6 +586,8 @@ impl RailApp {
             return;
         }
         self.layout = layout;
+        self.sim = Default::default();
+        self.trains_restored = false;
         self.history.clear();
         self.rev += 1;
         self.settings.last_dir = path.parent().map(Into::into);
@@ -617,7 +624,16 @@ impl RailApp {
                 }
             }
         };
-        match self.layout.save(&path) {
+        // the trains on the track go into the file too
+        if self.trains_restored {
+            self.network();
+            self.layout.trains = self.sim.snapshot(&self.net);
+        }
+        let result = self.layout.save(&path);
+        if self.trains_restored {
+            self.layout.trains.clear();
+        }
+        match result {
             Ok(()) => {
                 self.settings.last_dir = path.parent().map(Into::into);
                 self.file = Some(path);
