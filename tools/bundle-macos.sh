@@ -1,14 +1,27 @@
 #!/bin/sh
 # Build dist/railplan.app (release binary + bundled XTrackCAD catalogues).
+# UNIVERSAL=1: for both Apple silicon and Intel (needs both Rust targets).
+# ZIP=1: also make dist/railplan-<version>-macos.zip.
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 cd "$HERE"
-cargo build --release -p railplan
+export MACOSX_DEPLOYMENT_TARGET=11.0
+if [ -n "$UNIVERSAL" ]; then
+  cargo build --release --locked -p railplan --target aarch64-apple-darwin --target x86_64-apple-darwin
+else
+  cargo build --release --locked -p railplan
+fi
 APP=dist/railplan.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/railplan "$APP/Contents/MacOS/railplan"
+if [ -n "$UNIVERSAL" ]; then
+  lipo -create -output "$APP/Contents/MacOS/railplan" \
+    target/aarch64-apple-darwin/release/railplan target/x86_64-apple-darwin/release/railplan
+else
+  cp target/release/railplan "$APP/Contents/MacOS/railplan"
+fi
 cp -R assets/params "$APP/Contents/Resources/params"
+cp LICENSE "$APP/Contents/Resources/LICENSE"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -25,4 +38,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+# signed without an Apple account: enough to run, not to skip the first-launch warning
+codesign --force --sign - "$APP"
+codesign --verify --strict "$APP"
 echo "built $APP"
+if [ -n "$ZIP" ]; then
+  # ditto keeps the signature and the permissions
+  ditto -c -k --keepParent "$APP" "dist/railplan-$VERSION-macos.zip"
+  echo "built dist/railplan-$VERSION-macos.zip"
+fi

@@ -40,7 +40,13 @@ SVG, DXF and PNG export, and XTrackCAD `.xtc` files both ways.
 
 ## Install
 
-You need [Rust](https://rustup.rs) 1.95 or later.
+**On a Mac, without building anything:** open the latest successful run of the
+[macOS build](https://github.com/aluneau/railplan-modelisme/actions/workflows/macos.yml), sign in to GitHub, and download
+`railplan-macos` at the bottom of the page. It runs on Apple silicon and Intel. The application is not signed with an
+Apple account: the first time, macOS refuses to open it. Go to **System Settings → Privacy & Security** and click
+**Open Anyway**.
+
+**From the source,** you need [Rust](https://rustup.rs) 1.95 or later.
 
 ```sh
 git clone https://github.com/aluneau/railplan-modelisme.git
@@ -87,6 +93,9 @@ tools/pictures.sh             # take every picture of this page again (needs ffm
 | `model` | the layout: joints, heights, trains, signals, electricity, `.xtc` and DXF files |
 | `app` | the application (egui) |
 | `mcp` | the server for AI assistants |
+
+Every push is tested and built for macOS. Pushing a tag such as `v0.1.0`, equal to the version in `Cargo.toml`,
+also publishes the application as a GitHub release.
 
 ## Licence
 
