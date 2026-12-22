@@ -49,7 +49,8 @@ Téléchargez-le depuis la [page des versions](https://github.com/aluneau/railpl
   Confidentialité et sécurité** et cliquez **Ouvrir quand même**.
 - **Windows** (64 bits) : `railplan-…-windows.zip`. Extrayez tout le dossier, puis ouvrez `railplan.exe`. Il n'est pas signé
   non plus : si Windows affiche un avertissement, cliquez **Informations complémentaires**, puis **Exécuter quand même**.
-- **Linux :** compilez-le depuis les sources, ci-dessous.
+- **Linux** (64 bits Intel ou AMD ; Ubuntu 22.04, Debian 12 ou plus récent) : `railplan-…-linux-x86_64.tar.gz`.
+  Extrayez-le et lancez `railplan/bin/railplan`, ou `railplan/install.sh` pour l'ajouter au menu des applications.
 
 **Depuis les sources,** il faut [Rust](https://rustup.rs) 1.95 ou plus récent.
 

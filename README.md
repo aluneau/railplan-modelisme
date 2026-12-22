@@ -47,7 +47,8 @@ Download it from the [releases page](https://github.com/aluneau/railplan-modelis
   and click **Open Anyway**.
 - **Windows** (64-bit): `railplan-…-windows.zip`. Unpack the whole folder, then open `railplan.exe` in it. It is not signed
   either: if Windows shows a warning, click **More info**, then **Run anyway**.
-- **Linux:** build it from the source, below.
+- **Linux** (64-bit Intel or AMD; Ubuntu 22.04, Debian 12 or newer): `railplan-…-linux-x86_64.tar.gz`. Unpack it and run
+  `railplan/bin/railplan`, or `railplan/install.sh` to add it to your applications menu.
 
 **From the source,** you need [Rust](https://rustup.rs) 1.95 or later.
 

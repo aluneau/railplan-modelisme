@@ -56,7 +56,8 @@ jobs:
           if-no-files-found: error
 
   linux:
-    runs-on: ubuntu-latest
+    # not the newest: what is built here also runs on older systems
+    runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -67,7 +68,11 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
-      - run: tools/install-linux.sh
+      - run: tools/bundle-linux.sh
+      - name: Unpack and install it as anybody would
+        run: |
+          mkdir try && tar -xzf dist/*.tar.gz -C try
+          try/railplan/install.sh
       - name: Menu entry and icon
         run: |
           desktop-file-validate ~/.local/share/applications/railplan.desktop
@@ -78,6 +83,21 @@ jobs:
           RAILPLAN_DEMO=oval timeout 20 xvfb-run -a -s "-screen 0 1440x900x24" ~/.local/bin/railplan || code=$?
           # 124: still running when the time was up
           test "$code" = 124 || { echo "::error::the application stopped with $code"; exit 1; }
+      - name: It draws, straight from the unpacked folder
+        run: |
+          mkdir -p pictures
+          RAILPLAN_DEMO=english,showcase,operate,3d,film:still:1:pictures timeout 90 \
+            xvfb-run -a -s "-screen 0 1440x900x24" try/railplan/bin/railplan
+          ls -l pictures/0000.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-pictures
+          path: pictures
+      - uses: actions/upload-artifact@v7
+        with:
+          name: railplan-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
   windows:
     runs-on: windows-latest
@@ -134,7 +154,8 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
           there=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
-          for f in *.zip; do
+          for f in *.zip *.tar.gz; do
+            [ -e "$f" ] || continue
             echo "$there" | grep -qxF "$f" || gh release upload "$GITHUB_REF_NAME" "$f"
           done
         env:
