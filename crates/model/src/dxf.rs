@@ -141,10 +141,14 @@ pub fn export_dxf(layout: &Layout) -> String {
     });
 
     d.section("ENTITIES", |d| {
-        let (a, b) = (table.min, table.max);
-        let corners = [a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)];
-        for i in 0..4 {
-            d.line(LAYER_TABLE, corners[i], corners[(i + 1) % 4]);
+        for board in &layout.table.boards {
+            let outline = board.outline();
+            for i in 0..outline.len() {
+                d.line(LAYER_TABLE, outline[i], outline[(i + 1) % outline.len()]);
+            }
+        }
+        for m in layout.table.frame_members() {
+            d.line(LAYER_TABLE, m.a, m.b);
         }
         for p in &layout.parts {
             let def = layout.def_of(p);

@@ -294,7 +294,7 @@ fn shrinking_the_table_flags_pieces_off_table() {
     let mut h = harness();
     oval(&mut h);
     assert!(h.state_mut().analysis().off_table.is_empty());
-    h.state_mut().edit(|l| l.table.width = 1000.0);
+    h.state_mut().edit(|l| l.table.boards[0].width = 1000.0);
     h.run_steps(2);
     assert!(!h.state_mut().analysis().off_table.is_empty());
     h.get_by_label_contains("hors de la table");
@@ -809,4 +809,79 @@ fn own_parts_can_be_edited_and_deleted() {
     assert_eq!(app.lib.entries[app.cat_idx.unwrap()].title, "Trix C-Track HO-Scale");
     assert_eq!(app.layout.parts.len(), 1);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+// ---------------------------------------------------------------- table
+
+#[test]
+fn table_shapes_and_board_editing_on_the_plan() {
+    let mut h = harness();
+    // a ready-made L shape from the inspector
+    h.get_by_label("En L").click();
+    h.run_steps(3);
+    assert_eq!(h.state().layout.table.boards.len(), 2);
+    h.get_by_label_contains("2 planches");
+    // edit on the plan: add a 120 × 60 board to the right
+    h.get_by_label("Modifier la table sur le plan").click();
+    h.run_steps(2);
+    h.get_by_label("＋ Ajouter une planche").click();
+    h.run_steps(4);
+    let n = h.state().layout.table.boards.len();
+    assert_eq!(n, 3);
+    let added = h.state().layout.table.boards[2].clone();
+    assert_eq!((added.pos.x, added.width, added.depth), (3000.0, 1200.0, 600.0));
+    // drag it 50 cm right and a bit up: lands on whole centimetres
+    let (from, to) = {
+        let app = h.state();
+        let c = added.center();
+        (app.cam.to_screen(c), app.cam.to_screen(c + Vec2::new(503.0, 7.0)))
+    };
+    drag(&mut h, from, to);
+    let b = h.state().layout.table.boards[2].clone();
+    assert!(b.pos.x > 3300.0 && b.pos.x % 10.0 == 0.0 && b.pos.y % 10.0 == 0.0, "{b:?}");
+    assert!(h.state().layout.table.shape.is_none(), "hand-edited: no longer a preset");
+    // drag it back near the long arm: its left edge snaps onto x = 3000
+    let (from, to) = {
+        let app = h.state();
+        let c = b.center();
+        (app.cam.to_screen(c), app.cam.to_screen(c - Vec2::new(b.pos.x - 3000.0 - 4.0, 0.0)))
+    };
+    drag(&mut h, from, to);
+    assert_eq!(h.state().layout.table.boards[2].pos.x, 3000.0);
+    // resize from its top-right corner: 20 cm wider
+    let b = h.state().layout.table.boards[2].clone();
+    let (from, to) = {
+        let app = h.state();
+        let c = b.corners()[2];
+        (app.cam.to_screen(c), app.cam.to_screen(c + Vec2::new(200.0, 0.0)))
+    };
+    drag(&mut h, from, to);
+    let r = h.state().layout.table.boards[2].clone();
+    assert_eq!((r.pos, r.width, r.depth), (b.pos, 1400.0, 600.0));
+    // the selected board goes away with Backspace; undo brings it back
+    press(&mut h, Key::Backspace);
+    assert_eq!(h.state().layout.table.boards.len(), 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    assert_eq!(h.state().layout.table.boards.len(), 3);
+    // Escape twice leaves table editing
+    press(&mut h, Key::Escape);
+    press(&mut h, Key::Escape);
+    assert!(!h.state().table_ui.edit);
+}
+
+#[test]
+fn track_off_the_union_of_boards_is_flagged() {
+    let mut h = harness();
+    oval(&mut h);
+    // split the table in two boards with a 5 cm gap
+    h.state_mut().edit(|l| {
+        l.table.boards[0].width = 900.0;
+        let mut right = l.table.boards[0].clone();
+        right.pos.x = 950.0;
+        l.table.boards.push(right);
+    });
+    h.run_steps(2);
+    assert!(!h.state_mut().analysis().off_table.is_empty());
+    h.get_by_label_contains("hors de la table");
 }

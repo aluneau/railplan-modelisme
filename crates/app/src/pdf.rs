@@ -234,24 +234,26 @@ fn draw_plan(
     scale: f64,
     labels: bool,
 ) {
-    let t = layout.table;
-    // table and 10 cm grid
-    page.fill_gray(0.95);
-    let (a, b) = (to_page(Vec2::ZERO), to_page(Vec2::new(t.width, t.depth)));
-    page.rect(a.x.min(b.x), a.y.min(b.y), (b.x - a.x).abs(), (b.y - a.y).abs(), true);
-    page.stroke_gray(0.82, 0.15);
-    let mut x = 100.0;
-    while x < t.width {
-        page.line(to_page(Vec2::new(x, 0.0)), to_page(Vec2::new(x, t.depth)));
-        x += 100.0;
+    // boards and their 10 cm grid
+    for board in &layout.table.boards {
+        page.fill_gray(0.95);
+        page.stroke_gray(0.55, 0.3);
+        page.polygon(&board.outline().into_iter().map(to_page).collect::<Vec<_>>());
+        page.stroke_gray(0.82, 0.15);
+        for (a, b) in board.grid_lines(100.0) {
+            page.line(to_page(a), to_page(b));
+        }
     }
-    let mut y = 100.0;
-    while y < t.depth {
-        page.line(to_page(Vec2::new(0.0, y)), to_page(Vec2::new(t.width, y)));
-        y += 100.0;
+    // frames, dashed
+    let members = layout.table.frame_members();
+    if !members.is_empty() {
+        page.stroke_gray(0.6, 0.25);
+        page.dashed(true);
+        for m in &members {
+            page.line(to_page(m.a), to_page(m.b));
+        }
+        page.dashed(false);
     }
-    page.stroke_gray(0.55, 0.3);
-    page.rect(a.x.min(b.x), a.y.min(b.y), (b.x - a.x).abs(), (b.y - a.y).abs(), false);
 
     // decor areas under the track, as light tints that also print well in black and white
     use model::decor::Shape;
@@ -380,9 +382,8 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis) -> Vec<u8> {
         0.0,
         false,
         &format!(
-            "Table {:.0} × {:.0} cm · {} pièces · {:.2} m de voie · {total} feuilles A4 {} à l'échelle 1:1",
-            layout.table.width / 10.0,
-            layout.table.depth / 10.0,
+            "Table {} · {} pièces · {:.2} m de voie · {total} feuilles A4 {} à l'échelle 1:1",
+            layout.table.describe_fr(),
             analysis.item_count(),
             analysis.track_length / 1000.0,
             if grid.page.0 > grid.page.1 { "paysage" } else { "portrait" }
@@ -432,6 +433,19 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis) -> Vec<u8> {
         ly -= 4.6;
         if ly < MARGIN {
             break;
+        }
+    }
+    let cuts = layout.table.cut_list();
+    if !cuts.is_empty() && ly > MARGIN + 10.0 {
+        ly -= 3.0;
+        ov.text(lx, ly, 4.0, 0.0, true, "Bois à couper");
+        ly -= 7.0;
+        for c in &cuts {
+            ov.text(lx, ly, 3.0, 0.0, false, &crate::library::cut_text(c));
+            ly -= 4.6;
+            if ly < MARGIN {
+                break;
+            }
         }
     }
     ly -= 4.0;

@@ -169,6 +169,21 @@ pub fn fr(v: f64, decimals: usize) -> String {
     format!("{v:.decimals$}").replace('.', ",")
 }
 
+/// A length in mm shown in cm: "180", or "85,6" when not a whole number.
+pub fn cm(mm: f64) -> String {
+    let v = (mm.round() / 10.0 * 10.0).round() / 10.0;
+    if (v - v.round()).abs() < 1e-9 { format!("{v:.0}") } else { fr(v, 1) }
+}
+
+/// One line of the wood cutting list: "2×  Longeron 70 × 22 mm — 180 cm".
+pub fn cut_text(c: &model::table::CutLine) -> String {
+    if c.panel_depth > 0.0 {
+        format!("{}×  {} — {} × {} cm", c.count, c.label, cm(c.length), cm(c.panel_depth))
+    } else {
+        format!("{}×  {} — {} cm", c.count, c.label, cm(c.length))
+    }
+}
+
 #[cfg(test)]
 mod fr_tests {
     use super::*;

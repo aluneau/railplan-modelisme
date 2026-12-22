@@ -10,12 +10,14 @@ mod history;
 pub mod network;
 pub mod shaping;
 pub mod sim;
+pub mod table;
 pub mod templates;
 pub mod xtc;
 pub mod xtc_export;
 
 pub use analysis::{Analysis, BomLine, EndRef, Gap};
 pub use history::History;
+pub use table::{Board, Table};
 
 use catalog::PartDef;
 use geom::{Bounds, Pose, Segment, Vec2};
@@ -68,25 +70,6 @@ impl Structure {
             Structure::Tunnel => "En tunnel",
             Structure::Bridge => "Sur un pont",
         }
-    }
-}
-
-/// The baseboard, in mm, with its lower-left corner at the origin.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Table {
-    pub width: f64,
-    pub depth: f64,
-}
-
-impl Default for Table {
-    fn default() -> Self {
-        Table { width: 1800.0, depth: 900.0 }
-    }
-}
-
-impl Table {
-    pub fn bounds(&self) -> Bounds {
-        Bounds { min: Vec2::ZERO, max: Vec2::new(self.width, self.depth) }
     }
 }
 
@@ -404,13 +387,14 @@ impl Layout {
         }
     }
 
-    /// Centre the whole layout on the table.
+    /// Centre the whole layout on the table (its largest board).
     pub fn center_on_table(&mut self) {
         let b = self.bounds();
         if b.is_empty() {
             return;
         }
-        let delta = self.table.bounds().center() - b.center();
+        let Some(board) = self.table.main_board() else { return };
+        let delta = board.center() - b.center();
         let ids: Vec<PartId> = self.parts.iter().map(|p| p.id).collect();
         self.translate(&ids, delta);
     }

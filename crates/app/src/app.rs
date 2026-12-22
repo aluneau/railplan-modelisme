@@ -157,6 +157,9 @@ pub struct RailApp {
 
     /// "Créer une pièce" window.
     designer: part_designer::PartDesigner,
+
+    // table editing
+    table_ui: table_edit::TableUi,
 }
 
 impl RailApp {
@@ -229,6 +232,8 @@ impl RailApp {
             calib_cm: 100.0,
             focus_text: false,
             designer: part_designer::PartDesigner::new(),
+
+            table_ui: Default::default(),
         };
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
@@ -341,6 +346,7 @@ impl RailApp {
                     self.set_mode(Mode::Relief);
                     self.profile_start = ids.first().map(|&part| Step { part, path: 0, forward: true });
                 }
+                s if self.demo_table(s) => {}
                 s if s.starts_with("open:") => self.open_path(std::path::Path::new(&s[5..])),
                 _ => {}
             }
@@ -435,8 +441,9 @@ impl RailApp {
             id
         } else {
             let anchor = if self.layout.parts.is_empty() {
-                let t = self.layout.table;
-                Vec2::new(t.width * 0.3, t.depth * 0.15)
+                let b =
+                    self.layout.table.main_board().cloned().unwrap_or_else(|| model::Board::rect(0.0, 0.0, 1.0, 1.0));
+                b.pose().apply(Vec2::new(b.width * 0.3, b.depth * 0.15))
             } else {
                 self.cam.center
             };
@@ -555,7 +562,7 @@ impl RailApp {
         if !self.confirm_discard() {
             return;
         }
-        let table = self.layout.table;
+        let table = self.layout.table.clone();
         self.layout = Layout::default();
         self.layout.table = table;
         self.sim = Default::default();
@@ -735,6 +742,11 @@ impl RailApp {
                 s += &format!("{}\t{}\t{}\n", b.count, b.article, describe_fr(&b.description));
             }
         }
+        let cuts = self.cut_list_text();
+        if !cuts.is_empty() {
+            s += "\nBois à couper\n";
+            s += &cuts;
+        }
         s
     }
 
@@ -798,6 +810,12 @@ impl RailApp {
         }
         if self.mode == Mode::Operate {
             self.operate_shortcuts(ctx);
+            if take(none, Key::Questionmark) || take(none, Key::H) {
+                self.show_help = !self.show_help;
+            }
+            return;
+        }
+        if self.table_shortcuts(ctx) {
             if take(none, Key::Questionmark) || take(none, Key::H) {
                 self.show_help = !self.show_help;
             }
@@ -1007,6 +1025,7 @@ impl RailApp {
                     "Cliquez un raccord pour fixer sa hauteur · cliquez une voie pour son profil · F : tout voir".to_owned(),
                 ),
                 Mode::Decor => Some(self.decor_status()),
+                Mode::Build if self.table_editing() => Some(self.table_status().to_owned()),
                 Mode::Build => None,
             };
             let hint = if let Some(h) = &operate_hint {
@@ -1360,6 +1379,7 @@ impl RailApp {
                     self.notify("Liste copiée dans le presse-papiers", ToastKind::Info);
                 }
             }
+            self.cut_list_ui(ui);
 
             if !self.selection.is_empty() {
                 Self::section(ui, &pal, "Sélection");
@@ -1390,25 +1410,7 @@ impl RailApp {
                 });
             }
 
-            Self::section(ui, &pal, "Table");
-            let mut t = self.layout.table;
-            let mut changed = false;
-            ui.horizontal(|ui| {
-                let mut w = t.width / 10.0;
-                let mut d = t.depth / 10.0;
-                ui.label("Largeur");
-                changed |= ui.add(egui::DragValue::new(&mut w).range(30.0..=2000.0).suffix(" cm").speed(1.0)).changed();
-                ui.label("Profondeur");
-                changed |= ui.add(egui::DragValue::new(&mut d).range(30.0..=2000.0).suffix(" cm").speed(1.0)).changed();
-                t.width = w * 10.0;
-                t.depth = d * 10.0;
-            });
-            if changed {
-                self.edit(|l| l.table = t);
-            }
-            if !self.layout.parts.is_empty() && ui.small_button("Centrer le réseau sur la table").clicked() {
-                self.edit(|l| l.center_on_table());
-            }
+            self.table_section(ui);
         });
     }
 
@@ -1457,7 +1459,10 @@ impl RailApp {
 
         // --- clicks
         let shift_now = ctx.input(|i| i.modifiers.shift);
-        if resp.clicked() && self.flex_tool {
+        let edit_table = self.table_editing();
+        if edit_table {
+            self.table_input(&resp, &ctx);
+        } else if resp.clicked() && self.flex_tool {
             self.flex_click(hovered_end, world, shift_now);
         } else if resp.clicked() {
             let shift = shift_now;
@@ -1478,7 +1483,7 @@ impl RailApp {
                 self.selection.clear();
             }
         }
-        if resp.secondary_clicked() {
+        if !edit_table && resp.secondary_clicked() {
             self.context_part = hovered_part;
             self.context_world = world;
             if let Some(id) = hovered_part
@@ -1489,7 +1494,7 @@ impl RailApp {
         }
 
         // --- drags
-        if resp.drag_started() {
+        if !edit_table && resp.drag_started() {
             let shift = ctx.input(|i| i.modifiers.shift);
             let press = ctx.input(|i| i.pointer.press_origin()).or(hover);
             let on_part = press.and_then(|p| self.layout.pick(self.cam.to_world(p), pick_tol));
@@ -1549,7 +1554,7 @@ impl RailApp {
         self.draw_backdrop(&painter);
 
         self.draw_decor_under(&painter, &ctx);
-        let hl_part = if self.drag.is_none() { hovered_part } else { None };
+        let hl_part = if self.drag.is_none() && !edit_table { hovered_part } else { None };
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             let look = if self.selection.contains(&p.id) {
@@ -1571,6 +1576,8 @@ impl RailApp {
 
         self.draw_decor_over(&painter);
         self.shaping_preview(&painter);
+
+        self.draw_table_overlay(&painter);
 
         // ghost preview of the catalogue card under the mouse
         if let (Some(def), Some(e)) = (&self.hovered_card, self.active_end)
@@ -1716,7 +1723,7 @@ impl RailApp {
             }
         });
 
-        if self.layout.parts.is_empty() {
+        if self.layout.parts.is_empty() && !edit_table {
             self.empty_state(ui, resp.rect);
         }
         self.draw_toast(&painter, resp.rect, t);
@@ -1741,37 +1748,7 @@ impl RailApp {
                 }
             }
         }
-        // the table
-        let t = self.layout.table;
-        let r = Rect::from_two_pos(cam.to_screen(Vec2::ZERO), cam.to_screen(Vec2::new(t.width, t.depth)));
-        painter.rect_filled(
-            r.translate(UVec2::new(0.0, 4.0)),
-            6.0,
-            Color32::from_black_alpha(if pal.dark { 60 } else { 18 }),
-        );
-        painter.rect_filled(r, 6.0, pal.table);
-        if cam.len(100.0) >= 12.0 {
-            let mut x = 100.0;
-            while x < t.width {
-                let s = cam.to_screen(Vec2::new(x, 0.0)).x;
-                painter.vline(s, r.y_range(), Stroke::new(1.0, pal.table_grid));
-                x += 100.0;
-            }
-            let mut y = 100.0;
-            while y < t.depth {
-                let s = cam.to_screen(Vec2::new(0.0, y)).y;
-                painter.hline(r.x_range(), s, Stroke::new(1.0, pal.table_grid));
-                y += 100.0;
-            }
-        }
-        painter.rect_stroke(r, 6.0, Stroke::new(1.5, pal.table_edge), StrokeKind::Inside);
-        painter.text(
-            r.left_top() + UVec2::new(2.0, -6.0),
-            Align2::LEFT_BOTTOM,
-            format!("Table {:.0} × {:.0} cm", t.width / 10.0, t.depth / 10.0),
-            FontId::proportional(12.0),
-            pal.text_weak,
-        );
+        self.draw_table(painter);
     }
 
     fn empty_state(&mut self, ui: &mut Ui, canvas: Rect) {
@@ -2000,5 +1977,7 @@ mod order;
 mod part_designer;
 mod relief;
 mod shaping_tools;
+
+mod table_edit;
 #[cfg(test)]
 mod ui_tests;

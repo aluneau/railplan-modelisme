@@ -255,3 +255,20 @@ fn save_and_open_roundtrip() {
     assert!(!t.layout().parts.is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn new_layout_takes_a_table_shape() {
+    let mut s = Server::new();
+    let (text, d) = ok(&mut s, "new_layout", json!({"table_shape": "L", "table_width_cm": 300, "table_depth_cm": 200}));
+    assert!(text.contains("table of 2 board(s), 3000 × 2000 mm overall"), "{text}");
+    assert_eq!(d["table"]["shape"], "L");
+    assert_eq!(d["table"]["boards"][1]["width_mm"], 600.0);
+    let (_, d) = ok(&mut s, "get_layout", json!({}));
+    assert_eq!(d["table"]["boards"].as_array().unwrap().len(), 2);
+    // explicit boards
+    let boards = json!([{"x_cm": 0, "y_cm": 0, "width_cm": 120, "depth_cm": 60}, {"x_cm": 120, "y_cm": 0, "width_cm": 120, "depth_cm": 60, "angle_deg": 90}]);
+    let (text, _) = ok(&mut s, "new_layout", json!({"boards": boards}));
+    assert!(text.contains("rotated 90°"), "{text}");
+    assert!(fails(&mut s, "new_layout", json!({"table_shape": "star"})).contains("table_shape"));
+    assert!(fails(&mut s, "new_layout", json!({"boards": [{"width_cm": -1, "depth_cm": 60}]})).contains("width_cm"));
+}

@@ -172,3 +172,52 @@ fn designed_parts_have_the_expected_paths() {
         assert!(a.gaps.is_empty(), "{kind:?}");
     }
 }
+
+#[test]
+fn old_files_with_a_rectangle_table_still_open() {
+    let cat = trix();
+    let mut l = Layout::default();
+    build(&mut l, Template::Oval, lookup(&cat)).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&l.to_json()).unwrap();
+    v["table"] = serde_json::json!({"width": 2000.0, "depth": 1000.0});
+    let back = Layout::from_json(&v.to_string()).unwrap();
+    assert_eq!(back.table, table::Table::rect(2000.0, 1000.0));
+    assert_eq!(back.parts.len(), l.parts.len());
+}
+
+#[test]
+fn off_table_uses_the_union_of_boards() {
+    let cat = trix();
+    let mut l = Layout::default();
+    build(&mut l, Template::Oval, lookup(&cat)).unwrap();
+    assert!(l.analyze().off_table.is_empty());
+    // cut the table in two halves side by side: still all on the table
+    let b = l.table.boards[0].clone();
+    let mut left = b.clone();
+    left.width = 900.0;
+    let mut right = b.clone();
+    right.pos.x = 900.0;
+    right.width = 900.0;
+    l.table.boards = vec![left, right.clone()];
+    assert!(l.analyze().off_table.is_empty());
+    // move the right half away: the parts crossing the gap are off the table
+    l.table.boards[1].pos.x += 50.0;
+    let off = l.analyze().off_table;
+    assert!(!off.is_empty() && off.len() < l.parts.len(), "{off:?}");
+}
+
+#[test]
+fn centring_uses_the_largest_board() {
+    let cat = trix();
+    let table = table::Table::from_shape(table::Shape {
+        kind: table::ShapeKind::L,
+        width: 3000.0,
+        depth: 2000.0,
+        shelf: 1000.0,
+        count: 0,
+    });
+    let mut l = Layout { table, ..Default::default() };
+    build(&mut l, Template::Oval, lookup(&cat)).unwrap();
+    let c = l.bounds().center();
+    assert!(c.distance(Vec2::new(1500.0, 500.0)) < 1.0, "{c:?}");
+}

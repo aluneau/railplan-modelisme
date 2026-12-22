@@ -405,7 +405,7 @@ impl RailApp {
             return;
         };
         let path = path.to_string_lossy().into_owned();
-        let width = self.layout.table.width;
+        let width = self.layout.table.size().x;
         self.edit(|l| l.background = Some(Background { path, origin: Vec2::ZERO, width, opacity: 0.5 }));
         self.set_decor_tool(DecorTool::Calibrate);
         self.notify("Image posée : cliquez maintenant deux points dont vous connaissez la distance", ToastKind::Info);
@@ -674,7 +674,7 @@ impl RailApp {
             match self.decor_tool {
                 DecorTool::Select => self.decor_sel = hovered,
                 DecorTool::Text => {
-                    let size = (self.layout.table.width / 60.0).clamp(10.0, 60.0);
+                    let size = (self.layout.table.size().x / 60.0).clamp(10.0, 60.0);
                     let id = self
                         .edit(|l| l.add_decor(Shape::Text { at: w, text: "Texte".into(), size, angle: 0.0 }, layer));
                     self.decor_sel = Some(id);

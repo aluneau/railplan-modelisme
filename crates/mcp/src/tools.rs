@@ -6,8 +6,9 @@ use catalog::{PartDef, PartKind};
 use geom::{Bounds, Pose, Vec2};
 use model::elevation::Elevations;
 use model::network::Network;
+use model::table::{Shape, ShapeKind};
 use model::templates::{Template, build};
-use model::{Analysis, EndRef, Layout, PartId, Table};
+use model::{Analysis, Board, EndRef, Layout, PartId, Table};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -61,12 +62,17 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "new_layout",
             "New layout",
-            "Start a new, empty layout (discards the current one). Sets the table (baseboard) size and the default \
-             catalogue used to find parts by article number.",
+            "Start a new, empty layout (discards the current one). Sets the table (baseboards) and the default \
+             catalogue used to find parts by article number. The table is a set of rectangular boards: a ready-made \
+             shape (table_shape with its sizes), or explicit `boards`. Parts must lie on the union of the boards.",
             json!({
                 "name": {"type": "string", "description": "Layout name."},
-                "table_width_cm": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000, "description": "Table width along x in cm. Default 180."},
-                "table_depth_cm": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000, "description": "Table depth along y in cm. Default 90."},
+                "table_shape": {"type": "string", "enum": ["rectangle", "L", "U", "walls", "modules"], "description": "rectangle (default): one board; L / U: shelves of depth shelf_depth_cm along the bottom and the left (and right) of a width × depth area; walls: shelves along the four walls; modules: module_count boards of width × depth side by side along x."},
+                "table_width_cm": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000, "description": "Overall width along x in cm (modules: one module). Default 180 (L/U 300, walls 350, modules 120)."},
+                "table_depth_cm": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000, "description": "Overall depth along y in cm (modules: one module). Default 90 (L/U 200, walls 280, modules 60)."},
+                "shelf_depth_cm": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000, "description": "Depth of the shelves of L, U and walls shapes. Default 60 (walls 50)."},
+                "module_count": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Number of modules. Default 3."},
+                "boards": {"type": "array", "description": "Explicit boards instead of a shape: each {x_cm, y_cm, width_cm, depth_cm, angle_deg}; (x, y) is the corner the board is rotated about (angle CCW, default 0).", "items": {"type": "object", "properties": {"x_cm": {"type": "number"}, "y_cm": {"type": "number"}, "width_cm": {"type": "number"}, "depth_cm": {"type": "number"}, "angle_deg": {"type": "number"}}, "required": ["width_cm", "depth_cm"]}},
                 "catalog": {"type": "string", "description": "Default catalogue (title or part of it). Default: Trix C-Track."},
             }),
             &[],
@@ -84,7 +90,7 @@ pub fn definitions() -> Vec<Value> {
             "add_part",
             "Add a free part",
             "Place a part freely, typically the first piece of a layout. Its end 0 is put at (x_mm, y_mm) and the \
-             track runs from there in direction heading_deg. Defaults: the table centre, heading 0 (towards +x). \
+             track runs from there in direction heading_deg. Defaults: the centre of the largest board, heading 0 (towards +x). \
              Use attach_part / extend for the following pieces.",
             json!({
                 "article": {"type": "string", "description": "Article number (e.g. \"62188\"), unique suffix (\"188\"), or C-Track letter S/C/G/D."},
@@ -234,6 +240,62 @@ pub fn definitions() -> Vec<Value> {
             &[],
         ),
     ]
+}
+
+// ---------------------------------------------------------------- table
+
+/// "table of 2 board(s), 300 × 200 mm overall (x 0..3000, y 0..2000 mm): [0] 3000 × 600 mm at (0, 0), …"
+fn table_text(t: &Table) -> String {
+    let b = t.bounds();
+    if b.is_empty() {
+        return "no table".into();
+    }
+    let mut s = format!(
+        "table of {} board(s), {} × {} mm overall (x {}..{}, y {}..{} mm)",
+        t.boards.len(),
+        r1(b.size().x),
+        r1(b.size().y),
+        r1(b.min.x),
+        r1(b.max.x),
+        r1(b.min.y),
+        r1(b.max.y)
+    );
+    if t.boards.len() > 1 || t.boards.iter().any(|b| b.angle != 0.0 || b.outline.is_some()) {
+        let list: Vec<String> = t
+            .boards
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let mut x = format!("[{i}] {} × {} mm at ({}, {})", r1(b.width), r1(b.depth), r1(b.pos.x), r1(b.pos.y));
+                if b.angle != 0.0 {
+                    let _ = write!(x, " rotated {}°", r1(b.angle.to_degrees()));
+                }
+                x
+            })
+            .collect();
+        let _ = write!(s, ": {}", list.join(", "));
+    }
+    s
+}
+
+fn table_json(t: &Table) -> Value {
+    let boards: Vec<Value> = t
+        .boards
+        .iter()
+        .map(|b| {
+            json!({
+                "x_mm": r1(b.pos.x), "y_mm": r1(b.pos.y), "width_mm": r1(b.width), "depth_mm": r1(b.depth),
+                "angle_deg": r1(b.angle.to_degrees()),
+                "outline_mm": b.outline().iter().map(|p| [r1(p.x), r1(p.y)]).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({
+        "width_mm": r1(t.size().x),
+        "depth_mm": r1(t.size().y),
+        "shape": t.shape.map(|s| s.kind.key()),
+        "boards": boards,
+    })
 }
 
 // ---------------------------------------------------------------- arguments
@@ -691,13 +753,7 @@ impl Server {
     // ------------------------------------------------------------ document
 
     fn new_layout(&mut self, a: &Args) -> ToolResult {
-        let width = a.num("table_width_cm")?.unwrap_or(180.0);
-        let depth = a.num("table_depth_cm")?.unwrap_or(90.0);
-        for (k, v) in [("table_width_cm", width), ("table_depth_cm", depth)] {
-            if !(v > 0.0 && v <= 10000.0) {
-                return Err(format!("`{k}` must be between 0 and 10000 cm, got {v}"));
-            }
-        }
+        let table = Self::table_arg(a)?;
         if let Some(c) = a.str("catalog")? {
             let i = self.catalog_index(Some(c))?;
             self.catalog = self.library().entries[i].title.clone();
@@ -707,17 +763,58 @@ impl Server {
         if let Some(n) = a.str("name")? {
             self.layout.name = n.to_owned();
         }
-        self.layout.table = Table { width: width * 10.0, depth: depth * 10.0 };
+        self.layout.table = table;
         self.file = None;
         self.dirty = false;
-        Ok(Output::text(format!(
-            "New layout \"{}\": table {} × {} cm (x from 0 to {} mm, y from 0 to {} mm), catalogue {title}.",
-            self.layout.name,
-            r1(width),
-            r1(depth),
-            r1(width * 10.0),
-            r1(depth * 10.0)
-        )))
+        Ok(Output::with(
+            format!("New layout \"{}\": {}, catalogue {title}.", self.layout.name, table_text(&self.layout.table)),
+            json!({"table": table_json(&self.layout.table)}),
+        ))
+    }
+
+    /// The table described by `new_layout`'s arguments.
+    fn table_arg(a: &Args) -> Result<Table, String> {
+        let cm = |k: &str, default: f64| -> Result<f64, String> {
+            let v = a.num(k)?.map_or(default, |v| v * 10.0);
+            if v > 0.0 && v <= 100_000.0 {
+                Ok(v)
+            } else {
+                Err(format!("`{k}` must be between 0 and 10000 cm, got {}", v / 10.0))
+            }
+        };
+        if let Some(list) = a.get("boards") {
+            let items = list.as_array().filter(|l| !l.is_empty()).ok_or("`boards` must be a non-empty array")?;
+            let mut boards = Vec::new();
+            for (i, item) in items.iter().enumerate() {
+                let m = item.as_object().ok_or_else(|| format!("boards[{i}] must be an object"))?;
+                let b = Args(m);
+                let pos = |k: &str| b.num(k).map(|v| v.unwrap_or(0.0) * 10.0);
+                let size = |k: &str| match b.num(k)? {
+                    Some(v) if v > 0.0 && v <= 10000.0 => Ok(v * 10.0),
+                    _ => Err(format!("boards[{i}].{k} must be between 0 and 10000 cm")),
+                };
+                let mut board = Board::rect(pos("x_cm")?, pos("y_cm")?, size("width_cm")?, size("depth_cm")?);
+                board.angle = b.num("angle_deg")?.unwrap_or(0.0).to_radians();
+                boards.push(board);
+            }
+            return Ok(Table { boards, shape: None, wood: Default::default() });
+        }
+        let kind = match a.str("table_shape")? {
+            None => ShapeKind::Rectangle,
+            Some(k) => ShapeKind::from_key(k).ok_or_else(|| format!("unknown table_shape `{k}`"))?,
+        };
+        let p = Shape::preset(kind);
+        let count = a.uint("module_count")?.map_or(p.count, |n| n as usize);
+        if !(1..=50).contains(&count) {
+            return Err("`module_count` must be between 1 and 50".into());
+        }
+        Ok(Table::from_shape(Shape {
+            kind,
+            width: cm("table_width_cm", p.width)?,
+            depth: cm("table_depth_cm", p.depth)?,
+            shelf: cm("shelf_depth_cm", p.shelf)?,
+            count,
+        }))
     }
 
     fn apply_template(&mut self, name: &str) -> ToolResult {
@@ -857,7 +954,7 @@ impl Server {
 
     fn add_part(&mut self, a: &Args) -> ToolResult {
         let def = self.resolve(a.req_str("article")?)?;
-        let centre = self.layout.table.bounds().center();
+        let centre = self.layout.table.main_board().map_or(Vec2::ZERO, Board::center);
         let x = a.num("x_mm")?.unwrap_or(centre.x);
         let y = a.num("y_mm")?.unwrap_or(centre.y);
         let heading = a.num("heading_deg")?.unwrap_or(0.0).to_radians();
@@ -1075,11 +1172,10 @@ impl Server {
         let an = self.layout.analyze();
         let size = an.bounds.size();
         let mut text = format!(
-            "Centred: the track spans {} × {} mm on a {} × {} mm table.",
+            "Centred on the largest board: the track spans {} × {} mm; {}.",
             r1(size.x),
             r1(size.y),
-            r1(self.layout.table.width),
-            r1(self.layout.table.depth)
+            table_text(&self.layout.table)
         );
         if !an.off_table.is_empty() {
             let _ = write!(text, " It does not fit: {} part(s) off the table.", an.off_table.len());
@@ -1090,12 +1186,10 @@ impl Server {
     fn get_layout(&self) -> Output {
         let an = self.layout.analyze();
         let l = links(&an);
-        let t = self.layout.table;
         let mut text = format!(
-            "Layout \"{}\": table {} × {} mm, default catalogue {}, {} part(s){}.\n",
+            "Layout \"{}\": {}, default catalogue {}, {} part(s){}.\n",
             self.layout.name,
-            r1(t.width),
-            r1(t.depth),
+            table_text(&self.layout.table),
             self.catalog,
             self.layout.parts.len(),
             if an.is_closed() { ", closed circuit" } else { "" }
@@ -1127,7 +1221,7 @@ impl Server {
             text,
             json!({
                 "name": self.layout.name,
-                "table": {"width_mm": r1(t.width), "depth_mm": r1(t.depth)},
+                "table": table_json(&self.layout.table),
                 "catalog": self.catalog,
                 "file": self.file.as_ref().map(|f| f.display().to_string()),
                 "parts": parts,
@@ -1207,7 +1301,7 @@ impl Server {
         let size = an.bounds.size();
         let _ = writeln!(
             text,
-            "Track length {} m. Track spans {} × {} mm, from ({}, {}) to ({}, {}); table {} × {} mm.",
+            "Track length {} m. Track spans {} × {} mm, from ({}, {}) to ({}, {}); {}.",
             (an.track_length / 10.0).round() / 100.0,
             r1(size.x),
             r1(size.y),
@@ -1215,8 +1309,7 @@ impl Server {
             r1(an.bounds.min.y),
             r1(an.bounds.max.x),
             r1(an.bounds.max.y),
-            r1(self.layout.table.width),
-            r1(self.layout.table.depth)
+            table_text(&self.layout.table)
         );
         let mut data = json!({
             "parts": self.layout.parts.len(),
@@ -1449,12 +1542,11 @@ impl Server {
         }
         let an = self.layout.analyze();
         Ok(Output::text(format!(
-            "Opened \"{}\" from {}: {} part(s), table {} × {} mm, {}.{note}",
+            "Opened \"{}\" from {}: {} part(s), {}, {}.{note}",
             self.layout.name,
             p.display(),
             self.layout.parts.len(),
-            r1(self.layout.table.width),
-            r1(self.layout.table.depth),
+            table_text(&self.layout.table),
             if an.is_closed() { "closed circuit" } else { "not closed" }
         )))
     }

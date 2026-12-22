@@ -164,12 +164,11 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
 
     // Bill of materials and extents.
     let mut bom: HashMap<&str, BomLine> = HashMap::new();
-    let table = layout.table.bounds().expand(0.5);
     for p in &layout.parts {
         let def = layout.def_of(p);
         a.track_length += def.length();
         let b = layout.part_bounds(p);
-        if !(table.contains(b.min) && table.contains(b.max)) {
+        if !layout.table.covers(&layout.world_segments(p), 0.5) {
             a.off_table.push(p.id);
         }
         a.bounds = a.bounds.union(b);

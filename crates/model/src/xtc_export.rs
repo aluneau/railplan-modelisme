@@ -62,7 +62,9 @@ pub fn export_xtc(layout: &Layout) -> String {
     let _ = writeln!(o, "{VERSION}");
     let _ = writeln!(o, "TITLE1 {}", layout.name.replace(['\r', '\n'], " "));
     let _ = writeln!(o, "TITLE2 ");
-    let _ = writeln!(o, "ROOMSIZE {} x {}", inch(layout.table.width), inch(layout.table.depth));
+    let room = layout.table.bounds();
+    let room = if room.is_empty() { geom::Vec2::ZERO } else { room.max };
+    let _ = writeln!(o, "ROOMSIZE {} x {}", inch(room.x), inch(room.y));
     let _ = writeln!(o, "SCALE {}", main_scale(layout));
     let _ = writeln!(o, "LAYERS 0 1 0 1 0 0 0 1 0 \"Main\"");
     let _ = writeln!(o, "LAYERS CURRENT 0");
@@ -101,8 +103,37 @@ pub fn export_xtc(layout: &Layout) -> String {
         }
         let _ = writeln!(o, "\tEND$SEGS");
     }
+    write_table(o, layout, layout.parts.len() + 1);
     let _ = writeln!(o, "END$TRACKS");
     out
+}
+
+/// Benchwork option of XTrackCAD (`type << 24 | size << 8 | orientation`):
+/// a plain rectangular batten, and an L-girder.
+const BENCH_RECT: u32 = 0x0002_0600;
+const BENCH_L_GIRDER: u32 = 0x0106_0A00;
+
+/// Board outlines as table edges (`Q3`), frames as benchwork (`B3`), each a `DRAW` record.
+fn write_table(o: &mut String, layout: &Layout, first_index: usize) {
+    let mut index = first_index;
+    let mut draw = |o: &mut String, line: String| {
+        let _ = writeln!(o, "DRAW {index} 0 0 0 0 0.000000 0.000000 0 0.000000");
+        let _ = writeln!(o, "\t{line}");
+        let _ = writeln!(o, "\tEND");
+        index += 1;
+    };
+    for b in &layout.table.boards {
+        let outline = b.outline();
+        for i in 0..outline.len() {
+            let (p, q) = (outline[i], outline[(i + 1) % outline.len()]);
+            draw(o, format!("Q3 0 0.187500 {} 0 {} 0", point(p), point(q)));
+        }
+    }
+    let width = inch(layout.table.wood.thickness);
+    for m in layout.table.frame_members() {
+        let option = if m.kind == crate::table::MemberKind::Girder { BENCH_L_GIRDER } else { BENCH_RECT };
+        draw(o, format!("B3 16760832 {width} {} 0 {} 0 {option}", point(m.a), point(m.b)));
+    }
 }
 
 #[cfg(test)]
@@ -127,8 +158,7 @@ mod tests {
         assert_eq!(report.skipped_total(), 0, "{name}: {report:?}");
         assert_eq!(back.parts.len(), layout.parts.len(), "{name}");
         assert_eq!(back.analyze().joints.len(), layout.analyze().joints.len(), "{name}");
-        assert!((back.table.width - layout.table.width).abs() < 0.01, "{name}");
-        assert!((back.table.depth - layout.table.depth).abs() < 0.01, "{name}");
+        assert!(back.table.bounds().max.distance(layout.table.bounds().max) < 0.01, "{name}");
         for (p, q) in layout.parts.iter().zip(&back.parts) {
             let (a, b) = (layout.world_ends(p), back.world_ends(q));
             assert_eq!(a.len(), b.len(), "{name}");
@@ -164,6 +194,24 @@ mod tests {
             let (back, _) = import_xtc(&export_xtc(&l));
             assert_eq!(back.name, l.name);
             assert!(back.analyze().is_closed(), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn boards_and_frames_survive_a_round_trip() {
+        use crate::table::{Frame, Shape, ShapeKind, Table};
+        let mut layout = Layout { table: Table::from_shape(Shape::preset(ShapeKind::U)), ..Default::default() };
+        layout.table.boards[0].frame = Frame::LGirder;
+        layout.table.boards[1].frame = Frame::Box;
+        let text = export_xtc(&layout);
+        assert!(text.contains("\tQ3 0 0.187500 0.000000 0.000000 0 "), "table edges");
+        assert!(text.contains(&format!(" {BENCH_L_GIRDER}\n")), "L-girders");
+        assert!(text.contains(&format!(" {BENCH_RECT}\n")), "battens");
+        let (back, _) = import_xtc(&text);
+        assert_eq!(back.table.boards.len(), 3);
+        for (a, b) in layout.table.boards.iter().zip(&back.table.boards) {
+            assert!(a.pos.distance(b.pos) < 0.01 && (a.width - b.width).abs() < 0.01, "{a:?} → {b:?}");
+            assert!((a.depth - b.depth).abs() < 0.01, "{a:?} → {b:?}");
         }
     }
 

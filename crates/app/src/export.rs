@@ -11,13 +11,17 @@ fn esc(s: &str) -> String {
 }
 
 pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
-    let t = layout.table;
-    let bom_rows = analysis.bom.len() as f64;
+    let table = layout.table.bounds();
+    let area = if table.is_empty() { layout.bounds() } else { table };
+    let area = if area.is_empty() { geom::Bounds { min: Vec2::ZERO, max: Vec2::new(1000.0, 1000.0) } } else { area };
+    let cuts = layout.table.cut_list();
+    let bom_rows = (analysis.bom.len() + cuts.len() + if cuts.is_empty() { 0 } else { 1 }) as f64;
     let margin = 40.0;
     let footer = 70.0 + bom_rows * 14.0;
-    let (w, h) = (t.width + 2.0 * margin, t.depth + 2.0 * margin + footer);
+    let size = area.size();
+    let (w, h) = (size.x + 2.0 * margin, size.y + 2.0 * margin + footer);
     // world (y-up) → SVG (y-down), with a margin around the table
-    let p = |v: Vec2| (v.x + margin, t.depth - v.y + margin);
+    let p = |v: Vec2| (v.x - area.min.x + margin, area.max.y - v.y + margin);
     let path = |seg: &Segment| -> String {
         let mut d = String::new();
         for (i, q) in seg.points(0.2).into_iter().enumerate() {
@@ -26,6 +30,9 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         }
         d
     };
+    let poly = |pts: &[Vec2]| -> String {
+        pts.iter().map(|q| p(*q)).map(|(x, y)| format!("{x:.1},{y:.1}")).collect::<Vec<_>>().join(" ")
+    };
 
     let mut s = String::new();
     let _ = writeln!(
@@ -33,30 +40,37 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.1}mm" height="{h:.1}mm" viewBox="0 0 {w:.1} {h:.1}" font-family="Helvetica, Arial, sans-serif">"#
     );
     let _ = writeln!(s, r##"<rect x="0" y="0" width="{w:.1}" height="{h:.1}" fill="#ffffff"/>"##);
-    let _ = writeln!(
-        s,
-        r##"<rect x="{margin}" y="{margin}" width="{:.1}" height="{:.1}" fill="#eef3e8" stroke="#8fa47c" stroke-width="1.5"/>"##,
-        t.width, t.depth
-    );
-    // 10 cm grid
+    // boards, their 10 cm grid, and their frames (dashed, under the top)
     let mut grid = String::new();
-    let mut x = 100.0;
-    while x < t.width {
-        let _ = write!(grid, "M{:.1} {margin} v{:.1} ", x + margin, t.depth);
-        x += 100.0;
-    }
-    let mut y = 100.0;
-    while y < t.depth {
-        let _ = write!(grid, "M{margin} {:.1} h{:.1} ", y + margin, t.width);
-        y += 100.0;
+    for b in &layout.table.boards {
+        let _ = writeln!(
+            s,
+            r##"<polygon points="{}" fill="#eef3e8" stroke="#8fa47c" stroke-width="1.5"/>"##,
+            poly(&b.outline())
+        );
+        for (a, c) in b.grid_lines(100.0) {
+            let ((x0, y0), (x1, y1)) = (p(a), p(c));
+            let _ = write!(grid, "M{x0:.1} {y0:.1} L{x1:.1} {y1:.1} ");
+        }
     }
     let _ = writeln!(s, r##"<path d="{grid}" stroke="#d3ddc8" stroke-width="0.5" fill="none"/>"##);
+    let mut frame = String::new();
+    for m in layout.table.frame_members() {
+        let ((x0, y0), (x1, y1)) = (p(m.a), p(m.b));
+        let _ = write!(frame, "M{x0:.1} {y0:.1} L{x1:.1} {y1:.1} ");
+    }
+    if !frame.is_empty() {
+        let _ = writeln!(
+            s,
+            r##"<path d="{frame}" stroke="#b08850" stroke-width="{:.1}" stroke-opacity="0.35" fill="none"/>"##,
+            layout.table.wood.thickness
+        );
+    }
     let _ = writeln!(
         s,
-        r##"<text x="{margin}" y="{:.1}" font-size="9" fill="#555">Table {:.0} × {:.0} cm — échelle 1:1 (imprimer à 100 %)</text>"##,
+        r##"<text x="{margin}" y="{:.1}" font-size="9" fill="#555">Table {} — échelle 1:1 (imprimer à 100 %)</text>"##,
         margin - 8.0,
-        t.width / 10.0,
-        t.depth / 10.0
+        layout.table.describe_fr()
     );
 
     // track
@@ -92,7 +106,7 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
     }
 
     // title and parts list
-    let mut y = t.depth + 2.0 * margin + 10.0;
+    let mut y = size.y + 2.0 * margin + 10.0;
     let _ = writeln!(
         s,
         r##"<text x="{margin}" y="{y:.1}" font-size="12" font-weight="bold" fill="#1f2328">{} — {} pièces, {:.2} m de voie</text>"##,
@@ -109,6 +123,21 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         };
         let _ = writeln!(s, r##"<text x="{margin}" y="{y:.1}" font-size="9" fill="#1f2328">{}</text>"##, esc(&text));
         y += 14.0;
+    }
+    if !cuts.is_empty() {
+        let _ = writeln!(
+            s,
+            r##"<text x="{margin}" y="{y:.1}" font-size="9" font-weight="bold" fill="#1f2328">Bois à couper</text>"##
+        );
+        y += 14.0;
+        for c in &cuts {
+            let _ = writeln!(
+                s,
+                r##"<text x="{margin}" y="{y:.1}" font-size="9" fill="#1f2328">{}</text>"##,
+                esc(&crate::library::cut_text(c))
+            );
+            y += 14.0;
+        }
     }
     s.push_str("</svg>\n");
     s

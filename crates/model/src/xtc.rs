@@ -274,6 +274,8 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     let lines: Vec<&str> = text.lines().collect();
     let mut i = 0;
     let mut table_set = false;
+    let mut edges: Vec<(Vec2, Vec2)> = Vec::new();
+    let pt = |t: &[String], i: usize, j: usize| Some(Vec2::new(num(t, i)? * MM_PER_INCH, num(t, j)? * MM_PER_INCH));
     while i < lines.len() {
         let line = lines[i];
         i += 1;
@@ -301,7 +303,7 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
             "ROOMSIZE" if !table_set => {
                 // ROOMSIZE w x h
                 if let (Some(w), Some(h)) = (num(&header, 1), num(&header, 3)) {
-                    imp.layout.table = Table { width: w * MM_PER_INCH, depth: h * MM_PER_INCH };
+                    imp.layout.table = Table::rect(w * MM_PER_INCH, h * MM_PER_INCH);
                     table_set = true;
                 }
             }
@@ -317,9 +319,28 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                     *imp.report.skipped.entry("pièces illisibles".into()).or_default() += 1;
                 }
             }
+            "TABLEEDGE" => {
+                // TABLEEDGE index layer options ... x1 y1 x2 y2
+                if let (Some(a), Some(b)) = (pt(&header, 6, 7), pt(&header, 8, 9)) {
+                    edges.push((a, b));
+                }
+            }
+            "DRAW" => {
+                // Q3 color width x1 y1 elev x2 y2 elev (older: Q color width x1 y1 x2 y2)
+                for t in body.iter().filter(|t| t.first().is_some_and(|k| k == "Q3" || k == "Q")) {
+                    let (i, j) = if t.len() >= 9 { (3, 6) } else { (3, 5) };
+                    if let (Some(a), Some(b)) = (pt(t, i, i + 1), pt(t, j, j + 1)) {
+                        edges.push((a, b));
+                    }
+                }
+            }
             "TURNTABLE" => *imp.report.skipped.entry("plaques tournantes".into()).or_default() += 1,
             _ => {}
         }
+    }
+    let boards = crate::table::boards_from_edges(&edges, 0.3);
+    if !boards.is_empty() {
+        imp.layout.table = Table { boards, shape: None, wood: Default::default() };
     }
     (imp.layout, imp.report)
 }
@@ -387,7 +408,7 @@ mod tests {
         let (layout, report) = import_xtc(&text);
         let turnouts = text.lines().filter(|l| l.starts_with("TURNOUT")).count();
         assert_eq!(report.parts, turnouts, "{name}");
-        assert!(layout.table.width > 1000.0);
+        assert!(layout.table.size().x > 1000.0);
         let a = layout.analyze();
         // the file has 10 connections with 1.5–5.3 mm play; they show up as imperfect joints
         assert_eq!(a.gaps.len(), 10);

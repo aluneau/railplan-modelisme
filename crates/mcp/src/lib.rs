@@ -23,7 +23,7 @@ const INSTRUCTIONS: &str = "\
 railplan designs model-railway track plans from manufacturer catalogues (default: Trix C-Track, H0). \
 Units: millimetres, x to the right, y up, headings in degrees counter-clockwise (0 = +x). \
 The server holds one current layout in memory. Typical workflow: \
-1) new_layout (table size, catalogue) — or apply_template for a ready-made oval; \
+1) new_layout (table size or shape: rectangle, L, U, walls, modules; catalogue) — or apply_template for a ready-made oval; \
 2) search_parts to find article numbers; \
 3) add_part for the first piece, then attach_part / extend to lay track from open ends \
 (extend takes a sequence such as \"S S C C C C C C\": S straight 188.3 mm, C curve R1 30° turning left, \
