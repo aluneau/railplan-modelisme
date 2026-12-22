@@ -171,8 +171,11 @@ vous connaissez la distance pour le mettre à l'échelle.
 - La flèche d'un véhicule montre son sens : cliquez-la pour le retourner. **Retourner le train** retourne le train entier.
 - Les trains s'arrêtent aux heurtoirs, aux signaux rouges et derrière le train qui les précède.
 - **Poser / retirer des signaux** : les signaux sont automatiques. Rouge, le canton est occupé ; jaune, le signal suivant est
-  rouge. Cliquez-en un pour le garder au rouge.
+  rouge. Cliquez-en un pour le garder au rouge. **Lumineux** ou **Sémaphores** choisit leur aspect : le bras d'un
+  sémaphore est horizontal pour l'arrêt, levé à moitié pour la prudence et dressé quand la voie est libre.
 - **Commande du réseau**, à droite : cantons nommés, détecteurs qui comptent les trains, adresses des moteurs.
+
+![Les sémaphores](images/fr/semaphores.png)
 
 **Les boutons d'itinéraire.** Un seul clic pour tout un itinéraire :
 

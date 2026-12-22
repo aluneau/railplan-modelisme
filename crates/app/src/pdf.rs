@@ -494,7 +494,7 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
             analysis.item_count(),
             analysis.track_length / 1000.0,
             paper.name,
-            if grid.page.0 > grid.page.1 { "paysage" } else { "portrait" }
+            if grid.page.0 > grid.page.1 { lang::tr!("paysage", "landscape") } else { "portrait" }
         ),
     );
     let plan_box = (MARGIN, MARGIN, land.0 * 0.62, land.1 - 2.0 * MARGIN - 16.0);

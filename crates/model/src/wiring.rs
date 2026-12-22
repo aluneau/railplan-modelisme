@@ -442,6 +442,15 @@ pub fn signal(layout: &Layout, sim: &Sim, index: usize) -> Diagram {
         on: s.closed,
         action: Action::Signal(index),
     });
+    if layout.signal_look == crate::SignalLook::Semaphore {
+        d.notes.push(
+            lang::tr!(
+                "Ce schéma est celui d'un signal lumineux. Le bras d'un sémaphore est mû par un moteur, à brancher selon sa notice.",
+                "This diagram is for a light signal. The arm of a semaphore is moved by a motor: wire it as its instructions say."
+            )
+            .into(),
+        );
+    }
     // the track in front of it
     let stop = aspect == Aspect::Stop;
     let (top, low) = (270.0, 300.0);

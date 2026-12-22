@@ -164,8 +164,11 @@ known distance to scale it.
 - The arrow on a vehicle shows which way it faces: click it to turn it round. **Turn the train round** turns the whole train.
 - Trains stop at buffers, at red signals and behind the train ahead.
 - **Place / remove signals**: signals are automatic. Red, the block is occupied; yellow, the next signal is red.
-  Click one to hold it at red.
+  Click one to hold it at red. **Lights** or **Semaphores** chooses their look: the arm of a semaphore is level for
+  stop, half raised for caution and upright for clear.
 - **Layout control**, on the right: named blocks, detectors that count trains, and motor addresses.
+
+![Semaphores](images/semaphores.png)
 
 **Route buttons.** One click for a whole route:
 

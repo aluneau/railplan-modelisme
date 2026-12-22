@@ -479,6 +479,15 @@ impl RailApp {
                     }
                 }
                 "showcase" => self.demo_showcase(),
+                "semaphores" => self.layout.signal_look = model::SignalLook::Semaphore,
+                "signal" => {
+                    // from near, a little beside the track
+                    let s = self.layout.signals.last().cloned();
+                    if let Some((at, dir)) = s.and_then(|s| model::sim::signal_marker(&self.layout, &s)) {
+                        self.view3d.look_at(at, dir);
+                        self.fit_pending = false;
+                    }
+                }
                 "mountain" => self.demo_mountain(),
                 "bend" => self.demo_shaping(false),
                 "handlaid" => self.demo_shaping(true),

@@ -122,6 +122,21 @@ pub struct Signal {
     pub closed: bool,
 }
 
+/// What the signals of a layout look like. They all work the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SignalLook {
+    #[default]
+    Light,
+    /// A mast with an arm: level for stop, half raised for caution, upright for clear.
+    Semaphore,
+}
+
+impl SignalLook {
+    fn is_light(&self) -> bool {
+        *self == SignalLook::Light
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub format: u32,
@@ -132,6 +147,8 @@ pub struct Layout {
     pub defs: BTreeMap<String, Arc<PartDef>>,
     #[serde(default)]
     pub signals: Vec<Signal>,
+    #[serde(default, skip_serializing_if = "SignalLook::is_light")]
+    pub signal_look: SignalLook,
     /// Heights fixed by the user; the others are computed.
     #[serde(default)]
     pub heights: Vec<elevation::HeightMark>,
@@ -170,6 +187,7 @@ impl Default for Layout {
             parts: Vec::new(),
             defs: BTreeMap::new(),
             signals: Vec::new(),
+            signal_look: SignalLook::default(),
             heights: Vec::new(),
             relief: elevation::ReliefSettings::default(),
             decor: Vec::new(),

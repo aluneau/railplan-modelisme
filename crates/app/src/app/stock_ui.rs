@@ -237,7 +237,7 @@ impl RailApp {
     pub(super) fn consist_summary(t: &model::sim::Train) -> String {
         let named = t.consist.iter().any(|v| !v.name.is_empty());
         if !named {
-            return lang::trf!("{} voiture{}", "{} coach{}", t.cars(), plural(t.cars()));
+            return lang::trf!("{} voiture{}", "{} car{}", t.cars(), plural(t.cars()));
         }
         lang::trf!("{} véhicule{} · {}", "{} vehicle{} · {}", t.consist.len(), plural(t.consist.len()), cm(t.length()))
     }

@@ -321,7 +321,8 @@ impl RailApp {
                     });
                 }
                 ui.label(
-                    RichText::new(lang::trf!("{} passage{}", "{} pass{}", st.count, plural(st.count as usize))).small(),
+                    RichText::new(lang::trf!("{} passage{}", "{} train{} seen", st.count, plural(st.count as usize)))
+                        .small(),
                 );
             });
             if let Some(last) = &st.last_train {

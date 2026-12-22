@@ -446,6 +446,27 @@ fn signals_are_placed_on_the_side_clicked_and_removed_again() {
 }
 
 #[test]
+fn signals_can_be_semaphores() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().demo_trains();
+    h.run_steps(3);
+    h.get_by_label("Sémaphores").click();
+    h.run_steps(3);
+    assert_eq!(h.state().layout.signal_look, model::SignalLook::Semaphore);
+    h.state_mut().layout.signals[0].closed = true;
+    h.run_steps(8);
+    screenshot(&mut h, "22_semaphores");
+    // kept in the file, and undone like the rest
+    let json = serde_json::to_string(&h.state().layout).unwrap();
+    let back: model::Layout = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.signal_look, model::SignalLook::Semaphore);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    assert_eq!(h.state().layout.signal_look, model::SignalLook::Light);
+}
+
+#[test]
 fn trains_stop_at_a_closed_signal() {
     let mut h = harness();
     operate(&mut h, Template::Oval);

@@ -109,6 +109,13 @@ impl View3d {
         self.view == View::Cab
     }
 
+    /// Stand a little behind a place of the plan, looking along `dir`.
+    pub fn look_at(&mut self, at: Vec2, dir: Vec2) {
+        self.target = V3::on(at, 50.0);
+        (self.yaw, self.pitch, self.dist) = ((-dir).angle() + 0.35, 0.22, 420.0);
+        self.moved = true;
+    }
+
     pub fn zoom(&mut self, k: f64) {
         self.dist = (self.dist / k).clamp(80.0, 40_000.0);
         self.moved = true;
@@ -613,7 +620,7 @@ impl RailApp {
 
     // ------------------------------------------------------------------ what moves
 
-    fn build_moving(&self, net: &Network, elev: &Elevations, now: f64) -> Mesh {
+    fn build_moving(&self, ctx: &egui::Context, net: &Network, elev: &Elevations, now: f64) -> Mesh {
         let mut m = Mesh::default();
         let heights = Heights::new(elev);
         let operate = self.mode == Mode::Operate;
@@ -692,6 +699,15 @@ impl RailApp {
             // it faces the trains that come
             let f = Frame3::flat(V3::on(at, elev.height_at(EndRef { part: s.part, end: s.end })), -dir);
             let dark = Color32::from_rgb(0x26, 0x29, 0x2E);
+            if f.o.z > 0.5 * g {
+                // above the ground, a bracket holds it to the track
+                m.block(&f, v3(-0.3 * g, -g, -0.2 * g), v3(0.3 * g, 0.35 * g, 0.0), Color32::from_gray(0x70));
+            }
+            if self.layout.signal_look == model::SignalLook::Semaphore {
+                let raised = f64::from(super::operate::arm_raised(ctx, "3d", at, aspect));
+                build_semaphore(&mut m, &f, g, raised, aspect_color(aspect));
+                continue;
+            }
             m.block(&f, v3(-0.08 * g, -0.08 * g, 0.0), v3(0.08 * g, 0.08 * g, 3.0 * g), Color32::from_gray(0x90));
             m.block(&f, v3(-0.12 * g, -0.32 * g, 2.6 * g), v3(0.12 * g, 0.32 * g, 4.4 * g), dark);
             for (k, a) in [Aspect::Stop, Aspect::Caution, Aspect::Clear].into_iter().enumerate() {
@@ -912,7 +928,7 @@ impl RailApp {
             ctx.request_repaint();
         }
         let shot = self.view3d.shot();
-        let moving = self.build_moving(&net, &elev, now);
+        let moving = self.build_moving(&ctx, &net, &elev, now);
         self.click_3d(&resp, &painter, &net, &elev, &shot, now);
 
         let b = self.layout.table.bounds().union(self.layout.bounds());
@@ -1228,6 +1244,30 @@ impl RailApp {
             _ => {}
         }
     }
+}
+
+/// A lattice mast and its arm, on the right of the driver, who looks at the face `f.x`.
+fn build_semaphore(m: &mut Mesh, f: &Frame3, g: f64, raised: f64, lamp: Color32) {
+    let (steel, top) = (Color32::from_gray(0x8A), 5.2 * g);
+    m.block(f, v3(-0.3 * g, -0.3 * g, 0.0), v3(0.3 * g, 0.3 * g, 0.15 * g), Color32::from_gray(0x70));
+    for s in [-1.0, 1.0] {
+        let y = s * 0.15 * g;
+        m.block(f, v3(-0.05 * g, y - 0.04 * g, 0.0), v3(0.05 * g, y + 0.04 * g, top), steel);
+    }
+    for k in 0..9 {
+        let z = (0.5 + 0.55 * f64::from(k)) * g;
+        m.block(f, v3(-0.04 * g, -0.15 * g, z), v3(0.04 * g, 0.15 * g, z + 0.06 * g), steel);
+    }
+    // the arm turns about a point near the top, in front of the mast
+    let (sin, cos) = raised.sin_cos();
+    let arm =
+        Frame3 { o: f.at(v3(0.09 * g, 0.0, 4.7 * g)), x: f.x, y: f.y * cos + f.z * sin, z: f.z * cos - f.y * sin };
+    let (len, w) = (1.5 * g, 0.17 * g);
+    let (red, white) = (Color32::from_rgb(0xD3, 0x2F, 0x2F), Color32::from_gray(0xF2));
+    for (a, b, c) in [(-0.3 * g, 0.62 * len, red), (0.62 * len, 0.8 * len, white), (0.8 * len, len, red)] {
+        m.block(&arm, v3(0.0, a, -w), v3(0.06 * g, b, w), c);
+    }
+    m.glow_block(f, v3(0.05 * g, -0.45 * g, 4.05 * g), v3(0.17 * g, -0.15 * g, 4.35 * g), lamp);
 }
 
 /// One vehicle between two points of the rails, front first.

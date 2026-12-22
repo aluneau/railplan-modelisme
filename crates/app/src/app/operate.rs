@@ -6,6 +6,7 @@ use crate::library::Named as _;
 use crate::render::{self, PartLook};
 use egui::{Align2, Color32, FontId, Pos2, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2 as UVec2};
 use geom::Vec2;
+use model::SignalLook;
 use model::network::Network;
 use model::power::System;
 use model::sim::{Aspect, Status, signal_marker};
@@ -59,6 +60,18 @@ struct Under {
 enum Chip {
     Cut(usize),
     Turn(usize),
+}
+
+/// How far the arm of a semaphore is raised, in radians. It takes a moment to move.
+pub(super) fn arm_raised(ctx: &egui::Context, view: &str, foot: Vec2, aspect: Aspect) -> f32 {
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let to = match aspect {
+        Aspect::Stop => 0.0,
+        Aspect::Caution => quarter / 2.0,
+        Aspect::Clear => quarter,
+    };
+    let id = egui::Id::unique(("semaphore", view, foot.x.round() as i64, foot.y.round() as i64));
+    ctx.animate_value_with_time(id, to, 0.4)
 }
 
 impl RailApp {
@@ -470,7 +483,7 @@ impl RailApp {
             } else {
                 lang::trf!(
                     "{n} {} automatique{}. Rouge : un train avant le signal suivant · jaune : le signal suivant est rouge.", "{n} automatic {0}{1:.0}. Red: a train before the next signal · yellow: the next signal is red.",
-                    if n > 1 { "signaux" } else { "signal" },
+                    if n > 1 { lang::tr!("signaux", "signals") } else { "signal" },
                     plural(n)
                 )
             })
@@ -483,6 +496,20 @@ impl RailApp {
             .clicked()
         {
             self.tool = if editing { Tool::Drive } else { Tool::Signals };
+        }
+        if editing || !self.layout.signals.is_empty() {
+            let mut look = self.layout.signal_look;
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut look, SignalLook::Light, lang::tr!("Lumineux", "Lights"));
+                ui.selectable_value(&mut look, SignalLook::Semaphore, lang::tr!("Sémaphores", "Semaphores"))
+                    .on_hover_text(lang::tr!(
+                        "Bras horizontal : arrêt · levé à moitié : prudence · dressé : voie libre",
+                        "Arm level: stop · half raised: caution · upright: clear"
+                    ));
+            });
+            if look != self.layout.signal_look {
+                self.edit(|l| l.signal_look = look);
+            }
         }
         if editing {
             ui.label(
@@ -976,6 +1003,10 @@ points to and it turns right round."),
     ) {
         let c = self.cam.to_screen(foot);
         let r = (self.cam.scale as f32 * 6.0).clamp(4.0, 9.0);
+        if self.layout.signal_look == SignalLook::Semaphore {
+            let raised = arm_raised(painter.ctx(), "2d", foot, aspect);
+            return self.draw_semaphore(painter, c, dir, r, raised, aspect, hot, alpha);
+        }
         // mast toward the back, lamp in front
         let back = self.cam.to_screen(foot - dir * 14.0);
         painter.line_segment([back, c], Stroke::new(2.0, Color32::from_gray(60).gamma_multiply(alpha)));
@@ -988,6 +1019,43 @@ points to and it turns right round."),
                 if hot { self.pal.accent } else { Color32::from_gray(30).gamma_multiply(alpha) },
             ),
         );
+    }
+
+    /// The mast laid flat on the plan, as the driver sees it: the arm is on the right.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_semaphore(
+        &self,
+        painter: &egui::Painter,
+        pivot: Pos2,
+        dir: Vec2,
+        r: f32,
+        raised: f32,
+        aspect: Aspect,
+        hot: bool,
+        alpha: f32,
+    ) {
+        let up = UVec2::new(dir.x as f32, -dir.y as f32);
+        let right = UVec2::new(-up.y, up.x);
+        let ink = if hot { self.pal.accent } else { Color32::from_gray(45) }.gamma_multiply(alpha);
+        let foot = pivot - up * (3.0 * r);
+        painter.line_segment([foot, pivot + up * (0.6 * r)], Stroke::new(if hot { 3.0 } else { 2.0 }, ink));
+        painter.line_segment([foot - right * (0.7 * r), foot + right * (0.7 * r)], Stroke::new(2.0, ink));
+        let along = right * raised.cos() + up * raised.sin();
+        let across = UVec2::new(-along.y, along.x);
+        let blade = |a: f32, b: f32, w: f32| {
+            vec![
+                pivot + along * a - across * w,
+                pivot + along * b - across * w,
+                pivot + along * b + across * w,
+                pivot + along * a + across * w,
+            ]
+        };
+        let (len, w) = (3.4 * r, 0.42 * r);
+        let red = aspect_color(Aspect::Stop).gamma_multiply(alpha);
+        painter.add(egui::Shape::convex_polygon(blade(0.0, len, w), red, Stroke::new(1.0, ink)));
+        let white = Color32::WHITE.gamma_multiply(alpha);
+        painter.add(egui::Shape::convex_polygon(blade(0.62 * len, 0.8 * len, w), white, Stroke::NONE));
+        painter.circle(pivot, 0.6 * r, aspect_color(aspect).gamma_multiply(alpha), Stroke::new(1.5, ink));
     }
 
     /// Demo state: signals and two trains running on the current layout.

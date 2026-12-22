@@ -571,7 +571,7 @@ block of its own, insulated at both ends.",
                 lang::trf!(
                     "{} ont la même adresse {a} : ils obéissent ensemble.",
                     "{} have the same address {a}: they obey together.",
-                    names.join(" et ")
+                    names.join(lang::tr!(" et ", " and "))
                 ),
             );
         }
