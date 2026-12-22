@@ -42,7 +42,8 @@ impl RailApp {
         let scale = self.layout.def_of(self.layout.part(from.part)?).scale.clone();
         if let Some(e) = hovered_end.filter(|e| *e != from) {
             let to = self.layout.world_end(e.part, e.end)?;
-            let segments = flex::biarc(start, to)?;
+            let comfort = flex::min_comfortable_radius(catalog::gauge_mm(&scale));
+            let segments = flex::join(start, to, !self.settings.no_easements, comfort)?;
             return Some(FlexPlan { segments, end: to.reversed(), joins: Some(e), scale });
         }
         let (segments, end) = flex::free_flex(start, world, straight)?;

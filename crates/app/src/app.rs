@@ -58,6 +58,9 @@ struct Settings {
     dark: bool,
     catalog: Option<String>,
     last_dir: Option<PathBuf>,
+    /// Flex joins without transition curves (they are on by default).
+    #[serde(default)]
+    no_easements: bool,
 }
 
 /// The joint the last placed part hangs from, so Tab can flip it.
@@ -1066,6 +1069,17 @@ impl RailApp {
                 .small()
                 .color(pal.accent),
             );
+            let mut eased = !self.settings.no_easements;
+            if ui
+                .checkbox(&mut eased, "Courbes de transition")
+                .on_hover_text(
+                    "En reliant deux extrémités, la courbure augmente progressivement au lieu de changer d'un coup : \
+                     les trains entrent en courbe sans à-coup, comme sur un vrai réseau.",
+                )
+                .changed()
+            {
+                self.settings.no_easements = !eased;
+            }
         }
 
         let parts = match self.cat_idx.map(|i| self.lib.get(i)) {

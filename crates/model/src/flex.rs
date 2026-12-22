@@ -92,6 +92,63 @@ pub fn biarc(from: Pose, to: Pose) -> Option<Vec<Segment>> {
     (turn < 1.5 * PI && !out.is_empty()).then_some(out)
 }
 
+/// Smooth track between two open ends with transition curves ("easements"):
+/// curvature grows gradually from the straight instead of jumping, as on real
+/// railways. Built as a quintic curve with zero curvature at both ends, then
+/// approximated by short tangent arcs. `None` when the ends face away.
+pub fn eased(from: Pose, to: Pose) -> Option<Vec<Segment>> {
+    let (p0, p1) = (from.pos, to.pos);
+    let d0 = Vec2::from_angle(from.heading);
+    let d1 = Vec2::from_angle(to.heading + PI);
+    let chord = p1.distance(p0);
+    if chord < 1.0 || (p1 - p0).dot(d0) <= 0.0 || (p1 - p0).dot(d1) <= 0.0 {
+        return None;
+    }
+    let (t0, t1) = (d0 * chord, d1 * chord);
+    let at = |t: f64| {
+        let (t2, t3) = (t * t, t * t * t);
+        let (t4, t5) = (t3 * t, t3 * t2);
+        let h0 = 1.0 - 10.0 * t3 + 15.0 * t4 - 6.0 * t5;
+        let h1 = t - 6.0 * t3 + 8.0 * t4 - 3.0 * t5;
+        let h4 = -4.0 * t3 + 7.0 * t4 - 3.0 * t5;
+        let h5 = 10.0 * t3 - 15.0 * t4 + 6.0 * t5;
+        let g0 = -30.0 * t2 + 60.0 * t3 - 30.0 * t4;
+        let g1 = 1.0 - 18.0 * t2 + 32.0 * t3 - 15.0 * t4;
+        let g4 = -12.0 * t2 + 28.0 * t3 - 15.0 * t4;
+        let g5 = -g0;
+        (p0 * h0 + t0 * h1 + t1 * h4 + p1 * h5, p0 * g0 + t0 * g1 + t1 * g4 + p1 * g5)
+    };
+    let n = ((chord / 40.0).ceil() as usize).clamp(6, 80);
+    let mut out = Vec::new();
+    let mut prev = Pose::new(p0, from.heading);
+    for k in 1..=n {
+        let (p, d) = at(k as f64 / n as f64);
+        if d.length() < 1e-9 {
+            return None;
+        }
+        let heading = if k == n { to.heading + PI } else { d.angle() };
+        let next = Pose::new(if k == n { p1 } else { p }, heading);
+        out.extend(biarc(prev, Pose::new(next.pos, next.heading + PI))?);
+        prev = next;
+    }
+    let turn: f64 = out.iter().map(|s| if let Segment::Arc { sweep, .. } = s { *sweep } else { 0.0 }).sum();
+    (turn < 1.5 * PI).then_some(out)
+}
+
+/// How two open ends are joined: with transition curves when the tightest
+/// radius stays comfortable (`comfort`) or close to the plain join's, else
+/// with the plain two-arc join.
+pub fn join(from: Pose, to: Pose, easements: bool, comfort: f64) -> Option<Vec<Segment>> {
+    let plain = biarc(from, to);
+    if !easements {
+        return plain;
+    }
+    let Some(soft) = eased(from, to) else { return plain };
+    let r = |s: &Option<Vec<Segment>>| s.as_ref().and_then(|s| min_radius(s)).unwrap_or(f64::INFINITY);
+    let ok = r(&Some(soft.clone()));
+    if plain.is_none() || ok >= comfort.min(0.85 * r(&plain)) { Some(soft) } else { plain }
+}
+
 /// Track leaving `from` and ending at `to`: one arc, or a straight with `straight`.
 /// Returns the segments and the outward pose of the far end.
 pub fn free_flex(from: Pose, to: Vec2, straight: bool) -> Option<(Vec<Segment>, Pose)> {
@@ -291,5 +348,50 @@ mod tests {
         let (a, b, cut) = split(&segs, from.pos, Vec2::new(150.0, 30.0)).unwrap();
         assert!((length(&a) + length(&b) - length(&segs)).abs() < 1e-6);
         assert!(cut.pos.distance(Vec2::new(150.0, 30.0)) < 20.0);
+    }
+
+    #[test]
+    fn eased_join_starts_and_ends_straight_and_is_smooth() {
+        // an S between two parallel straights offset sideways
+        let from = Pose::new(Vec2::new(0.0, 0.0), 0.0);
+        let to = Pose::new(Vec2::new(600.0, 120.0), PI);
+        let segs = eased(from, to).unwrap();
+        // continuous position and heading all along
+        let mut p = Vec2::new(0.0, 0.0);
+        let mut h = 0.0_f64;
+        let tangent = |s: &Segment, at_start: bool| {
+            let l = s.length();
+            let (q, t) = s.point_and_tangent_at(if at_start { 0.0 } else { l });
+            (q, t)
+        };
+        for s in &segs {
+            // segments may run either way round: orient by nearest end
+            let (a, ta) = tangent(s, true);
+            let (b, tb) = tangent(s, false);
+            let (start, ts, end, te) = if a.distance(p) < b.distance(p) { (a, ta, b, tb) } else { (b, -tb, a, -ta) };
+            assert!(start.distance(p) < 0.01, "gap at {p:?}");
+            assert!(crate::flex::tests::ang(ts.angle(), h) < 1e-3, "kink at {p:?}");
+            p = end;
+            h = te.angle();
+        }
+        assert!(p.distance(to.pos) < 0.01);
+        // gentle at the ends: the first and last arcs are much wider than the tightest one
+        let rad = |s: &Segment| if let Segment::Arc { radius, .. } = s { *radius } else { f64::INFINITY };
+        let tight = min_radius(&segs).unwrap();
+        assert!(
+            rad(&segs[0]) > 4.0 * tight && rad(segs.last().unwrap()) > 4.0 * tight,
+            "{} {} {}",
+            rad(&segs[0]),
+            rad(segs.last().unwrap()),
+            tight
+        );
+        // and the join picks it
+        assert_eq!(join(from, to, true, 300.0).unwrap().len(), segs.len());
+        assert!(join(from, to, false, 300.0).unwrap().len() <= 2);
+        assert!(tight > 300.0, "{tight}");
+    }
+
+    pub(super) fn ang(a: f64, b: f64) -> f64 {
+        geom::angle_diff(a, b).abs()
     }
 }
