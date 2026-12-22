@@ -250,7 +250,7 @@ photorealistic 3D, collaboration/cloud.
 
 [docs/parity.md](docs/parity.md) compares railplan with XTrackCAD command by command. The main things still missing:
 
-- **Track:** ties and roadbed drawn on the plan, splitting a catalogue piece, aligning to another object.
-- **Drawing:** joining, trimming and splitting lines, parallel lines, rounded corners.
-- **Trains:** turning one car round, clearance lines.
-- **Printing:** paper sizes other than A4, pictures above screen resolution.
+- **Track:** turning flexible track into a transition curve and back by command.
+- **Drawing:** Bézier lines with handles, curves by centre or tangent, every font of the system.
+- **Trains:** control objects of the original (panels wired to an outside program).
+- **Settings:** colours one by one, recorded demos, example layouts beyond the templates.

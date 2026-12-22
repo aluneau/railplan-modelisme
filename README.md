@@ -57,6 +57,7 @@ cargo run --release -p railplan
 - **macOS application:** `tools/bundle-macos.sh` makes `dist/railplan.app`.
 - **Linux:** building needs the usual desktop packages; on Debian or Ubuntu:
   `sudo apt install build-essential pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev`.
+  `tools/install-linux.sh` then installs it for you, with its icon and its entry in the applications menu.
 
 Then follow the [five-minute tour](docs/guide.md#a-first-layout-in-five-minutes).
 
@@ -77,7 +78,7 @@ Tool list and Claude Desktop setup: [docs/mcp.md](docs/mcp.md) (in French).
 ## How complete is it?
 
 XTrackCAD 5.3 has 121 commands. The [comparison](docs/parity.md) lists each of them, and says honestly what is
-covered, partly covered or missing.
+covered, partly covered or missing. Counting a partly covered one as half, railplan is at **91%**.
 
 ## Develop
 

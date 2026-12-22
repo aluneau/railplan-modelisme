@@ -5,6 +5,7 @@ The application is in French: names in **bold** are what you see on screen. On L
 - [A first layout in five minutes](#a-first-layout-in-five-minutes)
 - [The window](#the-window)
 - [Laying track](#laying-track)
+- [What the plan shows](#what-the-plan-shows)
 - [Table and frame](#table-and-frame)
 - [Heights, bridges and tunnels](#heights-bridges-and-tunnels)
 - [Scenery, labels and layers](#scenery-labels-and-layers)
@@ -59,14 +60,24 @@ the angle (1:4 is short and sharp, 1:10 long and gentle). It works on curves too
 
 ![A turnout built into a curve](images/handlaid.png)
 
+**Single curves.** **Courbe libre** lays a curve of any radius: by its centre, by its chord (both ends, then the bulge) or by
+its tangent (start, direction, end). Hold `⇧` for round figures.
+
+**Cutting a piece.** Right-click → **✂ Couper ici**. Any piece with two ends can be cut, and a turnout on its branches. The
+parts list keeps counting whole pieces, and uses the offcuts.
+
 **Helix.** **Hélicoïde** lays a spiral ramp, and checks its grade and headroom.
 
 **Turntables and traversers.** Choose the size and the number of tracks, then place it like any piece.
 
-**Parallel track, straighten, mirror.** Right-click a piece. A catalogue piece is used for the parallel track when one fits.
+**Parallel track, straighten, align, mirror.** Right-click a piece. **Aligner sur…** turns it parallel to the track, line or
+table edge you click next. A catalogue piece is used for the parallel track when one fits.
 
 **Édition menu.** Copy, paste (also into another window), duplicate, group, select everything joined to a piece,
 bring a track to the active end, and the ruler (`J`) for distances and angles.
+
+**Look.** Under **Apparence de la voie**, in the panel of the selection: with or without sleepers, the width of the ballast,
+the thickness of the rails.
 
 **Changing scale.** **Édition → Changer d'échelle…** turns an H0 layout into N, for example, and resizes it to match.
 Pieces from the catalogue do not exist at another size, so they become flexible track and hand-laid turnouts.
@@ -75,6 +86,19 @@ Pieces from the catalogue do not exist at another size, so they become flexible 
 from a few sizes. It is kept in the **Mes pièces** library.
 
 ![Custom piece](images/designer.png)
+
+## What the plan shows
+
+**Affichage**, at the top:
+
+- the names of the pieces, with their length if you like. Drag a name to move it; those that would cover another appear
+  when you zoom in;
+- sleepers, free ends, scenery, and track in tunnels (faded, normal or hidden);
+- **Gabarit des véhicules**: the room a long coach needs in the curves. A red mark shows where two tracks are too close.
+  Type the size of your own coach;
+- the magnet that makes tracks snap together.
+
+![Clearances and names](images/clearance.png)
 
 ## Table and frame
 
@@ -100,6 +124,11 @@ smooth curve, `A` for an arc), and areas can be drawn as an outline only. Texts 
 Click an item to show its points: drag one to move it, drag a small **+** to add one, click one and press `⌫` to remove
 it. For a rectangle, choose **Modifier les sommets** first.
 
+To work on lines already drawn: `X` cuts one, `R` trims the piece you click up to the lines that cross it, and `J` joins two.
+**Trait parallèle** lays a copy beside, and **Arrondi** rounds the corners.
+
+`⇧` + click chooses several items, track included. `⌘G` groups them: a station then moves with its platforms and its track.
+
 **Bâtiments du commerce** finds buildings of the XTrackCAD libraries, at
 their real size (mostly American makes).
 
@@ -114,6 +143,7 @@ known distance to scale it.
   (**Fichier → Matériel roulant…**).
 - To leave cars on the track, choose the train and click **✂** between two of them. To pick them up again, drive up to
   them and click **Atteler**.
+- The arrow on a vehicle shows which way it faces: click it to turn it round. **Retourner le train** turns the whole train.
 - Trains stop at buffers, at red signals and behind the train ahead.
 - **Poser / retirer des signaux**: signals are automatic. Red, the block is occupied; yellow, the next signal is red.
   Click one to hold it at red.
@@ -150,10 +180,12 @@ asks for a comparison and a filled basket, and forbids paying.
 
 | | |
 |---|---|
-| `⌘P` | PDF at real size on A4: an overview, then only the sheets that carry track, with alignment marks. Print at 100 % and check the 10 cm bar. |
+| `⌘P` | PDF at real size, on A4 up to A0 or on American sizes: an overview, then only the sheets that carry track, with alignment marks. Print at 100 % and check the 10 cm bar. |
 | `⌘S` / `⌘O` | railplan files (`.json`) |
 | `⌘O` on `.xtc` | opens an XTrackCAD layout: track, tunnels, bridges, heights, texts, zones, layers. Detailed buildings become plain blocks. |
-| **Fichier → Exporter** | PNG of the current view, SVG at real size, DXF, `.xtc` |
+| **Fichier → Exporter** | PNG of the whole plan up to poster size (or of the 3D view), SVG at real size, DXF, `.xtc` |
+| **Fichier → Revenir à la version enregistrée** | goes back to the last save; `⌘Z` brings your work back |
+| **Fichier → Mettre les pièces à jour des catalogues** | gives the pieces the shapes of the libraries now installed |
 | **Fichier → Insérer un réseau…** | adds another layout beside yours |
 
 ## Preferences

@@ -109,6 +109,12 @@ pub fn envelope(layout: &Layout, net: &Network, heights: &Elevations, car: &Car)
             }
         }
     }
+    // a car never stands across a buffer stop; pieces all too short for one are shown all the same
+    if owner.iter().any(|o| o.1) {
+        let mut fits = owner.iter().map(|o| o.1);
+        out.outlines.retain(|_| fits.next().unwrap());
+        owner.retain(|o| o.1);
+    }
     // compare only what is close: outlines sorted into squares as wide as a car is long
     let mid = |q: &[Vec2; 4]| q[0].lerp(q[2], 0.5);
     let key = |p: Vec2| ((p.x / car.length).floor() as i64, (p.y / car.length).floor() as i64);
@@ -204,7 +210,10 @@ mod tests {
             for (d, t) in [straight(0.0, 1000.0, 0.0), straight(x, 2000.0, 20.0)] {
                 l.add_part(&Arc::new(d), t);
             }
-            assert_eq!(!check(&l, &car).clashes.is_empty(), bad, "{x}");
+            let e = check(&l, &car);
+            assert_eq!(!e.clashes.is_empty(), bad, "{x}");
+            let siding = e.outlines.iter().flatten().filter(|p| p.y < 2.0).map(|p| p.x);
+            assert!(siding.fold(0.0, f64::max) < 1000.0 + 2.0, "nothing past the end of the track");
         }
     }
 }

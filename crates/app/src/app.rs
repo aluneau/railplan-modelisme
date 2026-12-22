@@ -422,6 +422,9 @@ impl RailApp {
                     self.playing = true;
                 }
                 "near" => self.view3d.zoom(1.45),
+                "clearance" => {
+                    (self.settings.show.clearance, self.settings.show.names) = (true, arrange::Names::Article);
+                }
                 "heights" => self.set_mode(Mode::Relief),
                 "drawing" => self.set_mode(Mode::Decor),
                 s if s.starts_with("film:") => self.start_film(&s[5..]),
@@ -2397,7 +2400,10 @@ impl RailApp {
                     ("⌘G / ⇧⌘G", "Grouper, dégrouper"),
                     ("Flèches", "Décaler de 1 mm (⇧ : 10 mm)"),
                     ("J", "Règle : distances et angles"),
-                    ("Clic droit", "Tunnel, pont, voie parallèle, miroir ; voie flexible : courber, aiguillage"),
+                    (
+                        "Clic droit",
+                        "Couper, aligner, tunnel, pont, voie parallèle, miroir ; voie flexible : courber, aiguillage",
+                    ),
                     ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
                     ("⇧ + glisser", "Sélection rectangle"),
                     ("Échap", "Quitter l'outil, puis désélectionner"),
@@ -2418,6 +2424,8 @@ impl RailApp {
                     .collect();
                 rows.extend(own(&[
                     ("Entrée", "Finir le polygone ou la ligne"),
+                    ("⇧ + clic", "Choisir plusieurs éléments, voie comprise"),
+                    ("⌘G / ⇧⌘G", "Grouper, dégrouper"),
                     ("⌘D", "Dupliquer l'élément"),
                     ("Flèches", "Décaler de 1 mm (⇧ : 10 mm)"),
                     ("Suppr / ⌫", "Supprimer l'élément"),

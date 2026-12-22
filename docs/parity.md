@@ -4,20 +4,20 @@ Every command of the menus, tool bars and context menus of XTrackCAD 5.3.0, take
 Near-identical variants (the four circle tools, the fixed rotation steps, the zoom levels) count as one line, and
 debugging commands are left out. How well each one is covered is our own judgement.
 
-**121 commands: 82 covered, 19 partly, 20 missing.
-68% fully covered, 76% when a partly covered one counts for half.**
+**121 commands: 106 covered, 8 partly, 7 missing.
+88% fully covered, 91% when a partly covered one counts for half.**
 
 | Area | Commands | Covered | Partly | Missing | Score |
 |---|---|---|---|---|---|
-| Add track | 14 | 8 | 4 | 2 | 71% |
-| Change track | 21 | 15 | 2 | 4 | 76% |
-| Edit and groups | 18 | 14 | 3 | 1 | 86% |
-| Draw | 19 | 11 | 4 | 4 | 68% |
-| View | 8 | 7 | 1 | 0 | 94% |
-| File | 13 | 10 | 2 | 1 | 85% |
-| Manage | 7 | 6 | 0 | 1 | 86% |
-| Trains and control | 11 | 8 | 0 | 3 | 73% |
-| Options and help | 10 | 3 | 3 | 4 | 45% |
+| Add track | 14 | 11 | 1 | 2 | 82% |
+| Change track | 21 | 21 | 0 | 0 | 100% |
+| Edit and groups | 18 | 17 | 0 | 1 | 94% |
+| Draw | 19 | 16 | 3 | 0 | 92% |
+| View | 8 | 8 | 0 | 0 | 100% |
+| File | 13 | 13 | 0 | 0 | 100% |
+| Manage | 7 | 6 | 1 | 0 | 93% |
+| Trains and control | 11 | 10 | 0 | 1 | 91% |
+| Options and help | 10 | 4 | 3 | 3 | 55% |
 
 Not counted, because XTrackCAD does not have them: the 3D view, the electrical simulation (analog and DCC) with its
 wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP server for AI assistants.
@@ -28,9 +28,9 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 |---|---|---|
 | Straight track | yes | catalogue pieces, or flex drawn from an end |
 | Curve from end-point | yes | flex tool |
-| Curve from tangent | partly | flex tool only |
-| Curve from center | partly | parallel track or flex, not from a center |
-| Curve from chord | partly | flex tool only |
+| Curve from tangent | yes | start, direction, end; or from a free end |
+| Curve from center | yes | up to half a turn; radius shown, rounded with ⇧ |
+| Curve from chord | yes | both ends, then the bulge |
 | Bezier curve | yes | two handles on flexible track |
 | Cornu curve | yes | flex joins with transitions |
 | Convert to Cornu | no |  |
@@ -48,11 +48,11 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Select | yes |  |
 | Modify | yes | flex: handles, free ends pulled, cut, join |
 | Move | yes |  |
-| Rotate, typed angle, align | partly | typed angle and straighten; no align to another object |
+| Rotate, typed angle, align | yes | to another track, a drawn line or a table edge |
 | Flip | yes |  |
 | Join track | yes |  |
 | Connect two tracks | yes |  |
-| Split track | partly | flex only |
+| Split track | yes | any piece with two ends, turnouts and crossings on their branches; the parts list counts whole pieces |
 | Parallel track | yes |  |
 | Elevation | yes |  |
 | Profile | yes |  |
@@ -62,10 +62,10 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Change scale | yes | with or without resizing; the table too |
 | Tunnel | yes |  |
 | Bridge | yes |  |
-| Ties / no ties | no |  |
-| Roadbed | no |  |
-| Track width on screen | no |  |
-| Move description | no | descriptions are not printed on the plan |
+| Ties / no ties | yes | on the plan and in 3D |
+| Roadbed | yes | any width, or none |
+| Track width on screen | yes | three thicknesses of rail |
+| Move description | yes | names of the pieces, dragged where wanted |
 
 ## Edit and groups
 
@@ -85,9 +85,9 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Select by index | no | no use: parts have no visible number |
 | Select current layer | yes |  |
 | Move to current layer | yes |  |
-| Move to front / back | partly | décor only |
-| Group | partly | track only |
-| Ungroup | partly | track only |
+| Move to front / back | yes |  |
+| Group | yes | track and scenery together |
+| Ungroup | yes |  |
 | Properties | yes | side panel |
 
 ## Draw
@@ -101,16 +101,16 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Circles (4 tools) | yes | one tool, filled or outline |
 | Boxes | yes | filled or outline |
 | Polygons | yes | filled or outline, straight or smooth |
-| Edit polygon points, round corners | partly | points moved, added, removed; no rounding by radius |
+| Edit polygon points, round corners | yes | points moved, added, removed; corners rounded by radius |
 | Dimension line | yes |  |
 | Benchwork | yes |  |
 | Table edge | yes |  |
 | Text | yes |  |
 | Fonts | partly | three typefaces and bold, not every font of the system |
-| Join lines | no |  |
-| Parallel line | no |  |
-| Split drawing | no |  |
-| Trim drawing | no |  |
+| Join lines | yes |  |
+| Parallel line | yes | lines and areas |
+| Split drawing | yes |  |
+| Trim drawing | yes | up to the lines that cross it |
 | Ruler | yes |  |
 | Protractor | yes |  |
 
@@ -124,7 +124,7 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Map window | yes | overview |
 | Snap grid | yes | adjustable step |
 | Show grid | yes | with the snap grid |
-| Magnetic snap | partly | always on |
+| Magnetic snap | yes | on or off |
 | Background image | yes |  |
 
 ## File
@@ -134,14 +134,14 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | New | yes |  |
 | Open | yes |  |
 | Save, save as | yes |  |
-| Revert | no | undo, or open again |
+| Revert | yes | and it can be undone |
 | Import | yes | .xtc |
 | Import module | yes |  |
 | Export .xtc | yes | checked in XTrackCAD 5.3 |
 | Export DXF | yes |  |
 | Export SVG | yes |  |
-| Export bitmap | partly | the current view, at screen resolution |
-| Print at full size, setup | partly | A4 PDF; no other paper sizes |
+| Export bitmap | yes | the plan up to 16,000 pixels wide; the 3D view at screen resolution |
+| Print at full size, setup | yes | PDF on A4 to A0, Letter, Legal, Tabloid |
 | Parameter files | yes |  |
 | Notes | yes |  |
 
@@ -155,7 +155,7 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Car inventory | yes |  |
 | Custom parts | yes |  |
 | Layout control elements | yes |  |
-| Update turnouts and structures | no |  |
+| Update turnouts and structures | partly | track pieces; buildings are plain blocks without a library |
 
 ## Trains and control
 
@@ -164,9 +164,9 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Run trains | yes |  |
 | Change direction, stop | yes |  |
 | Remove train | yes |  |
-| Flip car, flip train | no |  |
+| Flip car, flip train | yes |  |
 | Uncouple, remove a car | yes | cars stay on the track and can be coupled again |
-| Clearance lines | no |  |
+| Clearance lines | yes | and where two tracks are too close |
 | Blocks | yes |  |
 | Switch motors | yes |  |
 | Signals | yes | and automatic |
@@ -179,7 +179,7 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 |---|---|---|
 | Easements | partly | on or off |
 | Colors | partly | light and dark themes |
-| Display | no |  |
+| Display | yes | names, sleepers, free ends, scenery, tunnels, clearances |
 | Command and sticky options | no | not needed: tools stay on until Esc |
 | Preferences (units…) | yes | centimetres or inches, interface size |
 | Layout settings | yes | table, clearance, steepest grade |
