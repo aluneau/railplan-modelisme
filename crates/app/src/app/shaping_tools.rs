@@ -90,6 +90,7 @@ impl RailApp {
             self.start_align();
             ui.close();
         }
+        self.easing_menu(ui, id);
         if ui
             .button(lang::tr!("Retourner (miroir)", "Flip (mirror)"))
             .on_hover_text(lang::tr!(
@@ -110,6 +111,80 @@ impl RailApp {
                 }
             }
         });
+    }
+
+    /// From plain curves to one flowing curve, and back.
+    fn easing_menu(&mut self, ui: &mut Ui, id: PartId) {
+        let ids = self.selection.clone();
+        let two_ends = |id: &PartId| self.layout.part(*id).is_some_and(|p| self.layout.def_of(p).ends.len() == 2);
+        let (soft, one) = (ids.iter().all(two_ends), two_ends(&id));
+        if soft {
+            let tip = lang::tr!(
+                "Une seule voie flexible aux mêmes bouts, dont la courbe se serre et s'ouvre peu à peu",
+                "A single flexible track between the same ends, whose curve tightens and opens little by little"
+            );
+            if ui.button(lang::tr!("Adoucir les courbes", "Ease the curves")).on_hover_text(tip).clicked() {
+                self.soften_selection();
+                ui.close();
+            }
+        }
+        let flex = self.layout.part(id).is_some_and(|p| self.layout.def_of(p).system == model::FLEX_SYSTEM) && one;
+        if flex && ids.len() == 1 {
+            let tip = lang::tr!(
+                "Des arcs et des droites qui suivent la voie au plus près, faciles à tracer sur du bois",
+                "Arcs and straights that follow the track closely, easy to draw on wood"
+            );
+            let label = lang::tr!("Remplacer par des courbes simples", "Replace by plain curves");
+            if ui.button(label).on_hover_text(tip).clicked() {
+                self.simplify_flex(id);
+                ui.close();
+            }
+        }
+    }
+
+    pub(super) fn soften_selection(&mut self) {
+        let mut l = self.layout.clone();
+        let ease = match self.settings.ease() {
+            model::flex::Ease::None => model::flex::Ease::Normal,
+            e => e,
+        };
+        match l.soften(&self.selection, ease) {
+            Ok((id, radius)) => {
+                self.edit(|now| *now = l);
+                self.selection = vec![id];
+                self.last_attach = None;
+                let r = model::units::len(radius);
+                self.notify(
+                    if radius.is_finite() {
+                        lang::trf!("Courbe adoucie · rayon le plus serré : {r}", "Curve eased · tightest radius: {r}")
+                    } else {
+                        lang::tr!("Voie droite d'un seul tenant", "Straight track in one piece").to_owned()
+                    },
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => self.notify(e, ToastKind::Info),
+        }
+    }
+
+    pub(super) fn simplify_flex(&mut self, id: PartId) {
+        let mut l = self.layout.clone();
+        match l.plain_curves(id) {
+            Ok(ids) => {
+                self.edit(|now| *now = l);
+                let n = ids.len();
+                self.selection = ids;
+                self.notify(
+                    lang::trf!(
+                        "Remplacée par {n} voie{0} simple{0}",
+                        "Replaced by {n} plain track{0}",
+                        super::plural(n)
+                    ),
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => self.notify(e, ToastKind::Info),
+        }
     }
 
     /// The same tools as buttons, in the panel of the selection.

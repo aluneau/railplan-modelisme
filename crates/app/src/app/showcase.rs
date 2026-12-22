@@ -143,7 +143,7 @@ impl RailApp {
         let ids: Vec<PartId> = line
             .windows(2)
             .map(|w| {
-                let segs = flex::join(w[0], w[1].reversed(), true, 330.0).expect("a gentle curve");
+                let segs = flex::join(w[0], w[1].reversed(), flex::Ease::Normal, 330.0).expect("a gentle curve");
                 let (def, place) = flex::flex_part("HO", &segs, w[0].reversed(), w[1]);
                 l.add_part(&Arc::new(def), place)
             })
@@ -172,7 +172,7 @@ impl RailApp {
         let pose = |x: f64, y: f64, deg: f64| Pose::new(Vec2::new(x, y), deg.to_radians());
         // flexible track from one place to another, both in the direction of travel
         let lay = |l: &mut model::Layout, from: Pose, to: Pose| -> PartId {
-            let segs = flex::join(from, to.reversed(), true, 330.0).expect("a gentle curve");
+            let segs = flex::join(from, to.reversed(), flex::Ease::Normal, 330.0).expect("a gentle curve");
             let (def, place) = flex::flex_part("HO", &segs, from.reversed(), to);
             l.add_part(&Arc::new(def), place)
         };

@@ -118,6 +118,21 @@ impl Page {
     }
 }
 
+/// A text in a font of the computer, as filled outlines: the file needs no font.
+fn outlined(page: &mut Page, at: Vec2, size: f64, angle: f64, d: &model::decor::Decor, text: &str) -> bool {
+    let name = d.font.as_deref();
+    let Some(o) = name.and_then(|n| crate::fonts::outlines(n, d.style.bold, text, size)) else { return false };
+    for (op, pts) in &o.ops {
+        for p in pts {
+            let p = at + (*p + Vec2::new(-o.width / 2.0, -size * 0.35)).rotate(angle);
+            let _ = write!(page.ops, "{:.3} {:.3} ", p.x, p.y);
+        }
+        let _ = write!(page.ops, "{op} ");
+    }
+    page.ops.push_str("f\n");
+    true
+}
+
 /// The font of a label: Helvetica, Times or Courier, all built into every PDF reader.
 fn font(s: &model::decor::Style) -> &'static str {
     use model::decor::Typeface;
@@ -329,6 +344,10 @@ fn draw_plan(
             page.fill_gray(0.9);
             page.stroke_gray(if d.style.dash == model::decor::Dash::Solid { 0.45 } else { 0.9 }, 0.25);
             page.polygon(&pts[..pts.len().saturating_sub(1)].iter().map(|p| to_page(*p)).collect::<Vec<_>>());
+            for (l, w, _) in d.strokes() {
+                page.stroke_gray(0.3, (w * scale).max(0.12));
+                page.polyline(&l.into_iter().map(&to_page).collect::<Vec<_>>());
+            }
             if d.style.dash == model::decor::Dash::Solid {
                 continue;
             }
@@ -403,7 +422,10 @@ fn draw_plan(
                 Shape::Text { at, text, size, angle } => {
                     // the sheet may be laid sideways
                     let ahead = to_page(*at + Vec2::from_angle(*angle)) - to_page(*at);
-                    page.text_turned(to_page(*at), size * scale, ahead.y.atan2(ahead.x), font(&d.style), text);
+                    let (at, size, angle) = (to_page(*at), size * scale, ahead.y.atan2(ahead.x));
+                    if !outlined(page, at, size, angle, d, text) {
+                        page.text_turned(at, size, angle, font(&d.style), text);
+                    }
                 }
                 Shape::Dimension { a, b } => {
                     let (pa, pb) = (to_page(*a), to_page(*b));

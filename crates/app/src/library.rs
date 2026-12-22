@@ -26,18 +26,30 @@ pub struct Library {
 
 /// Where the bundled parameter files live.
 pub fn params_dir() -> Option<PathBuf> {
+    data_dir("params")
+}
+
+/// The layouts to look at that come with the program.
+pub fn examples_dir() -> Option<PathBuf> {
+    data_dir("examples")
+}
+
+/// A folder that comes with the program: beside it, in the Mac application, or installed on Linux.
+fn data_dir(name: &str) -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if let Some(dir) = std::env::var_os("RAILPLAN_PARAMS") {
+    if name == "params"
+        && let Some(dir) = std::env::var_os("RAILPLAN_PARAMS")
+    {
         candidates.push(PathBuf::from(dir));
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(d) = exe.parent()
     {
-        candidates.push(d.join("params"));
-        candidates.push(d.join("../Resources/params")); // macOS .app bundle
-        candidates.push(d.join("../share/railplan/params")); // Linux install
+        candidates.push(d.join(name));
+        candidates.push(d.join("../Resources").join(name)); // macOS .app bundle
+        candidates.push(d.join("../share/railplan").join(name)); // Linux install
     }
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/params"));
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets").join(name));
     candidates.into_iter().find(|d| d.is_dir())
 }
 

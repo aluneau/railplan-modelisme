@@ -73,9 +73,15 @@ struct Settings {
     dark: bool,
     catalog: Option<String>,
     last_dir: Option<PathBuf>,
-    /// Flex joins without transition curves (they are on by default).
-    #[serde(default)]
+    /// Older settings: flexible track without transitions.
+    #[serde(default, skip_serializing)]
     no_easements: bool,
+    #[serde(default)]
+    ease: Option<model::flex::Ease>,
+    #[serde(default)]
+    colors: theme::Chosen,
+    #[serde(default)]
+    habits: Habits,
 
     /// The user's rolling stock, kept across layouts.
     #[serde(default)]
@@ -98,6 +104,32 @@ struct Settings {
     /// Paper to print on, by name; A4 when empty.
     #[serde(default)]
     paper: String,
+}
+
+impl Settings {
+    fn ease(&self) -> model::flex::Ease {
+        use model::flex::Ease;
+        self.ease.unwrap_or(if self.no_easements { Ease::None } else { Ease::Normal })
+    }
+}
+
+/// How the mouse behaves, for those who are used to something else.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Habits {
+    /// A click adds to the selection instead of replacing it.
+    click_adds: bool,
+    /// A click beside everything leaves the selection alone.
+    keep_selection: bool,
+    /// Drawing tools that give way to the arrow once something is drawn, one bit each.
+    arrow_after: u32,
+}
+
+impl Default for Habits {
+    fn default() -> Self {
+        // a text is typed at once: its tool has done its work
+        Habits { click_adds: false, keep_selection: false, arrow_after: decor_mode::DecorTool::Text.bit() }
+    }
 }
 
 /// The grid that holds what is moved and drawn.
@@ -148,6 +180,8 @@ enum Leave {
     Quit,
     New,
     Open,
+    /// One of the examples, by its place in the list.
+    Example(usize),
 }
 
 /// Unsaved work, kept aside in case the program stops without asking (⌘Q, crash, power cut).
@@ -222,6 +256,12 @@ pub struct RailApp {
     elec: power_ui::PowerUi,
     edit_ui: edit_ui::EditUi,
     film: Option<showcase::Film>,
+    buttons: buttons::ButtonUi,
+    recording: Option<recorder::Recording>,
+    player: Option<recorder::Player>,
+    finder: finder::Finder,
+    examples: examples::Examples,
+    report: report::Report,
     /// Buildings of the libraries, read when first asked for.
     buildings: Option<Vec<catalog::structures::Building>>,
     building_query: String,
@@ -253,6 +293,8 @@ pub struct RailApp {
     decor_pts: Vec<Vec2>,
     decor_drag: Option<DecorDrag>,
     decor_style: model::decor::Style,
+    /// How arcs are drawn: from three points unless chosen otherwise.
+    arc_by: Option<arrange::CurveBy>,
     /// Point of the chosen item that was clicked.
     decor_point: Option<usize>,
     /// More scenery chosen with ⇧.
@@ -291,7 +333,7 @@ impl RailApp {
         } else if !demo && !cfg!(test) {
             lang::set(sys_locale::get_locale().map_or(lang::Lang::En, |l| lang::of_locale(&l)));
         }
-        let pal = theme::palette(settings.dark);
+        let pal = theme::palette(settings.dark, &settings.colors);
         crate::fonts::install(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, &pal);
         let lib = Library::scan();
@@ -352,6 +394,12 @@ impl RailApp {
             elec: Default::default(),
             edit_ui: Default::default(),
             film: None,
+            buttons: Default::default(),
+            recording: None,
+            player: None,
+            finder: Default::default(),
+            examples: Default::default(),
+            report: Default::default(),
             buildings: None,
             building_query: String::new(),
             elev: Elevations::default(),
@@ -373,6 +421,7 @@ impl RailApp {
             decor_pts: Vec::new(),
             decor_drag: None,
             decor_style: Default::default(),
+            arc_by: None,
             decor_point: None,
             decor_more: Vec::new(),
             arrange: Default::default(),
@@ -420,7 +469,7 @@ impl RailApp {
                 "loop" => self.apply_template(Template::OvalWithPassingLoop),
                 "dark" => {
                     self.settings.dark = true;
-                    self.pal = theme::palette(true);
+                    self.pal = theme::palette(true, &self.settings.colors);
                 }
                 "build" => {
                     for k in "SSCCCCCCSSG".chars() {
@@ -455,6 +504,17 @@ impl RailApp {
                 "order" => self.show_order = true,
                 "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
                 "help" => self.show_help = true,
+                "finder" => self.open_finder(),
+                "examples" => self.examples.open = true,
+                "report" => self.report.open = true,
+                "tour" => self.guided_tour(),
+                "recording" => self.start_recording(),
+                "route" => {
+                    self.set_mode(Mode::Operate);
+                    let net = self.network().clone();
+                    let b = self.layout.table.bounds();
+                    self.place_button(&net, Vec2::new(b.center().x, b.center().y));
+                }
                 "trains" => self.demo_trains(),
                 "designer" => self.open_part_designer(None),
                 "shaping" => {
@@ -816,6 +876,7 @@ impl RailApp {
             }
             Leave::New => self.new_layout(),
             Leave::Open => self.open(),
+            Leave::Example(i) => self.open_example(i),
         }
     }
 
@@ -830,7 +891,7 @@ impl RailApp {
                 "Enregistrer les modifications avant de commencer un nouveau réseau ?",
                 "Save your changes before starting a new layout?"
             ),
-            Leave::Open => lang::tr!(
+            Leave::Open | Leave::Example(_) => lang::tr!(
                 "Enregistrer les modifications avant d'ouvrir un autre réseau ?",
                 "Save your changes before opening another layout?"
             ),
@@ -1130,11 +1191,15 @@ impl RailApp {
             || self.designer.open
             || self.stock.open
             || self.elec.sheets
+            || self.examples.open
+            || self.report.open
     }
 
     /// Close one window, the last drawn first.
     fn close_window(&mut self) {
         let open = [
+            &mut self.report.open,
+            &mut self.examples.open,
             &mut self.elec.sheets,
             &mut self.stock.open,
             &mut self.designer.open,
@@ -1155,8 +1220,16 @@ impl RailApp {
         let cmd = Modifiers::COMMAND;
         let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let take = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-        if self.leaving.is_some() {
+        // a question or a film has the keys
+        if self.leaving.is_some() || self.player.is_some() {
             return;
+        }
+        if self.finder.open && take(Modifiers::NONE, Key::Escape) {
+            self.finder.open = false;
+            return;
+        }
+        if take(cmd, Key::F) && !self.layout.parts.is_empty() {
+            self.open_finder();
         }
         if take(cmd_shift, Key::S) {
             self.save(true);
@@ -1312,6 +1385,10 @@ impl RailApp {
                 }
                 if item(ui, lang::tr!("Ouvrir…", "Open…"), "⌘O") {
                     self.leave(ui.ctx(), Leave::Open);
+                    ui.close();
+                }
+                if item(ui, lang::tr!("Exemples…", "Examples…"), "") {
+                    self.examples.open = true;
                     ui.close();
                 }
                 if item(ui, lang::tr!("Insérer un réseau…", "Insert a layout…"), "") {
@@ -1505,15 +1582,61 @@ impl RailApp {
                     .clicked()
                 {
                     self.settings.dark = !self.settings.dark;
-                    self.pal = theme::palette(self.settings.dark);
-                    theme::apply(ui.ctx(), &self.pal);
+                    self.apply_theme(ui.ctx());
                 }
-                if ui.button("?").on_hover_text(lang::tr!("Raccourcis clavier (H)", "Keyboard shortcuts (H)")).clicked()
-                {
-                    self.show_help = !self.show_help;
-                }
+                ui.menu_button("?", |ui| self.help_menu(ui)).response.on_hover_text(lang::tr!("Aide", "Help"));
             });
         });
+    }
+
+    fn help_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(300.0);
+        let pal = self.pal;
+        let recording = self.recording.is_some();
+        let items = [
+            (
+                lang::tr!("Raccourcis clavier", "Keyboard shortcuts"),
+                lang::tr!("Ceux de ce que vous êtes en train de faire (H)", "Those for what you are doing now (H)"),
+            ),
+            (
+                lang::tr!("Visite guidée", "Guided tour"),
+                lang::tr!("Un petit réseau construit sous vos yeux", "A small layout built before your eyes"),
+            ),
+            (
+                lang::tr!("Exemples de réseaux…", "Example layouts…"),
+                lang::tr!("À ouvrir, faire rouler et modifier", "To open, run and change"),
+            ),
+            (
+                lang::tr!("Lire une démonstration…", "Play a demonstration…"),
+                lang::tr!("Un fichier .railplan-demo", "A .railplan-demo file"),
+            ),
+            (
+                lang::tr!("Enregistrer une démonstration", "Record a demonstration"),
+                lang::tr!(
+                    "Votre travail étape par étape, avec vos légendes",
+                    "Your work step by step, with your captions"
+                ),
+            ),
+            (
+                lang::tr!("Signaler un problème…", "Report a problem…"),
+                lang::tr!("Prépare un rapport que vous relisez d'abord", "Prepares a report that you read first"),
+            ),
+        ];
+        for (k, (title, sub)) in items.into_iter().enumerate() {
+            let b = egui::Button::new(two_tone(&format!("{title}\n"), sub, &pal));
+            if !ui.add_enabled(k != 4 || !recording, b.min_size(UVec2::new(290.0, 0.0))).clicked() {
+                continue;
+            }
+            match k {
+                0 => self.show_help = true,
+                1 => self.guided_tour(),
+                2 => self.examples.open = true,
+                3 => self.open_demo(),
+                4 => self.start_recording(),
+                _ => self.report.open = true,
+            }
+            ui.close();
+        }
     }
 
     /// Zoom buttons floating in the bottom-right corner of the canvas.
@@ -1728,19 +1851,7 @@ round · ⌫: remove")
                 .small()
                 .color(pal.accent),
             );
-            let mut eased = !self.settings.no_easements;
-            if ui
-                .checkbox(&mut eased, lang::tr!("Courbes de transition", "Transition curves"))
-                .on_hover_text(lang::tr!(
-                    "En reliant deux extrémités, la courbure augmente progressivement au lieu de changer d'un coup : \
-                     les trains entrent en courbe sans à-coup, comme sur un vrai réseau.",
-                    "Between two ends, the curve tightens gradually instead of all at once: trains enter it \
-smoothly, as on a real railway."
-                ))
-                .changed()
-            {
-                self.settings.no_easements = !eased;
-            }
+            self.ease_choice(ui);
         }
 
         let parts = match self.cat_idx.map(|i| self.lib.get(i)) {
@@ -2175,7 +2286,7 @@ smoothly, as on a real railway."
                 self.active_end = Some(e);
                 self.last_attach = None;
             } else if let Some(id) = hovered_part {
-                if shift {
+                if shift != self.settings.habits.click_adds {
                     let mates = self.layout.with_groups(&[id]);
                     if self.selection.contains(&id) {
                         self.selection.retain(|s| !mates.contains(s));
@@ -2185,7 +2296,7 @@ smoothly, as on a real railway."
                 } else {
                     self.selection = self.layout.with_groups(&[id]);
                 }
-            } else {
+            } else if !self.settings.habits.keep_selection {
                 self.selection.clear();
             }
         }
@@ -2881,6 +2992,9 @@ impl eframe::App for RailApp {
         if ctx.cumulative_pass_nr() == 0 {
             theme::apply(&ctx, &self.pal);
         }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.stop_player();
+        }
         if ctx.input(|i| i.viewport().close_requested()) && self.dirty() && !self.quit_ok {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.leaving = Some(Leave::Quit);
@@ -2893,6 +3007,7 @@ impl eframe::App for RailApp {
             ctx.request_repaint_after(self.auto_save_interval());
         }
         self.shortcuts(&ctx);
+        self.record_step(&ctx);
         self.film_step(&ctx);
         model::units::set(self.settings.units);
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Comma)) {
@@ -3016,6 +3131,11 @@ impl eframe::App for RailApp {
         self.notes_window(&ctx);
         self.prefs_window(&ctx);
         self.scale_window(&ctx);
+        self.finder_window(&ctx);
+        self.examples_window(&ctx);
+        self.report_window(&ctx);
+        self.recording_bar(&ctx);
+        self.player_window(&ctx);
         if picture {
             self.picture_step(&ctx, self.cam.viewport);
             self.big_picture_step(&ctx);
@@ -3031,8 +3151,12 @@ impl eframe::App for RailApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         if !self.demo {
             eframe::set_value(storage, "settings", &self.settings);
-            let draft = (self.dirty() && !self.quit_ok)
-                .then(|| Draft { json: self.document().to_json(), file: self.file.clone() });
+            // while a demonstration plays, the work put aside is what matters
+            let json = match &self.player {
+                Some(p) => p.work().map(Layout::to_json),
+                None => (self.dirty() && !self.quit_ok).then(|| self.document().to_json()),
+            };
+            let draft = json.map(|json| Draft { json, file: self.file.clone() });
             eframe::set_value(storage, "draft", &draft);
             self.draft_rev = self.rev;
         }
@@ -3041,15 +3165,20 @@ impl eframe::App for RailApp {
 
 mod arrange;
 mod big_picture;
+mod buttons;
 mod control_ui;
 mod decor_mode;
 mod edit_ui;
+mod examples;
+mod finder;
 mod flex_tool;
 mod operate;
 mod order;
 mod part_designer;
 mod power_ui;
+mod recorder;
 mod relief;
+mod report;
 mod shaping_tools;
 mod showcase;
 mod track_shape;

@@ -5,6 +5,8 @@ use super::*;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
+mod commands;
+
 fn harness() -> Harness<'static, RailApp> {
     let mut h = Harness::builder().with_size(UVec2::new(1400.0, 900.0)).build_eframe(|cc| RailApp::new(cc));
     h.run_steps(3);
@@ -1668,7 +1670,7 @@ fn a_train_is_uncoupled_and_coupled_from_its_card() {
 /// An oval with a piece of flexible track across the middle, between two points of the plan.
 fn with_flex(h: &mut Harness<'_, RailApp>) -> PartId {
     let (from, to) = (geom::Pose::new(Vec2::new(500.0, 400.0), 0.0), geom::Pose::new(Vec2::new(1300.0, 500.0), 0.0));
-    let segs = model::flex::join(from, to.reversed(), true, 300.0).unwrap();
+    let segs = model::flex::join(from, to.reversed(), model::flex::Ease::Normal, 300.0).unwrap();
     let (def, place) = model::flex::flex_part("HO", &segs, from.reversed(), to);
     let id = h.state_mut().edit(|l| l.add_part(&std::sync::Arc::new(def), place));
     h.state_mut().fit_pending = true;
@@ -1760,6 +1762,8 @@ fn lines_are_cut_trimmed_and_joined_with_the_mouse() {
     click(&mut h, 600.0, 450.0);
     click(&mut h, 1200.0, 450.0);
     assert_eq!(h.state().layout.decor.len(), 3);
+    // the panel settles around the new selection
+    h.run_steps(3);
     h.get_by_label("Trait parallèle").click();
     h.run_steps(3);
     assert_eq!(h.state().layout.decor.len(), 4);

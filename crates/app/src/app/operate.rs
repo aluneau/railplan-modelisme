@@ -11,7 +11,7 @@ use model::power::System;
 use model::sim::{Aspect, Status, signal_marker};
 use model::{EndRef, PartId};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     #[default]
     Build,
@@ -31,6 +31,8 @@ pub enum Tool {
     Blocks,
     /// Put sensors on the track or take them away.
     Sensors,
+    /// Put a route button on the plan.
+    Buttons,
 }
 
 /// Top scale speed offered on the throttle (km/h).
@@ -640,6 +642,7 @@ points to and it turns right round."),
 
         match self.tool {
             Tool::Blocks | Tool::Sensors => self.control_click(net, w, part_under, hover),
+            Tool::Buttons => self.place_button(net, w),
             Tool::PlaceTrain => match self.place_next_train(net, w) {
                 Ok(id) => {
                     self.selected_train = Some(id);
@@ -671,7 +674,9 @@ points to and it turns right round."),
                 }
             }
             Tool::Drive => {
-                if let Some(id) = train_under {
+                if let Some(id) = self.button_under(hover) {
+                    self.press_button(net, id);
+                } else if let Some(id) = train_under {
                     self.selected_train = Some(id);
                 } else if let Some(i) = signal_under {
                     let s = &mut self.layout.signals[i];
@@ -714,7 +719,7 @@ points to and it turns right round."),
                 self.cam.pan(scroll);
             }
         }
-        if resp.dragged() {
+        if !self.drag_buttons(&resp) && resp.dragged() {
             self.cam.pan(resp.drag_delta());
         }
         let net = self.network().clone();
@@ -868,12 +873,15 @@ points to and it turns right round."),
             }
         }
 
+        self.draw_buttons(&painter, hover);
+
         // pointer hints
         let hint: Option<String> = match self.tool {
             Tool::PlaceTrain => world
                 .and_then(|w| net.locate(w, 25.0))
                 .map(|_| lang::tr!("Poser le train ici", "Put the train here").into()),
             Tool::Signals => None,
+            Tool::Buttons => Some(lang::tr!("Poser le bouton ici", "Put the button here").into()),
             Tool::Blocks => part_under.map(|p| {
                 let inside = self
                     .ctl
@@ -897,7 +905,9 @@ points to and it turns right round."),
                 }
             }
             Tool::Drive => {
-                if train_under.is_some() {
+                if self.button_under(hover).is_some() {
+                    Some(lang::tr!("Allumer ou éteindre cet itinéraire", "Switch this route on or off").into())
+                } else if train_under.is_some() {
                     Some(lang::tr!("Sélectionner ce train", "Select this train").into())
                 } else if signal_under.is_some() {
                     Some(lang::tr!("Fermer / ouvrir ce signal", "Close / open this signal").into())
@@ -1029,6 +1039,11 @@ points to and it turns right round."),
             Tool::Signals => lang::tr!(
                 "Cliquez sur un raccord pour poser un signal, sur un signal pour le retirer · Échap : terminer",
                 "Click a joint to place a signal, a signal to remove it · Esc: finish"
+            )
+            .into(),
+            Tool::Buttons => lang::tr!(
+                "Cliquez sur le plan pour poser le bouton · Échap : annuler",
+                "Click the plan to place the button · Esc: cancel"
             )
             .into(),
             Tool::Drive | Tool::Blocks | Tool::Sensors => {

@@ -68,6 +68,13 @@ fn no_french_is_left_in_english() {
         "rescale",
         "notes",
         "tables",
+        "finder",
+        "oval,finder",
+        "examples",
+        "report",
+        "tour",
+        "recording",
+        "loop,route",
     ];
     for spec in screens {
         // tall, so that whole panels are painted

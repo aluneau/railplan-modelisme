@@ -237,6 +237,18 @@ fn write_control(o: &mut String, layout: &Layout, analysis: &crate::Analysis, in
             let _ = writeln!(o, "SENSOR {} 0 {scale} 1 {} {} \"\"", new_index(), point(at), quoted(&s.name));
         }
     }
+    for b in &c.buttons {
+        let scale = main_scale(layout);
+        let _ = writeln!(
+            o,
+            "CONTROL {} 0 {scale} 1 {} {} {} {}",
+            new_index(),
+            point(b.at),
+            quoted(&b.name),
+            quoted(&b.on_script),
+            quoted(&b.off_script)
+        );
+    }
     new_index()
 }
 

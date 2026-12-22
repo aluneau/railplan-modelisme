@@ -87,6 +87,9 @@ impl Layout {
             let mut shape = d.shape.clone();
             shape.translate(by);
             let id = self.add_styled(shape, layer(d.layer), d.style);
+            if let Some(new) = self.decor_mut(id) {
+                (new.drawing, new.font) = (d.drawing.clone(), d.font.clone());
+            }
             let group = d.group.map(|g| {
                 let next = first_group + groups.len() as u32;
                 *groups.entry(g).or_insert(next)
@@ -104,6 +107,21 @@ impl Layout {
                 let id = self.control.add_sensor(part, s.path, s.s);
                 self.control.sensors.iter_mut().find(|x| x.id == id).unwrap().name = s.name.clone();
             }
+        }
+        for b in &other.control.buttons {
+            let id = self.control.add_button(b.at + by);
+            let theirs = |v: &[crate::control::Order]| -> Vec<crate::control::Order> {
+                use crate::control::Order::{Signal, Turnout};
+                v.iter()
+                    .filter_map(|o| match *o {
+                        Turnout { part, position } => Some(Turnout { part: *ids.get(&part)?, position }),
+                        Signal { part, end, closed } => Some(Signal { part: *ids.get(&part)?, end, closed }),
+                    })
+                    .collect()
+            };
+            let (on, off) = (theirs(&b.on), theirs(&b.off));
+            let n = self.control.button_mut(id).unwrap();
+            *n = crate::control::Button { id, at: n.at, on, off, ..b.clone() };
         }
         for m in &other.control.motors {
             if let Some(&part) = ids.get(&m.part) {

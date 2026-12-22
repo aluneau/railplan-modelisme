@@ -14,9 +14,16 @@ pub struct Building {
     pub scale: String,
     /// Width and depth (mm).
     pub size: Vec2,
+    /// Its drawing, line by line.
+    pub body: Vec<Vec<String>>,
 }
 
 impl Building {
+    /// As written in the library: maker, name and article separated by tabs.
+    pub fn title(&self) -> String {
+        format!("{}\t{}\t{}", self.maker, self.name, self.article)
+    }
+
     /// Lower-case text searched by the user.
     pub fn search_text(&self) -> String {
         format!("{} {} {}", self.maker, self.name, self.article).to_lowercase()
@@ -91,7 +98,7 @@ pub fn parse(text: &str) -> Vec<Building> {
         if let (Some(scale), Some(title), Some(b)) = (header.get(1), header.get(2), footprint(&body)) {
             let [maker, name, article] = split_title(title);
             if !name.is_empty() {
-                out.push(Building { maker, name, article, scale: scale.clone(), size: b.size() });
+                out.push(Building { maker, name, article, scale: scale.clone(), size: b.size(), body });
             }
         }
     }

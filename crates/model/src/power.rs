@@ -662,7 +662,7 @@ mod tests {
         let (p, q) = (stop(-300.0, -std::f64::consts::FRAC_PI_2), stop(300.0, std::f64::consts::FRAC_PI_2));
         let (low, high) = if a.pos.y < b.pos.y { (a, b) } else { (b, a) };
         for (from, to) in [(low, p), (p.reversed(), q.reversed()), (q, high)] {
-            let segs = crate::flex::join(from, to, false, 0.0).expect("a curve");
+            let segs = crate::flex::join(from, to, crate::flex::Ease::None, 0.0).expect("a curve");
             let (s, e) = (from.reversed(), to.reversed());
             let def = crate::flex::flex_part("HO", &segs, s, e);
             loop_parts.push(l.add_part(&Arc::new(def.0), def.1));

@@ -18,6 +18,8 @@ pub enum Names {
     None,
     Article,
     Length,
+    /// The number of each piece, the one it can be found by.
+    Number,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
@@ -91,7 +93,16 @@ impl CurveBy {
         ]
     }
 
-    fn hint(self, clicked: usize) -> &'static str {
+    /// The curve out of its three clicks.
+    pub(super) fn curve(self, a: Vec2, b: Vec2, c: Vec2, round: bool) -> Option<Curve> {
+        match self {
+            CurveBy::Center => Curve::from_center(a, b, c, round),
+            CurveBy::Chord => Curve::from_chord(a, b, c, round),
+            CurveBy::Tangent => Curve::from_tangent(a, b - a, c, round),
+        }
+    }
+
+    pub(super) fn hint(self, clicked: usize) -> &'static str {
         match (self, clicked) {
             (CurveBy::Center, 0) => {
                 lang::tr!("Courbe : cliquez le centre · Échap : terminer", "Curve: click the centre · Esc: finish")
@@ -164,6 +175,7 @@ impl RailApp {
                 (Names::None, lang::tr!("Aucun", "None")),
                 (Names::Article, lang::tr!("Référence", "Article")),
                 (Names::Length, lang::tr!("Référence et longueur", "Article and length")),
+                (Names::Number, lang::tr!("Numéro", "Number")),
             ] {
                 ui.selectable_value(&mut show.names, n, label);
             }
@@ -241,6 +253,7 @@ impl RailApp {
             let def = self.layout.def_of(p);
             let long = model::units::small(def.length());
             let text = match show.names {
+                Names::Number => format!("{}", p.id),
                 Names::Length if !def.article.is_empty() => format!("{} · {long}", def.article),
                 _ if def.article.is_empty() => long,
                 _ => def.article.clone(),
@@ -382,11 +395,7 @@ impl RailApp {
         let (by, pts) = self.arrange.curve.as_ref()?;
         let &[a, b] = &pts[..] else { return None };
         let c = self.curve_point(over, w);
-        match by {
-            CurveBy::Center => Curve::from_center(a, b, c, round),
-            CurveBy::Chord => Curve::from_chord(a, b, c, round),
-            CurveBy::Tangent => Curve::from_tangent(a, b - a, c, round),
-        }
+        by.curve(a, b, c, round)
     }
 
     pub(super) fn curve_click(&mut self, over: Option<EndRef>, w: Vec2, round: bool) {
@@ -676,13 +685,17 @@ impl RailApp {
             }
         }
         let mut l = self.layout.clone();
-        let (changed, unknown) = l.update_defs(&found);
+        let (mut changed, mut unknown) = l.update_defs(&found);
+        if l.decor.iter().any(|d| d.drawing.is_some()) {
+            let (c, u) = l.update_buildings(self.library_buildings());
+            (changed, unknown) = (changed + c, unknown + u);
+        }
         if changed > 0 {
             self.edit(|now| *now = l);
         }
         let mut msg = match changed {
             0 => lang::tr!("Toutes les pièces sont déjà à jour", "All pieces are up to date already").to_owned(),
-            n => lang::trf!("{n} modèle{0} de pièce mis à jour", "{n} kind{0} of piece updated", plural(n)),
+            n => lang::trf!("{n} modèle{0} mis à jour", "{n} model{0} updated", plural(n)),
         };
         if unknown > 0 {
             msg += &lang::trf!(

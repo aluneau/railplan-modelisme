@@ -124,6 +124,9 @@ impl Dxf {
             Shape::Line { pts, width, .. } => path(self, pts, *width),
             _ => path(self, &d.edge(), EDGE_WIDTH),
         }
+        for (pts, ..) in d.strokes() {
+            pts.windows(2).for_each(|w| self.line(LAYER_DECOR, w[0], w[1]));
+        }
         if let Shape::Rect { label, .. } | Shape::Polygon { label, .. } | Shape::Circle { label, .. } = shape
             && !label.is_empty()
         {

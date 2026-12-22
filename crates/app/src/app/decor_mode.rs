@@ -1,6 +1,7 @@
 //! Décor mode: labels, dimensions, buildings and zones, lines, layers and the
 //! background image. Track stays visible but cannot be touched here.
 
+use super::arrange::CurveBy;
 use super::operate::Mode;
 use super::{RailApp, ToastKind};
 use crate::fonts::bold;
@@ -132,6 +133,23 @@ impl DecorTool {
                 Key::J,
             ),
         ]
+    }
+
+    /// The tools that draw something new.
+    pub const DRAWING: [DecorTool; 8] = [
+        DecorTool::Text,
+        DecorTool::Dimension,
+        DecorTool::Rect,
+        DecorTool::Polygon,
+        DecorTool::Circle,
+        DecorTool::Line,
+        DecorTool::Curve,
+        DecorTool::Arc,
+    ];
+
+    /// Its place in the user's choice of tools that stay.
+    pub fn bit(self) -> u32 {
+        Self::DRAWING.iter().position(|t| *t == self).map_or(0, |i| 1 << i)
     }
 
     fn hint(self) -> &'static str {
@@ -305,7 +323,7 @@ impl RailApp {
 
     /// A shape being drawn, as it will look.
     fn draw_shape(&self, painter: &egui::Painter, shape: &Shape, alpha: f32) {
-        let d = Decor { id: 0, layer: 0, shape: shape.clone(), style: self.decor_style, group: None };
+        let d = Decor { style: self.decor_style, ..Decor::new(0, 0, shape.clone()) };
         self.draw_decor(painter, &d, alpha);
     }
 
@@ -345,8 +363,19 @@ impl RailApp {
                 let pts: Vec<Pos2> = shape.outline().into_iter().map(s).collect();
                 let fill = color(preset.fill()).gamma_multiply(alpha);
                 fill_polygon(painter, &pts, fill, Stroke::new(1.2, Color32::from_black_alpha((border * alpha) as u8)));
+                // the drawing of the library, when there is room for it
+                let room = self.cam.len(shape.bounds().size().length()) > 26.0;
+                for (l, w, [r, g, b]) in d.strokes().filter(|_| room) {
+                    let ink = Stroke::new(px(w).clamp(0.7, 6.0), Color32::from_rgb(r, g, b).gamma_multiply(alpha));
+                    painter.add(EShape::line(l.into_iter().map(s).collect(), ink));
+                }
                 let c = self.cam.to_screen(shape.bounds().center());
                 let shown = if l.is_empty() && *preset == Preset::Building { "" } else { l.as_str() };
+                if d.drawing.is_some() && !shown.is_empty() {
+                    // readable over the lines of the drawing
+                    let g = painter.layout_no_wrap(shown.to_owned(), FontId::proportional(12.0), pal.text);
+                    painter.rect_filled(Rect::from_center_size(c, g.size() + UVec2::splat(4.0)), 3.0, fill);
+                }
                 label(painter, c, shown);
             }
             Shape::Circle { center, radius, preset, label: l } => {
@@ -364,12 +393,15 @@ impl RailApp {
                 dashed(painter, &self.cam, style.dash, pts, *width, stroke);
             }
             Shape::Text { at, text, size, angle } => {
-                let font = FontId::new(px(*size).clamp(4.0, 400.0), crate::fonts::family(style.font));
+                let own = d.font.as_ref().and_then(|n| crate::fonts::named(painter.ctx(), n, style.bold));
+                let twice = style.bold && own.is_none();
+                let family = own.unwrap_or_else(|| crate::fonts::family(style.font));
+                let font = FontId::new(px(*size).clamp(4.0, 400.0), family);
                 let g = painter.layout_no_wrap(text.clone(), font, pal.text);
                 let half = g.size() / 2.0;
                 let rot = egui::emath::Rot2::from_angle(-*angle as f32);
                 let top_left = s(*at) - rot * half;
-                if style.bold {
+                if twice {
                     // these fonts have no bold of their own: drawn twice, a hair apart
                     let step = rot * UVec2::new(px(*size) * 0.035, 0.0);
                     painter.add(TextShape::new(top_left + step, g.clone(), pal.text).with_angle(-*angle as f32));
@@ -457,6 +489,19 @@ impl RailApp {
                 }
             }
         });
+        if self.decor_tool == DecorTool::Arc {
+            ui.horizontal_wrapped(|ui| {
+                let was = self.arc_by;
+                let three = lang::tr!("Trois points", "Three points");
+                ui.selectable_value(&mut self.arc_by, None, three).on_hover_text(super::keys(DecorTool::Arc.hint()));
+                for (by, name, tip) in CurveBy::all() {
+                    ui.selectable_value(&mut self.arc_by, Some(by), name).on_hover_text(tip);
+                }
+                if was != self.arc_by {
+                    self.decor_pts.clear();
+                }
+            });
+        }
 
         Self::section(ui, &pal, lang::tr!("Style des zones", "Style of areas"));
         ui.horizontal_wrapped(|ui| {
@@ -531,20 +576,17 @@ impl RailApp {
     }
 
     /// The part of the inspector about how the item is drawn.
-    fn style_rows(ui: &mut Ui, shape: &Shape, style: &mut Style) -> bool {
-        let before = *style;
+    fn style_rows(ui: &mut Ui, shape: &Shape, style: &mut Style, own: &mut Option<String>) -> bool {
+        let before = (*style, own.clone());
         if let Shape::Text { .. } = shape {
             ui.label(lang::tr!("Police", "Font"));
             ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("font").selected_text(style.font.label()).show_named(
-                    ui,
-                    lang::tr!("Police", "Font"),
-                    |ui| {
-                        for f in Typeface::ALL {
-                            ui.selectable_value(&mut style.font, f, f.label());
-                        }
-                    },
-                );
+                let shown = own.clone().unwrap_or_else(|| style.font.label().to_owned());
+                egui::ComboBox::from_id_salt("font")
+                    .selected_text(shown)
+                    .width(130.0)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show_named(ui, lang::tr!("Police", "Font"), |ui| Self::font_list(ui, style, own));
                 ui.checkbox(&mut style.bold, lang::tr!("Gras", "Bold"));
             });
             ui.end_row();
@@ -568,18 +610,28 @@ impl RailApp {
             ui.end_row();
         }
         let points = match shape {
+            Shape::Line { pts, .. } if style.join == Join::Bezier => pts.len().div_ceil(3),
             Shape::Line { pts, .. } => pts.len(),
             Shape::Polygon { .. } => 4,
             _ => 0,
         };
-        if points >= 3 {
+        let line = matches!(shape, Shape::Line { .. });
+        if points >= 3 || line {
             ui.label(lang::tr!("Forme", "Shape"));
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut style.join, Join::Straight, lang::tr!("Droite", "Straight"));
-                ui.selectable_value(&mut style.join, Join::Smooth, lang::tr!("Courbe", "Curve"));
-                if points == 3 {
+                if points >= 3 {
+                    ui.selectable_value(&mut style.join, Join::Smooth, lang::tr!("Courbe", "Curve"));
+                }
+                if points == 3 && line {
                     ui.selectable_value(&mut style.join, Join::Arc, "Arc")
                         .on_hover_text(lang::tr!("Un arc de cercle", "An arc of a circle"));
+                }
+                if line {
+                    ui.selectable_value(&mut style.join, Join::Bezier, "Bézier").on_hover_text(lang::tr!(
+                        "Chaque point a deux poignées qui règlent la direction et la force de la courbe",
+                        "Every point has two handles that set the direction and the strength of the curve"
+                    ));
                 }
             });
             ui.end_row();
@@ -591,7 +643,36 @@ impl RailApp {
                 .on_hover_text(lang::tr!("Rayon des coins", "Radius of the corners"));
             ui.end_row();
         }
-        before != *style
+        before != (*style, own.clone())
+    }
+
+    /// The usual fonts, then those of the computer, with a field to look for one.
+    fn font_list(ui: &mut Ui, style: &mut Style, own: &mut Option<String>) {
+        ui.set_min_width(210.0);
+        for f in Typeface::ALL {
+            if ui.selectable_label(own.is_none() && style.font == f, f.label()).clicked() {
+                (style.font, *own) = (f, None);
+                ui.close();
+            }
+        }
+        ui.separator();
+        let id = ui.scope_id().with("font search");
+        let mut query: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        let hint = lang::tr!("Polices de l'ordinateur…", "Fonts of the computer…");
+        if ui.add(egui::TextEdit::singleline(&mut query).hint_text(hint)).changed() {
+            ui.data_mut(|d| d.insert_temp(id, query.clone()));
+        }
+        let all = crate::fonts::names(ui.ctx());
+        if all.is_empty() {
+            ui.spinner();
+        }
+        let words = query.to_lowercase();
+        for n in all.iter().filter(|n| n.to_lowercase().contains(&words)) {
+            if ui.selectable_label(own.as_ref() == Some(n), n).clicked() {
+                *own = Some(n.clone());
+                ui.close();
+            }
+        }
     }
 
     /// Ready-made buildings of the libraries, at their real size.
@@ -600,9 +681,8 @@ impl RailApp {
         Self::section(ui, &pal, lang::tr!("Bâtiments du commerce", "Buildings from the shops"));
         let field = egui::TextEdit::singleline(&mut self.building_query).hint_text("station, church, Walthers…");
         let r = ui.add(field.desired_width(ui.available_width()));
-        if (r.gained_focus() || !self.building_query.is_empty()) && self.buildings.is_none() {
-            let dir = crate::library::params_dir();
-            self.buildings = Some(dir.map(|d| catalog::structures::load_dir(&d)).unwrap_or_default());
+        if r.gained_focus() || !self.building_query.is_empty() {
+            self.library_buildings();
         }
         let words: Vec<String> = self.building_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
         if words.is_empty() {
@@ -654,6 +734,13 @@ draw a rectangle."
         }
     }
 
+    /// The buildings of the libraries, read when first needed.
+    pub(super) fn library_buildings(&mut self) -> &[catalog::structures::Building] {
+        self.buildings.get_or_insert_with(|| {
+            crate::library::params_dir().map(|d| catalog::structures::load_dir(&d)).unwrap_or_default()
+        })
+    }
+
     pub(super) fn place_building(&mut self, b: &catalog::structures::Building) {
         if !self.layer_ready() {
             return;
@@ -667,7 +754,14 @@ draw a rectangle."
             label: b.name.clone(),
         };
         let layer = self.layout.current_layer;
-        let id = self.edit(|l| l.add_decor(shape, layer));
+        let drawing = model::buildings::drawing(b);
+        let id = self.edit(|l| {
+            let id = l.add_decor(shape, layer);
+            if let Some(d) = l.decor_mut(id) {
+                d.drawing = Some(drawing);
+            }
+            id
+        });
         self.decor_sel = Some(id);
         self.set_decor_tool(DecorTool::Select);
         self.notify(
@@ -879,6 +973,7 @@ draw a rectangle."
         let mut shape = d.shape.clone();
         let mut layer = d.layer;
         let mut style = d.style;
+        let mut font = d.font.clone();
         self.group_row(ui);
         let shape_kind = shape.clone();
         ui.label(bold(shape.label()));
@@ -957,7 +1052,7 @@ draw a rectangle."
                     ui.end_row();
                 }
             }
-            changed |= Self::style_rows(ui, &shape, &mut style);
+            changed |= Self::style_rows(ui, &shape, &mut style, &mut font);
             ui.label(lang::tr!("Calque", "Layer"));
             egui::ComboBox::from_id_salt("decor_layer")
                 .selected_text(self.layout.layers.get(layer).map_or("—".into(), |l| l.name.clone()))
@@ -971,9 +1066,12 @@ draw a rectangle."
         if changed {
             self.edit_field(ui.ctx(), format!("decor {id}"), |l| {
                 if let Some(d) = l.decor_mut(id) {
-                    d.shape = shape;
-                    d.layer = layer;
-                    d.style = style;
+                    let join = d.style.join;
+                    (d.shape, d.layer, d.font) = (shape, layer, font);
+                    d.style = Style { join, ..style };
+                    if join != style.join {
+                        d.set_join(style.join);
+                    }
                 }
             });
         }
@@ -1026,6 +1124,12 @@ draw a rectangle."
                         }
                     });
                 }
+            }
+            Shape::Line { .. } if d.style.join == Join::Bezier => {
+                ui.label(weak(lang::tr!(
+                    "Tirez un point, ou ses poignées pour courber le trait. Un petit « + » ajoute un point, ⌫ retire celui cliqué.",
+                    "Pull a point, or its handles to bend the line. A small “+” adds a point, ⌫ removes the one you clicked."
+                )));
             }
             Shape::Polygon { .. } | Shape::Line { .. } if d.style.join != Join::Arc => {
                 ui.label(weak(lang::tr!(
@@ -1096,12 +1200,10 @@ draw a rectangle."
     /// Take away the point that was clicked. False when there is none, or too few would be left.
     fn remove_decor_point(&mut self) -> bool {
         let (Some(id), Some(k)) = (self.decor_sel, self.decor_point.take()) else { return false };
-        let Some(mut shape) = self.layout.decor.iter().find(|d| d.id == id).map(|d| d.shape.clone()) else {
-            return false;
-        };
-        let ok = shape.remove_point(k);
+        let Some(mut item) = self.layout.decor.iter().find(|d| d.id == id).cloned() else { return false };
+        let ok = item.remove_point(k);
         if ok {
-            self.edit(|l| l.decor_mut(id).unwrap().shape = shape);
+            self.edit(|l| *l.decor_mut(id).unwrap() = item);
         }
         ok
     }
@@ -1126,10 +1228,7 @@ draw a rectangle."
     fn new_points(&self, d: &Decor) -> Vec<(usize, Vec2)> {
         let h = d.shape.handles();
         let clear = |p: Vec2| h.iter().all(|q| self.cam.to_screen(*q).distance(self.cam.to_screen(p)) > 20.0);
-        if d.style.join == Join::Arc {
-            return Vec::new();
-        }
-        d.shape.middles().into_iter().filter(|(_, p)| clear(*p)).collect()
+        d.middles().into_iter().filter(|(_, p)| clear(*p)).collect()
     }
 
     fn draw_handles(&self, painter: &egui::Painter) {
@@ -1145,10 +1244,19 @@ draw a rectangle."
                 painter.line_segment([p - v, p + v], Stroke::new(1.0, pal.accent));
             }
         }
-        for (i, p) in d.shape.handles().into_iter().enumerate() {
+        let all = d.shape.handles();
+        let bezier = d.style.join == Join::Bezier && all.len() >= 4;
+        for (i, p) in all.iter().enumerate() {
             let on = self.decor_point == Some(i);
             let fill = if on { pal.accent } else { pal.card };
-            painter.circle(self.cam.to_screen(p), 5.0, fill, Stroke::new(2.0, pal.accent));
+            let c = self.cam.to_screen(*p);
+            if bezier && i % 3 != 0 {
+                let of = self.cam.to_screen(all[if i % 3 == 1 { i - 1 } else { i + 1 }]);
+                painter.line_segment([of, c], Stroke::new(1.0, pal.accent.gamma_multiply(0.7)));
+                painter.circle(c, 4.0, if on { pal.accent } else { pal.warn }, Stroke::new(1.0, pal.card));
+                continue;
+            }
+            painter.circle(c, 5.0, fill, Stroke::new(2.0, pal.accent));
         }
     }
 
@@ -1166,7 +1274,13 @@ draw a rectangle."
         let Some(d) = self.layout.decor.iter().find(|d| d.id == id).cloned() else { return };
         let mut shape = d.shape;
         shape.translate(Vec2::new(30.0, -30.0));
-        let new = self.edit(|l| l.add_styled(shape, d.layer, d.style));
+        let new = self.edit(|l| {
+            let id = l.add_styled(shape, d.layer, d.style);
+            if let Some(new) = l.decor_mut(id) {
+                (new.drawing, new.font) = (d.drawing, d.font);
+            }
+            id
+        });
         self.decor_sel = Some(new);
     }
 
@@ -1268,6 +1382,23 @@ draw a rectangle."
         let style = Style { join, ..self.decor_style };
         let id = self.edit(|l| l.add_styled(shape, layer, style));
         self.decor_sel = Some(id);
+        self.drawn();
+    }
+
+    /// Something was drawn: keep the tool, or take back the arrow, as the user likes.
+    fn drawn(&mut self) {
+        if self.settings.habits.arrow_after & self.decor_tool.bit() != 0 {
+            self.set_decor_tool(DecorTool::Select);
+        }
+    }
+
+    /// The three points of an arc drawn the way chosen: a start, a point on it and an end.
+    fn arc_points(&self, p: &[Vec2], round: bool) -> Option<Vec<Vec2>> {
+        let &[a, b, c] = p else { return None };
+        let Some(by) = self.arc_by else { return Some(vec![a, c, b]) };
+        let s = by.curve(a, b, c, round)?.track;
+        let l = s.length();
+        Some(vec![s.point_at(0.0), s.point_at(l / 2.0), s.point_at(l)])
     }
 
     /// The nearest crossing of the grid, when it holds what is drawn.
@@ -1342,9 +1473,9 @@ draw a rectangle."
                 DecorTool::Select => {
                     self.decor_point = hover.and_then(|p| self.decor_handle_at(p)).filter(|h| !h.1).map(|h| h.0);
                     if self.decor_point.is_none() {
-                        if shift {
+                        if shift || (self.settings.habits.click_adds && hovered.is_some()) {
                             self.choose_more(hovered, w, tol);
-                        } else {
+                        } else if hovered.is_some() || !self.settings.habits.keep_selection {
                             self.choose_decor(hovered);
                         }
                     }
@@ -1359,7 +1490,7 @@ draw a rectangle."
                     });
                     self.decor_sel = Some(id);
                     self.focus_text = true;
-                    self.decor_tool = DecorTool::Select;
+                    self.drawn();
                 }
                 DecorTool::Dimension => {
                     let p = self.snap_point(w);
@@ -1367,6 +1498,7 @@ draw a rectangle."
                         if a.distance(p) > 1.0 {
                             let id = self.edit(|l| l.add_decor(Shape::Dimension { a, b: p }, layer));
                             self.decor_sel = Some(id);
+                            self.drawn();
                         }
                     } else {
                         self.decor_pts.push(p);
@@ -1382,9 +1514,16 @@ draw a rectangle."
                         let p = self.snap_point(w);
                         self.decor_pts.push(p);
                         if self.decor_tool == DecorTool::Arc && self.decor_pts.len() == 3 {
-                            // the bulge is clicked last, but lies between the two ends
-                            self.decor_pts.swap(1, 2);
-                            self.finish_points();
+                            // three points out of what was clicked: two ends and what lies between
+                            match self.arc_points(&self.decor_pts, shift) {
+                                Some(pts) => {
+                                    self.decor_pts = pts;
+                                    self.finish_points();
+                                }
+                                None => {
+                                    self.decor_pts.pop();
+                                }
+                            }
                         }
                     }
                 }
@@ -1414,7 +1553,7 @@ draw a rectangle."
                 } else if let Some((index, new)) = handle {
                     self.history.record(&self.layout);
                     if new && let Some(d) = self.decor_sel.and_then(|id| self.layout.decor_mut(id)) {
-                        d.shape.insert_point(index, p);
+                        d.insert_point(index, p);
                     }
                     self.decor_point = Some(index);
                     super::DecorDrag::Handle { index }
@@ -1449,7 +1588,7 @@ draw a rectangle."
             match &mut self.decor_drag {
                 Some(super::DecorDrag::Handle { index }) => {
                     if let (Some(p), Some(d)) = (place, self.decor_sel.and_then(|id| self.layout.decor_mut(id))) {
-                        d.shape.move_handle(*index, p);
+                        d.move_handle(*index, p);
                         self.rev += 1;
                     }
                 }
@@ -1493,6 +1632,7 @@ draw a rectangle."
                 let style = Style { join: Join::Straight, ..self.decor_style };
                 let id = self.edit(|l| l.add_styled(shape, layer, style));
                 self.decor_sel = Some(id);
+                self.drawn();
             }
             self.decor_drag = None;
         }
@@ -1547,10 +1687,9 @@ draw a rectangle."
                 {
                     let mut pts = self.decor_pts.clone();
                     let next = self.snap_point(w);
-                    if self.decor_tool == DecorTool::Arc && pts.len() == 2 {
-                        pts.insert(1, next)
-                    } else {
-                        pts.push(next)
+                    pts.push(next);
+                    if self.decor_tool == DecorTool::Arc && pts.len() == 3 {
+                        pts = self.arc_points(&pts, shift).unwrap_or_default();
                     }
                     let line = match self.decor_tool {
                         DecorTool::Curve => model::decor::smooth(&pts, false),
@@ -1667,6 +1806,9 @@ draw a rectangle."
     }
 
     pub(super) fn decor_status(&self) -> String {
+        if let (DecorTool::Arc, Some(by)) = (self.decor_tool, self.arc_by) {
+            return super::keys(by.hint(self.decor_pts.len()));
+        }
         self.decor_tool.hint().to_owned()
     }
 }

@@ -1,6 +1,7 @@
 //! The « Édition » menu and what it starts: copy and paste, selection by what is joined,
 //! groups, bringing two tracks together, the ruler, notes and pictures of the view.
 
+use super::decor_mode::DecorTool;
 use super::{Mode, RailApp, ToastKind, bold, keys, plural};
 use crate::library::fr;
 use egui::{Align2, Color32, FontId, Rect, RichText, Stroke, Ui, Vec2 as UVec2};
@@ -88,6 +89,9 @@ impl RailApp {
         }
         if item(ui, some, lang::tr!("Dupliquer", "Duplicate"), "⌘D") {
             self.duplicate_selection();
+        }
+        if item(ui, !self.layout.parts.is_empty(), lang::tr!("Trouver une pièce…", "Find a piece…"), "⌘F") {
+            self.open_finder();
         }
         ui.separator();
         let mut select = None;
@@ -531,18 +535,119 @@ impl RailApp {
                     ui.end_row();
 
                     ui.label(lang::tr!("Voie flexible", "Flexible track"));
-                    let mut soft = !self.settings.no_easements;
-                    if ui
-                        .checkbox(&mut soft, lang::tr!("Courbes de transition", "Transition curves"))
-                        .on_hover_text(lang::tr!("La courbe se serre peu à peu", "The curve tightens little by little"))
-                        .changed()
-                    {
-                        self.settings.no_easements = !soft;
-                    }
+                    self.ease_choice(ui);
+                    ui.end_row();
+
+                    ui.label(lang::tr!("Clic sur une pièce", "Click on a piece"));
+                    let habits = &mut self.settings.habits;
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(
+                            &mut habits.click_adds,
+                            false,
+                            lang::tr!("La choisit seule", "Chooses it alone"),
+                        );
+                        ui.selectable_value(&mut habits.click_adds, true, lang::tr!("L'ajoute au choix", "Adds it"))
+                            .on_hover_text(super::keys(lang::tr!("⇧ fait l'inverse", "⇧ does the opposite")));
+                    });
+                    ui.end_row();
+                    ui.label(lang::tr!("Clic dans le vide", "Click beside"));
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut habits.keep_selection, false, lang::tr!("Désélectionne", "Deselects"));
+                        ui.selectable_value(
+                            &mut habits.keep_selection,
+                            true,
+                            lang::tr!("Ne change rien", "Changes nothing"),
+                        );
+                    });
+                    ui.end_row();
+                    ui.label(lang::tr!("Après un dessin", "After drawing"));
+                    ui.horizontal(|ui| {
+                        let all = DecorTool::DRAWING.iter().fold(0, |a, t| a | t.bit());
+                        let mask = &mut habits.arrow_after;
+                        let text = DecorTool::Text.bit();
+                        let keep = lang::tr!("Garder l'outil", "Keep the tool");
+                        ui.selectable_value(mask, text, keep).on_hover_text(lang::tr!(
+                            "Sauf pour un texte, qu'on tape aussitôt",
+                            "Except for a text, which is typed at once"
+                        ));
+                        let back = lang::tr!("Revenir à la sélection", "Back to selection");
+                        ui.selectable_value(mask, all, back);
+                        ui.menu_button("…", |ui| {
+                            ui.label(RichText::new(back).small().color(weak));
+                            for (tool, name, ..) in DecorTool::all().into_iter().filter(|t| t.0.bit() != 0) {
+                                let mut on = *mask & tool.bit() != 0;
+                                if ui.checkbox(&mut on, name).changed() {
+                                    *mask ^= tool.bit();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(lang::tr!("Outil par outil", "Tool by tool"));
+                    });
                     ui.end_row();
                 });
+                let title = lang::tr!("Couleurs du plan", "Colours of the plan");
+                egui::CollapsingHeader::new(title).show(ui, |ui| self.colour_rows(ui));
             });
         self.edit_ui.prefs &= open;
+    }
+
+    pub(super) fn ease_choice(&mut self, ui: &mut Ui) {
+        let mut ease = self.settings.ease();
+        ui.horizontal(|ui| {
+            ui.label(lang::tr!("Transitions", "Transitions")).on_hover_text(lang::tr!(
+                "La courbe se serre peu à peu au lieu de changer d'un coup : les trains y entrent sans à-coup",
+                "The curve tightens little by little instead of all at once: trains enter it smoothly"
+            ));
+            for e in model::flex::Ease::ALL {
+                ui.selectable_value(&mut ease, e, e.label());
+            }
+        });
+        if ease != self.settings.ease() {
+            self.settings.ease = Some(ease);
+        }
+    }
+
+    /// One colour after the other, for the theme in use.
+    fn colour_rows(&mut self, ui: &mut Ui) {
+        let dark = usize::from(self.settings.dark);
+        let mut change = None;
+        let mut now = self.pal;
+        egui::Grid::new("colours").num_columns(4).spacing([14.0, 8.0]).show(ui, |ui| {
+            for (k, (name, c)) in now.plan().into_iter().enumerate() {
+                ui.label(crate::theme::Palette::plan_label(name));
+                let mut rgb = [c.r(), c.g(), c.b()];
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    change = Some((name, rgb));
+                }
+                if k % 2 == 1 {
+                    ui.end_row();
+                }
+            }
+        });
+        if let Some((name, rgb)) = change {
+            self.settings.colors[dark].insert(name.to_owned(), rgb);
+            self.apply_theme(ui.ctx());
+        }
+        ui.horizontal(|ui| {
+            let changed = !self.settings.colors[dark].is_empty();
+            let b = egui::Button::new(lang::tr!("Couleurs d'origine", "Original colours"));
+            if ui.add_enabled(changed, b).clicked() {
+                self.settings.colors[dark].clear();
+                self.apply_theme(ui.ctx());
+            }
+            let t = if dark == 1 {
+                lang::tr!("pour le thème sombre", "for the dark theme")
+            } else {
+                lang::tr!("pour le thème clair", "for the light theme")
+            };
+            ui.label(RichText::new(t).small().color(self.pal.text_weak));
+        });
+    }
+
+    pub(super) fn apply_theme(&mut self, ctx: &egui::Context) {
+        self.pal = crate::theme::palette(self.settings.dark, &self.settings.colors);
+        crate::theme::apply(ctx, &self.pal);
     }
 
     pub(super) fn picture_path(&self) -> Option<PathBuf> {

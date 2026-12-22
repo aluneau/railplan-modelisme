@@ -120,6 +120,12 @@ pub struct Decor {
     /// Items and track with the same number go together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<u32>,
+    /// A building of the libraries: where it comes from and the lines of its drawing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<crate::buildings::Drawing>,
+    /// A font of the computer, by its family name, instead of the usual ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
 }
 
 /// How a line, or the edge of an area, is drawn.
@@ -204,6 +210,8 @@ pub enum Join {
     Smooth,
     /// The arc of a circle through three points (of a line).
     Arc,
+    /// Bézier curves: a point, two handles, a point, two handles… (of a line).
+    Bezier,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -347,13 +355,177 @@ pub fn arc_through(a: Vec2, b: Vec2, c: Vec2) -> Vec<Vec2> {
     (0..=n).map(|k| center + Vec2::from_angle(start + sweep * k as f64 / n as f64) * r).collect()
 }
 
+/// How many short straights stand for one Bézier curve.
+const BEZIER_STEPS: usize = 24;
+
+fn on_bezier(p: &[Vec2], t: f64) -> Vec2 {
+    let u = 1.0 - t;
+    p[0] * (u * u * u) + p[1] * (3.0 * u * u * t) + p[2] * (3.0 * u * t * t) + p[3] * (t * t * t)
+}
+
+/// Points along Bézier curves that follow each other, `steps` for each.
+pub fn bezier(pts: &[Vec2], steps: usize) -> Vec<Vec2> {
+    if pts.len() < 4 {
+        return pts.to_vec();
+    }
+    let mut out = vec![pts[0]];
+    for k in (0..pts.len() - 3).step_by(3) {
+        out.extend((1..=steps).map(|i| on_bezier(&pts[k..k + 4], i as f64 / steps as f64)));
+    }
+    out
+}
+
+/// The points and handles of the Bézier curves that look like a line drawn another way.
+pub fn with_handles(pts: &[Vec2], join: Join) -> Vec<Vec2> {
+    let n = pts.len();
+    if n < 2 || join == Join::Bezier {
+        return pts.to_vec();
+    }
+    if join == Join::Arc && n == 3 {
+        let arc = arc_through(pts[0], pts[1], pts[2]);
+        // four points are plenty for less than half a turn, a few more for the rest
+        let every = (arc.len() - 1).div_ceil(3).max(1);
+        let mut some: Vec<Vec2> = arc.iter().step_by(every).copied().collect();
+        some.push(arc[arc.len() - 1]);
+        some.dedup_by(|a, b| a.distance(*b) < 1e-6);
+        return with_handles(&some, Join::Smooth);
+    }
+    let mut out = vec![pts[0]];
+    let curve = (join == Join::Smooth && n > 2).then(|| smooth(pts, false));
+    for i in 0..n - 1 {
+        let (a, b) = (pts[i], pts[i + 1]);
+        let third = a.distance(b) / 3.0;
+        let (u, v) = match &curve {
+            Some(c) => {
+                let s = (c.len() - 1) / (n - 1);
+                let (k, m) = (i * s, (i + 1) * s);
+                // the slope at a point: between its neighbours, or towards the only one
+                let slope = |k: usize| (c[(k + 1).min(c.len() - 1)] - c[k.saturating_sub(1)]).normalized();
+                (slope(k), slope(m))
+            }
+            None => ((b - a).normalized(), (b - a).normalized()),
+        };
+        out.extend([a + u * third, b - v * third, b]);
+    }
+    out
+}
+
 impl Decor {
+    pub fn new(id: DecorId, layer: usize, shape: Shape) -> Decor {
+        Decor { id, layer, shape, style: Style::default(), group: None, drawing: None, font: None }
+    }
+
+    /// Points along the line as drawn.
+    #[cfg(test)]
+    fn edge_points(&self) -> Vec<Vec2> {
+        match &*self.drawn() {
+            Shape::Line { pts, .. } => pts.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn beziers(&self) -> bool {
+        self.style.join == Join::Bezier && matches!(&self.shape, Shape::Line { pts, .. } if pts.len() >= 4)
+    }
+
+    /// Drag a point. On Bézier curves a point takes its handles along, and the two handles of a point
+    /// stay in line so that the curve has no corner.
+    pub fn move_handle(&mut self, i: usize, to: Vec2) {
+        if !self.beziers() {
+            return self.shape.move_handle(i, to);
+        }
+        let Shape::Line { pts, .. } = &mut self.shape else { return };
+        if i >= pts.len() {
+            return;
+        }
+        let by = to - pts[i];
+        pts[i] = to;
+        if i.is_multiple_of(3) {
+            for k in [i.wrapping_sub(1), i + 1] {
+                if let Some(p) = pts.get_mut(k) {
+                    *p = *p + by;
+                }
+            }
+            return;
+        }
+        let (point, other) = if i % 3 == 1 { (i - 1, i.wrapping_sub(2)) } else { (i + 1, i + 2) };
+        let at = pts[point];
+        if let Some(o) = pts.get_mut(other)
+            && at.distance(to) > 1e-6
+        {
+            *o = at + (at - to).normalized() * at.distance(*o);
+        }
+    }
+
+    /// Where a point can be added, with the number to give to [`Decor::insert_point`].
+    pub fn middles(&self) -> Vec<(usize, Vec2)> {
+        match (&self.shape, self.style.join) {
+            (_, Join::Arc) => Vec::new(),
+            (Shape::Line { pts, .. }, Join::Bezier) if self.beziers() => {
+                (0..pts.len() - 3).step_by(3).map(|k| (k + 3, on_bezier(&pts[k..k + 4], 0.5))).collect()
+            }
+            _ => self.shape.middles(),
+        }
+    }
+
+    /// Add a point. A Bézier curve keeps its shape: it becomes two.
+    pub fn insert_point(&mut self, i: usize, at: Vec2) {
+        if !self.beziers() {
+            return self.shape.insert_point(i, at);
+        }
+        if let Shape::Line { pts, .. } = &mut self.shape
+            && i >= 3
+            && i < pts.len()
+        {
+            let p = [pts[i - 3], pts[i - 2], pts[i - 1], pts[i]];
+            let mid = |a: Vec2, b: Vec2| a.lerp(b, 0.5);
+            let (a, b, c) = (mid(p[0], p[1]), mid(p[1], p[2]), mid(p[2], p[3]));
+            let (d, e) = (mid(a, b), mid(b, c));
+            pts.splice(i - 2..i, [a, d, mid(d, e), e, c]);
+        }
+    }
+
+    /// Take a point away, with its handles. Refused when too few would be left.
+    pub fn remove_point(&mut self, i: usize) -> bool {
+        if !self.beziers() {
+            return self.shape.remove_point(i);
+        }
+        let Shape::Line { pts, .. } = &mut self.shape else { return false };
+        if !i.is_multiple_of(3) || pts.len() < 7 || i >= pts.len() {
+            return false;
+        }
+        let from = if i == 0 {
+            0
+        } else if i + 1 == pts.len() {
+            i - 2
+        } else {
+            i - 1
+        };
+        pts.drain(from..from + 3);
+        true
+    }
+
+    /// Change how the points are joined, keeping the look when handles are asked for.
+    pub fn set_join(&mut self, join: Join) {
+        let old = std::mem::replace(&mut self.style.join, join);
+        if let Shape::Line { pts, .. } = &mut self.shape {
+            if join == Join::Bezier {
+                *pts = with_handles(pts, old);
+            } else if old == Join::Bezier {
+                *pts = pts.iter().step_by(3).copied().collect();
+            }
+        }
+    }
+
     /// The shape as drawn: curves become many short straights.
     pub fn drawn(&self) -> std::borrow::Cow<'_, Shape> {
         use std::borrow::Cow;
         match (&self.shape, self.style.join) {
             (Shape::Line { pts, width, color }, Join::Arc) if pts.len() == 3 => {
                 Cow::Owned(Shape::Line { pts: arc_through(pts[0], pts[1], pts[2]), width: *width, color: *color })
+            }
+            (Shape::Line { pts, width, color }, Join::Bezier) => {
+                Cow::Owned(Shape::Line { pts: bezier(pts, BEZIER_STEPS), width: *width, color: *color })
             }
             (Shape::Line { pts, width, color }, Join::Smooth | Join::Arc) => {
                 Cow::Owned(Shape::Line { pts: smooth(pts, false), width: *width, color: *color })
@@ -651,7 +823,7 @@ pub fn inside(poly: &[Vec2], p: Vec2) -> bool {
 impl Layout {
     pub fn add_decor(&mut self, shape: Shape, layer: usize) -> DecorId {
         let id = self.decor.iter().map(|d| d.id + 1).max().unwrap_or(1);
-        self.decor.push(Decor { id, layer, shape, style: Style::default(), group: None });
+        self.decor.push(Decor::new(id, layer, shape));
         id
     }
 
@@ -820,5 +992,41 @@ mod tests {
         b.calibrate(Vec2::new(100.0, 100.0), Vec2::new(300.0, 100.0), 500.0);
         assert!((b.width - 2500.0).abs() < 1e-9);
         assert!(b.origin.distance(Vec2::new(-150.0, -150.0)) < 1e-9, "the first point stays put");
+    }
+
+    #[test]
+    fn bezier_lines_are_shaped_by_their_handles() {
+        let v = Vec2::new;
+        let pts = vec![v(0.0, 0.0), v(100.0, 0.0), v(200.0, 100.0)];
+        let line = Shape::Line { pts, width: 2.0, color: Rgba([0, 0, 0, 255]) };
+        let mut d = Decor::new(1, 0, line);
+        d.style.join = Join::Smooth;
+        let before = d.edge_points();
+        d.set_join(Join::Bezier);
+        assert_eq!(d.shape.handles().len(), 7);
+        for p in d.edge_points() {
+            let near = before.iter().map(|q| q.distance(p)).fold(f64::MAX, f64::min);
+            assert!(near < 6.0, "the look is kept: {near}");
+        }
+        // a handle turns the one across the point
+        d.move_handle(4, v(100.0, 60.0));
+        let h = d.shape.handles();
+        assert!((h[2] - h[3]).cross(h[4] - h[3]).abs() < 1e-6 && h[2].y < 0.0);
+        // a point takes its handles along
+        d.move_handle(3, v(110.0, 10.0));
+        assert!((d.shape.handles()[4] - v(110.0, 70.0)).length() < 1e-9);
+        // a point added changes nothing to see; taken away, the curve is one again
+        let before = d.edge_points();
+        let (i, at) = d.middles()[0];
+        d.insert_point(i, at);
+        assert_eq!(d.shape.handles().len(), 10);
+        assert!(d.shape.handles()[i].distance(at) < 1e-9);
+        for p in d.edge_points() {
+            assert!(before.windows(2).any(|w| geom::Segment::Line { a: w[0], b: w[1] }.distance_to(p) < 0.5));
+        }
+        assert!(d.remove_point(i) && !d.remove_point(1));
+        assert!(d.remove_point(0) && !d.remove_point(0));
+        d.set_join(Join::Straight);
+        assert_eq!(d.shape.handles().len(), 2);
     }
 }

@@ -92,11 +92,46 @@ pub fn biarc(from: Pose, to: Pose) -> Option<Vec<Segment>> {
     (turn < 1.5 * PI && !out.is_empty()).then_some(out)
 }
 
+/// How gradually flexible track goes into its curves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Ease {
+    /// Plain arcs.
+    None,
+    /// Short transitions and a wide curve, for little room.
+    Short,
+    #[default]
+    Normal,
+    /// Long transitions, for long coaches and speed.
+    Long,
+}
+
+impl Ease {
+    pub const ALL: [Ease; 4] = [Ease::None, Ease::Short, Ease::Normal, Ease::Long];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Ease::None => lang::tr!("Sans", "None"),
+            Ease::Short => lang::tr!("Courtes", "Short"),
+            Ease::Normal => lang::tr!("Normales", "Normal"),
+            Ease::Long => lang::tr!("Longues", "Long"),
+        }
+    }
+
+    /// How far the track keeps its direction, in parts of the distance to cover.
+    pub fn reach(self) -> f64 {
+        match self {
+            Ease::Short => 0.75,
+            Ease::None | Ease::Normal => 1.0,
+            Ease::Long => 1.3,
+        }
+    }
+}
+
 /// Smooth track between two open ends with transition curves ("easements"):
 /// curvature grows gradually from the straight instead of jumping, as on real
 /// railways. Built as a quintic curve with zero curvature at both ends, then
 /// approximated by short tangent arcs. `None` when the ends face away.
-pub fn eased(from: Pose, to: Pose) -> Option<Vec<Segment>> {
+pub fn eased(from: Pose, to: Pose, reach: f64) -> Option<Vec<Segment>> {
     let (p0, p1) = (from.pos, to.pos);
     let d0 = Vec2::from_angle(from.heading);
     let d1 = Vec2::from_angle(to.heading + PI);
@@ -104,7 +139,7 @@ pub fn eased(from: Pose, to: Pose) -> Option<Vec<Segment>> {
     if chord < 1.0 || (p1 - p0).dot(d0) <= 0.0 || (p1 - p0).dot(d1) <= 0.0 {
         return None;
     }
-    let (t0, t1) = (d0 * chord, d1 * chord);
+    let (t0, t1) = (d0 * (chord * reach), d1 * (chord * reach));
     let at = |t: f64| {
         let (t2, t3) = (t * t, t * t * t);
         let (t4, t5) = (t3 * t, t3 * t2);
@@ -138,12 +173,12 @@ pub fn eased(from: Pose, to: Pose) -> Option<Vec<Segment>> {
 /// How two open ends are joined: with transition curves when the tightest
 /// radius stays comfortable (`comfort`) or close to the plain join's, else
 /// with the plain two-arc join.
-pub fn join(from: Pose, to: Pose, easements: bool, comfort: f64) -> Option<Vec<Segment>> {
+pub fn join(from: Pose, to: Pose, ease: Ease, comfort: f64) -> Option<Vec<Segment>> {
     let plain = biarc(from, to);
-    if !easements {
+    if ease == Ease::None {
         return plain;
     }
-    let Some(soft) = eased(from, to) else { return plain };
+    let Some(soft) = eased(from, to, ease.reach()) else { return plain };
     let r = |s: &Option<Vec<Segment>>| s.as_ref().and_then(|s| min_radius(s)).unwrap_or(f64::INFINITY);
     let ok = r(&Some(soft.clone()));
     if plain.is_none() || ok >= comfort.min(0.85 * r(&plain)) { Some(soft) } else { plain }
@@ -356,7 +391,7 @@ mod tests {
         // an S between two parallel straights offset sideways
         let from = Pose::new(Vec2::new(0.0, 0.0), 0.0);
         let to = Pose::new(Vec2::new(600.0, 120.0), PI);
-        let segs = eased(from, to).unwrap();
+        let segs = eased(from, to, 1.0).unwrap();
         // continuous position and heading all along
         let mut p = Vec2::new(0.0, 0.0);
         let mut h = 0.0_f64;
@@ -387,8 +422,8 @@ mod tests {
             tight
         );
         // and the join picks it
-        assert_eq!(join(from, to, true, 300.0).unwrap().len(), segs.len());
-        assert!(join(from, to, false, 300.0).unwrap().len() <= 2);
+        assert_eq!(join(from, to, Ease::Normal, 300.0).unwrap().len(), segs.len());
+        assert!(join(from, to, Ease::None, 300.0).unwrap().len() <= 2);
         assert!(tight > 300.0, "{tight}");
     }
 

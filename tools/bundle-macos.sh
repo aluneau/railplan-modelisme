@@ -20,10 +20,12 @@ if [ -n "$UNIVERSAL" ]; then
 else
   cp target/release/railplan "$APP/Contents/MacOS/railplan"
 fi
-cp -R assets/params "$APP/Contents/Resources/params"
+cp -R assets/params assets/examples "$APP/Contents/Resources/"
 cp assets/icon/railplan.icns "$APP/Contents/Resources/railplan.icns"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# a number of its own for each build: macOS keeps what it knew of an application whose number is the same
+BUILD=$(date +%Y%m%d.%H%M)
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -35,7 +37,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>railplan</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

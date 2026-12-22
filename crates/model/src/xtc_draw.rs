@@ -2,7 +2,7 @@
 //! records, whose body lists shapes in a local frame (inches, clockwise degrees).
 
 use crate::Layout;
-use crate::decor::{Dash, Decor, Preset, Rgba, Shape, Style};
+use crate::decor::{Dash, Decor, Join, Preset, Rgba, Shape, Style};
 use catalog::xtp_write::{inch, point, quoted};
 use catalog::{MM_PER_INCH, xtc_angle_to_rad};
 use geom::Vec2;
@@ -58,9 +58,52 @@ fn edge_ink(d: &Decor) -> Rgba {
     Rgba([r, g, b, 255])
 }
 
+/// A building of the libraries, as a structure.
+fn write_building(
+    o: &mut String,
+    index: usize,
+    layer: usize,
+    b: &crate::buildings::Drawing,
+    (center, size, angle): (Vec2, Vec2, f64),
+) {
+    let turn = (-angle.to_degrees()).rem_euclid(360.0);
+    let scale = if b.scale.is_empty() { "HO" } else { &b.scale };
+    let title = quoted(&b.title);
+    let _ = writeln!(o, "STRUCTURE {index} {layer} 0 0 0 {scale} 1 {} 0 {turn:.6} {title}", point(center));
+    for s in &b.strokes {
+        let [r, g, bl] = s.color;
+        let c = color(Rgba([r, g, bl, 255]));
+        let at = |p: Vec2| point(Vec2::new(p.x * size.x, p.y * size.y));
+        for w in s.pts.windows(2) {
+            let _ = writeln!(o, "\tL3 {c} {} {} 0 {} 0", inch(s.width), at(w[0]), at(w[1]));
+        }
+    }
+    let _ = writeln!(o, "\tEND$SEGS");
+}
+
 /// Write everything of the décor, numbered from `index`. Returns the next free number.
 pub(crate) fn write_decor(o: &mut String, layout: &Layout, mut index: usize) -> usize {
     for d in &layout.decor {
+        if let (Some(b), Shape::Rect { center, w, h, angle, .. }) = (&d.drawing, &d.shape)
+            && !b.strokes.is_empty()
+        {
+            write_building(o, index, d.layer, b, (*center, Vec2::new(*w, *h), *angle));
+            index += 1;
+            continue;
+        }
+        if let (Shape::Line { pts, width, color: c }, Join::Bezier) = (&d.shape, d.style.join)
+            && pts.len() >= 4
+        {
+            // one record for each curve: they are put together again when read
+            for k in (0..pts.len() - 3).step_by(3) {
+                let p: Vec<String> = pts[k..k + 4].iter().map(|p| point(*p)).collect();
+                let (ink, w, dash) = (color(*c), inch(*width), line_type(d.style.dash));
+                let head = format!("BZRLIN {index} {} 0 {ink} {w} HO 2", d.layer);
+                let _ = writeln!(o, "{head} {} {dash} 0.000000 0.000000 \n\tEND$SEGS", p.join(" "));
+                index += 1;
+            }
+            continue;
+        }
         let mut lines: Vec<String> = Vec::new();
         let shape = &*d.drawn();
         match shape {
@@ -103,6 +146,18 @@ pub(crate) fn write_decor(o: &mut String, layout: &Layout, mut index: usize) -> 
         index += 1;
     }
     index
+}
+
+/// `BZRLIN index layer options colour width scale visible`, four points, then the line type.
+pub(crate) fn read_bezier(header: &[String]) -> Option<(Shape, Style)> {
+    let num = |i: usize| -> Option<f64> { header.get(i)?.parse().ok() };
+    let mut pts = Vec::new();
+    for k in 0..4 {
+        pts.push(Vec2::new(num(8 + 2 * k)?, num(9 + 2 * k)?) * MM_PER_INCH);
+    }
+    let [_, r, g, b] = (num(4)? as i64 as u32).to_be_bytes();
+    let line = Shape::Line { pts, width: (num(5)? * MM_PER_INCH).max(1.0), color: Rgba([r, g, b, 255]) };
+    Some((line, Style { join: Join::Bezier, dash: dash_of(num(16)), ..Default::default() }))
 }
 
 /// What a `DRAW` record holds: table edges and décor, in millimetres on the layout.
@@ -318,5 +373,20 @@ mod tests {
         let Shape::Line { pts, .. } = &d.shapes[0] else { panic!() };
         assert!(pts[0].distance(Vec2::new(254.0 + 50.8, 508.0)) < 1e-6);
         assert!(pts.last().unwrap().distance(Vec2::new(254.0, 508.0 - 50.8)) < 1e-6);
+    }
+
+    #[test]
+    fn bezier_lines_go_through_the_file() {
+        let v = Vec2::new;
+        let mut l = Layout::default();
+        let pts = vec![v(0.0, 0.0), v(100.0, 0.0), v(200.0, 100.0)];
+        let id = l.add_decor(Shape::Line { pts, width: 3.0, color: Rgba([200, 30, 40, 255]) }, 0);
+        l.decor_mut(id).unwrap().set_join(Join::Bezier);
+        l.decor_mut(id).unwrap().style.dash = Dash::Dashed;
+        let (back, _) = import_xtc(&export_xtc(&l));
+        assert_eq!(back.decor.len(), 1);
+        assert_eq!(back.decor[0].style, l.decor[0].style);
+        let (a, b) = (l.decor[0].shape.handles(), back.decor[0].shape.handles());
+        assert!(a.len() == 7 && b.len() == 7 && a.iter().zip(&b).all(|(p, q)| p.distance(*q) < 0.01));
     }
 }

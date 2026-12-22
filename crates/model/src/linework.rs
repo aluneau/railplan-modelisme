@@ -102,7 +102,11 @@ fn stretch(d: &Decor, s0: f64, s1: f64) -> Option<(Shape, Style)> {
         lengths(&all)
     } else {
         // the ends of the stretch count as points: the curve bends most evenly between close ones
-        let mut v: Vec<f64> = d.shape.handles().iter().map(|p| nearest(&all, *p).0).collect();
+        let every = if style.join == Join::Bezier { 3 } else { 1 };
+        if style.join == Join::Bezier {
+            style.join = Join::Smooth;
+        }
+        let mut v: Vec<f64> = d.shape.handles().iter().step_by(every).map(|p| nearest(&all, *p).0).collect();
         v.extend([s0, s1]);
         v.sort_by(f64::total_cmp);
         let between: Vec<f64> =
@@ -217,6 +221,9 @@ impl Layout {
             if style.join == Join::Arc {
                 pa = arc_points(&pa);
                 style.join = Join::Smooth;
+            } else if style.join == Join::Bezier {
+                pa = decor::bezier(&pa, 4);
+                style.join = Join::Smooth;
             }
             if pa[0].distance(pa[pa.len() - 1]) < 1.0 {
                 pa.pop();
@@ -225,13 +232,14 @@ impl Layout {
             let shape = Shape::Polygon { pts: pa, preset: decor::Preset::Grass, label: String::new() };
             return Ok(self.put_stretches(a, vec![(shape, style)])[0]);
         }
-        if style.join != db.style.join || style.join == Join::Arc {
+        if style.join != db.style.join || matches!(style.join, Join::Arc | Join::Bezier) {
             for (p, s) in [(&mut pa, da.style.join), (&mut pb, db.style.join)] {
                 *p = match s {
                     Join::Arc => arc_points(p),
                     // corners have to stay corners when a straight line meets a curve
                     Join::Straight => dense(p),
                     Join::Smooth => p.clone(),
+                    Join::Bezier => decor::bezier(p, 4),
                 };
             }
             style.join = Join::Smooth;
@@ -275,8 +283,11 @@ impl Layout {
                 Shape::Rect { center: *center, w, h, angle: *angle, preset: *preset, label: label.clone() }
             }
             Shape::Line { pts, width, color } => {
-                let pts =
-                    if d.style.join == Join::Arc { beside_arc(pts, distance) } else { beside(pts, distance, false) };
+                let pts = match d.style.join {
+                    Join::Arc => beside_arc(pts, distance),
+                    Join::Bezier => beside(&decor::bezier(pts, 4), distance, false),
+                    _ => beside(pts, distance, false),
+                };
                 Shape::Line { pts: pts.ok_or(too_far)?, width: *width, color: *color }
             }
             Shape::Polygon { pts, preset, label } => {
@@ -291,7 +302,10 @@ impl Layout {
                 ));
             }
         };
-        let (layer, style) = (d.layer, d.style);
+        let (layer, mut style) = (d.layer, d.style);
+        if style.join == Join::Bezier {
+            style.join = Join::Smooth;
+        }
         Ok(self.add_styled(shape, layer, style))
     }
 }

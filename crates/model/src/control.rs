@@ -5,9 +5,10 @@
 //! address of each turnout's motor. They are stored in the layout file; what
 //! they report while trains run (occupancy, passes counted) lives in [`Watch`].
 
-use crate::PartId;
 use crate::network::Network;
 use crate::sim::Sim;
+use crate::{Layout, PartId};
+use geom::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -41,6 +42,46 @@ pub struct SwitchMotor {
     pub address: u32,
 }
 
+/// What a button does to one thing on the layout.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Order {
+    Turnout { part: PartId, position: usize },
+    Signal { part: PartId, end: usize, closed: bool },
+}
+
+impl Order {
+    fn part(&self) -> PartId {
+        match self {
+            Order::Turnout { part, .. } | Order::Signal { part, .. } => *part,
+        }
+    }
+
+    fn same_thing(&self, o: &Order) -> bool {
+        match (self, o) {
+            (Order::Turnout { part: a, .. }, Order::Turnout { part: b, .. }) => a == b,
+            (Order::Signal { part: a, end: e, .. }, Order::Signal { part: b, end: f, .. }) => (a, e) == (b, f),
+            _ => false,
+        }
+    }
+}
+
+/// A button of the control panel, standing on the plan: on and off set a route each.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Button {
+    pub id: u32,
+    pub name: String,
+    pub at: Vec2,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<Order>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<Order>,
+    /// Commands for an outside program (JMRI…), kept as written.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub on_script: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub off_script: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Control {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -49,6 +90,8 @@ pub struct Control {
     pub sensors: Vec<Sensor>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motors: Vec<SwitchMotor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<Button>,
 }
 
 /// Colours given to new blocks in turn.
@@ -65,7 +108,7 @@ pub const BLOCK_COLORS: [[u8; 3]; 8] = [
 
 impl Control {
     pub fn is_empty(&self) -> bool {
-        self.blocks.is_empty() && self.sensors.is_empty() && self.motors.is_empty()
+        self.blocks.is_empty() && self.sensors.is_empty() && self.motors.is_empty() && self.buttons.is_empty()
     }
 
     // ---------- blocks ----------
@@ -135,6 +178,20 @@ impl Control {
         self.sensors.retain(|s| s.id != id);
     }
 
+    // ---------- buttons ----------
+
+    pub fn add_button(&mut self, at: Vec2) -> u32 {
+        let id = self.buttons.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+        let name = lang::trf!("Bouton {id}", "Button {id}");
+        let (on_script, off_script) = Default::default();
+        self.buttons.push(Button { id, name, at, on: Vec::new(), off: Vec::new(), on_script, off_script });
+        id
+    }
+
+    pub fn button_mut(&mut self, id: u32) -> Option<&mut Button> {
+        self.buttons.iter_mut().find(|b| b.id == id)
+    }
+
     // ---------- switch motors ----------
 
     pub fn motor(&self, part: PartId) -> Option<&SwitchMotor> {
@@ -174,7 +231,55 @@ impl Control {
         }
         self.sensors.retain(|s| exists(s.part));
         self.motors.retain(|m| exists(m.part));
+        for b in &mut self.buttons {
+            b.on.retain(|o| exists(o.part()));
+            b.off.retain(|o| exists(o.part()));
+        }
     }
+}
+
+/// How the turnouts and signals stand now, to be set again by a button.
+pub fn standing(layout: &Layout, net: &Network, sim: &Sim) -> Vec<Order> {
+    let mut parts: Vec<PartId> =
+        net.nodes.iter().filter(|(_, n)| n.positions > 1 && !n.bridge).map(|(id, _)| *id).collect();
+    parts.sort_unstable();
+    let turnouts = parts.into_iter().map(|part| Order::Turnout { part, position: sim.position(part) });
+    let signals = layout.signals.iter().map(|s| Order::Signal { part: s.part, end: s.end, closed: s.closed });
+    turnouts.chain(signals).collect()
+}
+
+/// Of two routes, only what they set differently: the rest is none of the button's business.
+pub fn differences(on: &[Order], off: &[Order]) -> (Vec<Order>, Vec<Order>) {
+    let differs = |o: &Order, other: &[Order]| !other.contains(o) && other.iter().any(|x| x.same_thing(o));
+    (on.iter().filter(|o| differs(o, off)).copied().collect(), off.iter().filter(|o| differs(o, on)).copied().collect())
+}
+
+/// Carry out orders. Returns what could not be done, once each.
+pub fn carry_out(orders: &[Order], layout: &mut Layout, net: &Network, sim: &mut Sim) -> Vec<&'static str> {
+    let mut refused = Vec::new();
+    for o in orders {
+        match *o {
+            Order::Turnout { part, position } => {
+                let n = net.nodes.get(&part).map_or(0, |n| n.positions);
+                for _ in 0..n {
+                    if sim.position(part) == position {
+                        break;
+                    }
+                    if let Err(e) = sim.throw(net, part) {
+                        refused.push(e);
+                        break;
+                    }
+                }
+            }
+            Order::Signal { part, end, closed } => {
+                if let Some(s) = layout.signals.iter_mut().find(|s| s.part == part && s.end == end) {
+                    s.closed = closed;
+                }
+            }
+        }
+    }
+    refused.dedup();
+    refused
 }
 
 /// Trains standing in a block, by id.
@@ -336,6 +441,43 @@ mod tests {
         assert_eq!(st.last_train.as_deref(), Some(sim.trains[0].name.as_str()));
         watch.reset();
         assert_eq!(watch.state(sid).count, 0);
+    }
+
+    #[test]
+    fn a_button_sets_a_route_and_back() {
+        let cat = catalog::Catalog::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/params/HO-Trix C-Track.xtp"),
+        )
+        .unwrap();
+        let mut l = Layout::default();
+        let find = |k: &str| cat.parts.iter().find(|p| p.article.ends_with(k)).cloned().map(std::sync::Arc::new);
+        crate::templates::build(&mut l, crate::templates::Template::OvalWithPassingLoop, find).unwrap();
+        let net = Network::build(&l, &l.analyze());
+        let mut sim = Sim::default();
+        let plain = l.parts.iter().find(|p| l.def_of(p).ends.len() == 2).unwrap().id;
+        l.signals.push(crate::Signal { part: plain, end: 1, closed: false });
+        let off = standing(&l, &net, &sim);
+        assert_eq!(off.len(), 3, "two turnouts and a signal");
+        let t = off.iter().find_map(|o| if let Order::Turnout { part, .. } = o { Some(*part) } else { None }).unwrap();
+        sim.throw(&net, t).unwrap();
+        l.signals[0].closed = true;
+        let (on, off) = differences(&standing(&l, &net, &sim), &off);
+        assert_eq!((on.len(), off.len()), (2, 2), "the other turnout is left alone");
+        assert!(carry_out(&off, &mut l, &net, &mut sim).is_empty());
+        assert_eq!((sim.position(t), l.signals[0].closed), (0, false));
+        assert!(carry_out(&on, &mut l, &net, &mut sim).is_empty());
+        assert_eq!((sim.position(t), l.signals[0].closed), (1, true));
+
+        let id = l.control.add_button(Vec2::new(120.0, 80.0));
+        let b = l.control.button_mut(id).unwrap();
+        (b.name, b.on, b.on_script) = ("Voie 2".into(), on, "throw(2)".into());
+        let (back, _) = crate::xtc::import_xtc(&crate::xtc_export::export_xtc(&l));
+        let c = &back.control.buttons[0];
+        assert_eq!((c.name.as_str(), c.on_script.as_str()), ("Voie 2", "throw(2)"));
+        assert!(c.at.distance(Vec2::new(120.0, 80.0)) < 0.01);
+        assert_eq!(Layout::from_json(&l.to_json()).unwrap().control, l.control);
+        l.remove(&[t]);
+        assert_eq!(l.control.buttons[0].on.len(), 1, "what is gone is forgotten");
     }
 
     #[test]

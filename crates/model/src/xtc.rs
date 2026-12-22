@@ -114,19 +114,25 @@ fn look_of(header: &[String]) -> crate::pieces::TrackLook {
 }
 
 /// A structure as a building (or a flat area, for what trains run over or along) of the same size.
-fn building(header: &[String], body: &[Vec<String>]) -> Option<Shape> {
+fn building(header: &[String], body: &[Vec<String>]) -> Option<(Shape, crate::buildings::Drawing)> {
     let ti = (8..header.len()).find(|&i| header[i].parse::<f64>().is_err())?;
     let place = Pose::new(mm(num(header, 8)?, num(header, 9)?), wrap_angle(-num(header, ti - 1)?.to_radians()));
     let b = catalog::structures::footprint(body)?;
     let [_, name, _] = catalog::structures::split_title(&header[ti]);
-    Some(Shape::Rect {
+    let drawing = crate::buildings::Drawing {
+        title: header[ti].clone(),
+        scale: header.get(6).cloned().unwrap_or_default(),
+        strokes: crate::buildings::strokes(body),
+    };
+    let block = Shape::Rect {
         center: place.apply(b.center()),
         w: b.size().x,
         h: b.size().y,
         angle: place.heading,
         preset: crate::decor::Preset::for_structure(&name),
         label: name,
-    })
+    };
+    Some((block, drawing))
 }
 
 fn approx_same(a: &PartDef, b: &PartDef) -> bool {
@@ -390,6 +396,8 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     let mut blocks: Vec<(String, Vec<u32>)> = Vec::new();
     let mut motors: Vec<(u32, String, String)> = Vec::new();
     let mut sensors: Vec<(Vec2, String)> = Vec::new();
+    // buildings, by their place in what is drawn
+    let mut buildings: Vec<(usize, crate::buildings::Drawing)> = Vec::new();
     let mut drawn: Vec<(Shape, usize, crate::decor::Style)> = Vec::new();
     let mut layers: BTreeMap<usize, Layer> = BTreeMap::new();
     let mut version = 12;
@@ -477,6 +485,18 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                     sensors.push((mm(x, y), header[n - 2].clone()));
                 }
             }
+            // CONTROL index layer scale visible x y "name" "script on" "script off"
+            "CONTROL" if header.len() >= 10 => {
+                let n = header.len();
+                if let (Some(x), Some(y)) = (num(&header, n - 5), num(&header, n - 4)) {
+                    let id = imp.layout.control.add_button(mm(x, y));
+                    let b = imp.layout.control.button_mut(id).unwrap();
+                    if !header[n - 3].is_empty() {
+                        b.name = header[n - 3].clone();
+                    }
+                    (b.on_script, b.off_script) = (header[n - 2].clone(), header[n - 1].clone());
+                }
+            }
             "TABLEEDGE" => {
                 // TABLEEDGE index layer options ... x1 y1 x2 y2
                 if let (Some(a), Some(b)) = (pt(&header, 6, 7), pt(&header, 8, 9)) {
@@ -489,8 +509,30 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                 let layer = layer_of(&header);
                 drawn.extend(d.shapes.into_iter().map(|s| (s, layer, d.style)));
             }
+            "BZRLIN" => {
+                if let Some((s, style)) = crate::xtc_draw::read_bezier(&header) {
+                    let layer = layer_of(&header);
+                    // the next curve of the same line
+                    let joins = match (&s, drawn.last_mut()) {
+                        (
+                            Shape::Line { pts, width, color },
+                            Some((Shape::Line { pts: p, width: w, color: c }, l, t)),
+                        ) if (&*w, &*c, *l, *t) == (width, color, layer, style)
+                            && p.last().is_some_and(|e| e.distance(pts[0]) < 0.01) =>
+                        {
+                            p.extend(&pts[1..]);
+                            true
+                        }
+                        _ => false,
+                    };
+                    if !joins {
+                        drawn.push((s, layer, style));
+                    }
+                }
+            }
             "STRUCTURE" => {
-                if let Some(s) = building(&header, &body) {
+                if let Some((s, b)) = building(&header, &body) {
+                    buildings.push((drawn.len(), b));
                     drawn.push((s, layer_of(&header), Default::default()));
                     imp.report.buildings += 1;
                 }
@@ -524,8 +566,12 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     }
 
     let mut layout = imp.layout;
-    for (shape, layer, style) in drawn {
-        layout.add_styled(shape, layer, style);
+    let mut buildings = buildings.into_iter().peekable();
+    for (i, (shape, layer, style)) in drawn.into_iter().enumerate() {
+        let id = layout.add_styled(shape, layer, style);
+        if let Some((_, b)) = buildings.next_if(|b| b.0 == i) {
+            layout.decor_mut(id).unwrap().drawing = Some(b);
+        }
     }
     let mut marked: Vec<Vec2> = Vec::new();
     for (id, at, height) in heights {
@@ -724,5 +770,19 @@ mod tests {
         }
         let def = layout.def_of(p);
         assert!((def.length() - 254.0 * FRAC_PI_2).abs() < 1e-6, "quarter circle of R=254mm");
+    }
+
+    #[test]
+    fn the_examples_are_read_whole() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/examples");
+        let mut n = 0;
+        for e in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+            if e.extension().is_some_and(|x| x == "xtc") {
+                let (l, r) = import_xtc(&catalog::decode(&std::fs::read(&e).unwrap()));
+                assert!(l.parts.len() > 15 && r.skipped_total() == 0, "{e:?}");
+                n += 1;
+            }
+        }
+        assert_eq!(n, 19);
     }
 }

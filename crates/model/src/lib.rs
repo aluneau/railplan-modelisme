@@ -2,10 +2,12 @@
 //! and analysis (connections, open ends, gaps, bill of materials).
 
 mod analysis;
+pub mod buildings;
 pub mod clearance;
 pub mod control;
 pub mod decor;
 pub mod dxf;
+pub mod easing;
 pub mod edit;
 pub mod elevation;
 pub mod flex;

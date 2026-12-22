@@ -81,8 +81,46 @@ pub const DARK: Palette = Palette {
     open_end: Color32::from_rgb(0xF5, 0xA5, 0x24),
 };
 
-pub fn palette(dark: bool) -> Palette {
-    if dark { DARK } else { LIGHT }
+/// Colours changed by the user, by name, for the light and the dark theme.
+pub type Chosen = [std::collections::BTreeMap<String, [u8; 3]>; 2];
+
+impl Palette {
+    /// The colours of the plan that can be chosen, with the names they are kept under.
+    pub fn plan(&mut self) -> [(&'static str, &mut Color32); 8] {
+        [
+            ("canvas", &mut self.canvas),
+            ("dots", &mut self.canvas_dots),
+            ("table", &mut self.table),
+            ("ballast", &mut self.ballast),
+            ("ties", &mut self.tie),
+            ("rails", &mut self.rail),
+            ("ends", &mut self.open_end),
+            ("accent", &mut self.accent),
+        ]
+    }
+
+    pub fn plan_label(name: &str) -> &'static str {
+        match name {
+            "canvas" => lang::tr!("Fond", "Background"),
+            "dots" => lang::tr!("Points du fond", "Dots of the background"),
+            "table" => lang::tr!("Table", "Table"),
+            "ballast" => lang::tr!("Ballast", "Ballast"),
+            "ties" => lang::tr!("Traverses", "Sleepers"),
+            "rails" => lang::tr!("Rails", "Rails"),
+            "ends" => lang::tr!("Extrémités libres", "Free ends"),
+            _ => lang::tr!("Sélection et boutons", "Selection and buttons"),
+        }
+    }
+}
+
+pub fn palette(dark: bool, chosen: &Chosen) -> Palette {
+    let mut p = if dark { DARK } else { LIGHT };
+    for (name, c) in p.plan() {
+        if let Some([r, g, b]) = chosen[usize::from(dark)].get(name) {
+            *c = Color32::from_rgb(*r, *g, *b);
+        }
+    }
+    p
 }
 
 pub fn apply(ctx: &egui::Context, p: &Palette) {

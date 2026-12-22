@@ -94,7 +94,9 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         match shape {
             Shape::Text { at, text, size, angle } => {
                 let (x, y) = p(*at);
+                let own = d.font.as_ref().map(|n| format!(r#" font-family="{}""#, esc(n)));
                 let family = match d.style.font {
+                    _ if own.is_some() => own.as_deref().unwrap_or(""),
                     Typeface::Sans => "",
                     Typeface::Serif => r#" font-family="Georgia, 'Times New Roman', serif""#,
                     Typeface::Mono => r#" font-family="Menlo, 'Courier New', monospace""#,
@@ -156,6 +158,13 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
                 } else {
                     writeln!(s, r#"<polygon points="{}" {look}/>"#, poly(&shape.outline()))
                 };
+                for (l, w, [r, g, b]) in d.strokes() {
+                    let _ = writeln!(
+                        s,
+                        r##"<polyline points="{}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{w:.1}"/>"##,
+                        poly(&l)
+                    );
+                }
                 if !label.is_empty() {
                     note(d.shape.bounds().center(), 12.0, 0.0, label);
                 }

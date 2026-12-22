@@ -199,6 +199,7 @@ impl RailApp {
         }
         let net = self.network().clone();
         self.elec.glow.clear();
+        self.buttons_panel(ui, &net);
         self.power_panel(ui, &net);
 
         // ---- blocks

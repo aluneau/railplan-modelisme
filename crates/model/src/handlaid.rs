@@ -512,7 +512,7 @@ mod tests {
     use catalog::Catalog;
 
     fn flex(l: &mut Layout, from: Pose, to: Pose) -> PartId {
-        let segs = flex::join(from, to.reversed(), true, 300.0).unwrap();
+        let segs = flex::join(from, to.reversed(), flex::Ease::Normal, 300.0).unwrap();
         let (def, place) = flex_part("HO", &segs, from.reversed(), to);
         l.add_part(&Arc::new(def), place)
     }
