@@ -245,3 +245,12 @@ photorealistic 3D, collaboration/cloud.
 | `.xtc` format quirks (versions 10–13, Latin-1 encoding, e.g. `30�` in old files) | Lenient parser, fixtures from real files, decode with encoding detection |
 | egui looks "un-Mac-like" | Custom theme; the core is UI-agnostic, so swapping the UI is possible |
 | Floating-point drift in long chains of parts | Compose poses in f64 and snap to the exact end pose on connection |
+
+## 13. Where it stands (December 2026)
+
+[docs/parity.md](docs/parity.md) compares railplan with XTrackCAD command by command. The main things still missing:
+
+- **Track:** ties and roadbed drawn on the plan, splitting a catalogue piece, aligning to another object.
+- **Drawing:** joining, trimming and splitting lines, parallel lines, rounded corners.
+- **Trains:** turning one car round, clearance lines.
+- **Printing:** paper sizes other than A4, pictures above screen resolution.

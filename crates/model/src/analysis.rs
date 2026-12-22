@@ -35,6 +35,7 @@ pub struct BomLine {
     pub def: String,
     pub system: String,
     pub article: String,
+    pub scale: String,
     pub description: String,
     pub kind: PartKind,
     pub count: usize,
@@ -43,6 +44,11 @@ pub struct BomLine {
 }
 
 impl BomLine {
+    /// Built by hand: nothing to look for in a shop.
+    pub fn is_handlaid(&self) -> bool {
+        self.system == crate::handlaid::HANDLAID_SYSTEM
+    }
+
     /// Flex track is bought by the metre: all its pieces share one line.
     pub fn is_flex(&self) -> bool {
         self.system == crate::FLEX_SYSTEM
@@ -76,7 +82,7 @@ impl Analysis {
 
     /// Number of physical parts to buy (flex track counts as one item).
     pub fn item_count(&self) -> usize {
-        self.bom.iter().map(|b| if b.is_flex() { 0 } else { b.count }).sum()
+        self.bom.iter().map(|b| if b.is_flex() || b.is_handlaid() { 0 } else { b.count }).sum()
     }
 
     /// True when every end is joined (a closed circuit, possibly with bumpers).
@@ -178,6 +184,7 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
             def: if flex { crate::FLEX_SYSTEM.into() } else { def.id.clone() },
             system: def.system.clone(),
             article: def.article.clone(),
+            scale: def.scale.clone(),
             description: if flex { "Voie flexible".into() } else { def.description.clone() },
             kind: if flex { PartKind::Other } else { def.kind },
             count: 0,

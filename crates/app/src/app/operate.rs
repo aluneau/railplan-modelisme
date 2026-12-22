@@ -89,6 +89,7 @@ impl RailApp {
         self.height_edit = None;
         self.decor_sel = None;
         self.set_decor_tool(super::decor_mode::DecorTool::Select);
+        self.stop_shaping();
         self.fit_pending = true;
         if mode != Mode::Operate {
             self.playing = false;
@@ -251,8 +252,8 @@ impl RailApp {
                 .scope_builder(under, |ui| {
                     frame.show(ui, |ui| {
                         ui.set_width(card_w);
-                    // a click on the name chooses the train; it does not select text
-                    ui.style_mut().interaction.selectable_labels = false;
+                        // a click on the name chooses the train; it does not select text
+                        ui.style_mut().interaction.selectable_labels = false;
                         ui.horizontal(|ui| {
                             let (dot, _) = ui.allocate_exact_size(UVec2::splat(12.0), Sense::hover());
                             ui.painter().circle_filled(

@@ -94,6 +94,9 @@ impl RailApp {
         if item(ui, some && grouped, "Dégrouper", "⇧⌘G") {
             self.ungroup_selection();
         }
+        if item(ui, track, "Changer d'échelle…", "") {
+            self.start_scale();
+        }
         if item(ui, track, "Amener une voie à l'extrémité active…", "") {
             self.start_bring();
         }
@@ -360,62 +363,70 @@ impl RailApp {
         }
         let mut open = true;
         let weak = self.pal.text_weak;
-        egui::Window::new("Préférences").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            egui::Grid::new("prefs").num_columns(2).spacing([18.0, 12.0]).show(ui, |ui| {
-                ui.label("Longueurs");
-                ui.horizontal(|ui| {
-                    for (u, name) in [(Units::Metric, "Centimètres"), (Units::Inches, "Pouces")] {
-                        ui.selectable_value(&mut self.settings.units, u, name);
-                    }
-                });
-                ui.end_row();
-
-                ui.label("Grille d'accrochage");
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.settings.grid.on, "Activée");
-                    ui.add(crate::library::len_field(&mut self.settings.grid.step, 1.0..=1000.0));
-                    let ready: [f64; 3] = match self.settings.units {
-                        Units::Metric => [10.0, 50.0, 100.0],
-                        Units::Inches => [25.4, 50.8, 152.4],
-                    };
-                    for mm in ready {
-                        if ui.small_button(model::units::bare(mm)).on_hover_text(model::units::len(mm)).clicked() {
-                            self.settings.grid.step = mm;
+        egui::Window::new("Préférences")
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_width(470.0);
+                egui::Grid::new("prefs").num_columns(2).spacing([18.0, 12.0]).show(ui, |ui| {
+                    ui.label("Longueurs");
+                    ui.horizontal(|ui| {
+                        for (u, name) in [(Units::Metric, "Centimètres"), (Units::Inches, "Pouces")] {
+                            ui.selectable_value(&mut self.settings.units, u, name);
                         }
-                    }
-                });
-                ui.end_row();
-                ui.label("");
-                ui.vertical(|ui| {
-                    for t in ["Les pièces et le décor s'y alignent.", "Les raccords de voie restent prioritaires."] {
-                        ui.label(RichText::new(t).small().color(weak));
-                    }
-                });
-                ui.end_row();
+                    });
+                    ui.end_row();
 
-                ui.label("Taille de l'interface");
-                ui.horizontal(|ui| {
-                    for (z, name) in [(0.85, "Petite"), (1.0, "Normale"), (1.2, "Grande"), (1.45, "Très grande")] {
-                        let on = (ctx.zoom_factor() - z).abs() < 0.01;
-                        if ui.add(egui::Button::selectable(on, name)).clicked() {
-                            ctx.set_zoom_factor(z);
+                    ui.label("Grille d'accrochage");
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.settings.grid.on, "Activée");
+                        ui.add(crate::library::len_field(&mut self.settings.grid.step, 1.0..=1000.0));
+                        let ready: [f64; 3] = match self.settings.units {
+                            Units::Metric => [10.0, 50.0, 100.0],
+                            Units::Inches => [25.4, 50.8, 152.4],
+                        };
+                        for mm in ready {
+                            if ui.small_button(model::units::bare(mm)).on_hover_text(model::units::len(mm)).clicked() {
+                                self.settings.grid.step = mm;
+                            }
                         }
-                    }
-                });
-                ui.end_row();
+                    });
+                    ui.end_row();
+                    ui.label("");
+                    ui.vertical(|ui| {
+                        for t in ["Les pièces et le décor s'y alignent.", "Les raccords de voie restent prioritaires."]
+                        {
+                            ui.label(RichText::new(t).small().color(weak));
+                        }
+                    });
+                    ui.end_row();
 
-                ui.label("Voie flexible");
-                let mut soft = !self.settings.no_easements;
-                if ui
-                    .checkbox(&mut soft, "Courbes de transition")
-                    .on_hover_text("La courbe se serre peu à peu")
-                    .changed()
-                {
-                    self.settings.no_easements = !soft;
-                }
-                ui.end_row();
+                    ui.label("Taille de l'interface");
+                    ui.horizontal(|ui| {
+                        for (z, name) in [(0.85, "Petite"), (1.0, "Normale"), (1.2, "Grande"), (1.45, "Très grande")] {
+                            let on = (ctx.zoom_factor() - z).abs() < 0.01;
+                            if ui.add(egui::Button::selectable(on, name)).clicked() {
+                                ctx.set_zoom_factor(z);
+                            }
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label("Voie flexible");
+                    let mut soft = !self.settings.no_easements;
+                    if ui
+                        .checkbox(&mut soft, "Courbes de transition")
+                        .on_hover_text("La courbe se serre peu à peu")
+                        .changed()
+                    {
+                        self.settings.no_easements = !soft;
+                    }
+                    ui.end_row();
+                });
             });
-        });
         self.edit_ui.prefs &= open;
     }
 

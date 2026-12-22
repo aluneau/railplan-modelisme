@@ -1369,7 +1369,8 @@ impl Server {
             } else {
                 let _ = writeln!(text, "{} ×\t{}\t{desc}\t{}", b.count, b.article, b.system);
                 lines.push(json!({"quantity": b.count, "unit": "piece", "article": b.article, "description": desc,
-                    "system": b.system, "kind": kind_name(b.kind), "length_mm": r1(b.length)}));
+                    "system": b.system, "kind": kind_name(b.kind), "length_mm": r1(b.length),
+                    "handlaid": b.is_handlaid()}));
             }
         }
         let flex_m: f64 = an.bom.iter().filter(|b| b.is_flex()).map(|b| b.length).sum::<f64>() / 1000.0;
@@ -1413,7 +1414,8 @@ impl Server {
         }
         let (bom_text, mut lines, totals) = self.bom();
         let mut text = format!("{}\n\nSearch links ({country}):\n", bom_text);
-        for line in &mut lines {
+        // hand-laid turnouts are built, not bought
+        for line in lines.iter_mut().filter(|l| l["handlaid"] != true) {
             let article = line["article"].as_str().unwrap_or("").to_owned();
             let system = line["system"].as_str().unwrap_or("").to_owned();
             let query = if line["flex"] == true || article.is_empty() {

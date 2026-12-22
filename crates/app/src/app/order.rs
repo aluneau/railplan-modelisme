@@ -13,7 +13,7 @@ const FLEX_PIECE_MM: f64 = 900.0;
 /// What to type in a shop's search box for one line.
 pub fn query(b: &BomLine) -> String {
     if b.is_flex() {
-        return "voie flexible H0".into();
+        return format!("voie flexible {}", b.scale.replace("HO", "H0"));
     }
     let brand = b.system.split_whitespace().next().unwrap_or("");
     format!("{brand} {}", b.article).trim().to_owned()
@@ -46,6 +46,8 @@ pub fn quantity(b: &BomLine) -> (usize, String) {
     if b.is_flex() {
         let n = (b.length / FLEX_PIECE_MM).ceil().max(1.0) as usize;
         (n, format!("{n} × 90 cm ({} m posés)", crate::library::fr(b.length / 1000.0, 2)))
+    } else if b.is_handlaid() {
+        (0, format!("{} à construire", b.count))
     } else {
         (b.count, format!("{}", b.count))
     }
@@ -56,7 +58,7 @@ pub fn assistant_prompt(bom: &[BomLine], layout_name: &str) -> String {
     let mut s = format!(
         "Je construis un réseau de train miniature (« {layout_name} »). Voici la liste des pièces à acheter :\n\n"
     );
-    for b in bom {
+    for b in bom.iter().filter(|b| !b.is_handlaid()) {
         let (_, q) = quantity(b);
         if b.is_flex() {
             s += &format!("- {q} de voie flexible\n");
@@ -118,6 +120,12 @@ impl RailApp {
                             } else {
                                 describe_fr(&b.description)
                             });
+                            if b.is_handlaid() {
+                                ui.label("");
+                                ui.label(RichText::new("fait main").small().color(pal.text_weak));
+                                ui.end_row();
+                                continue;
+                            }
                             self.price_field(ui, &b.def);
                             ui.horizontal(|ui| {
                                 for (label, url) in search_links(&query(b)) {
@@ -176,6 +184,7 @@ mod tests {
             def: format!("{system}/{article}"),
             system: system.into(),
             article: article.into(),
+            scale: "HO".into(),
             description: "Straight 188.3mm".into(),
             kind: PartKind::Straight,
             count,

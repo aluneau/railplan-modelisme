@@ -13,6 +13,7 @@ The application is in French: names in **bold** are what you see on screen. On L
 - [The 3D view](#the-3d-view)
 - [Buying the parts](#buying-the-parts)
 - [Printing and files](#printing-and-files)
+- [Preferences](#preferences)
 - [Keyboard](#keyboard)
 
 ## A first layout in five minutes
@@ -48,6 +49,16 @@ Arrows nudge by 1 mm (10 mm with `⇧`). Right-click for everything else.
 **Flexible track** (`V`). Click an open end, then where the track should go. Click another open end to join both with a
 smooth curve that tightens gradually, as on real railways. Its tightest radius is shown as you move, in red when too tight.
 
+**Bending track.** Right-click flexible track → **Ajuster la courbe**. Pull the two handles; where the track is joined to
+another piece it stays in line with it. The tightest radius is shown all the time.
+
+![Handles on flexible track](images/bend.png)
+
+**Hand-laid turnouts.** Right-click flexible track → **Poser un aiguillage ici…**, then choose the side, the direction and
+the angle (1:4 is short and sharp, 1:10 long and gentle). It works on curves too. `Enter` lays it.
+
+![A turnout built into a curve](images/handlaid.png)
+
 **Helix.** **Hélicoïde** lays a spiral ramp, and checks its grade and headroom.
 
 **Turntables and traversers.** Choose the size and the number of tracks, then place it like any piece.
@@ -56,6 +67,9 @@ smooth curve that tightens gradually, as on real railways. Its tightest radius i
 
 **Édition menu.** Copy, paste (also into another window), duplicate, group, select everything joined to a piece,
 bring a track to the active end, and the ruler (`J`) for distances and angles.
+
+**Changing scale.** **Édition → Changer d'échelle…** turns an H0 layout into N, for example, and resizes it to match.
+Pieces from the catalogue do not exist at another size, so they become flexible track and hand-laid turnouts.
 
 **Your own pieces.** **+ Créer une pièce…** makes a straight, curve, turnout, crossing, double slip or buffer stop
 from a few sizes. It is kept in the **Mes pièces** library.
@@ -80,7 +94,13 @@ To put track in a tunnel or on a bridge, right-click it in **✏ Construire** �
 ## Scenery, labels and layers
 
 **■ Décor** has texts, dimensions, rectangles, polygons, circles and lines, with ready-made styles: building, platform,
-road, water, grass, rock. They stand up in 3D. **Bâtiments du commerce** finds buildings of the XTrackCAD libraries, at
+road, water, grass, rock. They stand up in 3D. Lines can be solid, dashed or dotted, straight or curved (`C` for a
+smooth curve, `A` for an arc), and areas can be drawn as an outline only. Texts have three typefaces and bold.
+
+Click an item to show its points: drag one to move it, drag a small **+** to add one, click one and press `⌫` to remove
+it. For a rectangle, choose **Modifier les sommets** first.
+
+**Bâtiments du commerce** finds buildings of the XTrackCAD libraries, at
 their real size (mostly American makes).
 
 **Calques** (layers) can be hidden or locked. **Image de fond** puts a scanned plan under yours: click two points of
@@ -92,6 +112,8 @@ known distance to scale it.
 
 - **+ Ajouter un train**, then click the track. **Mon matériel** makes up a train from your own rolling stock
   (**Fichier → Matériel roulant…**).
+- To leave cars on the track, choose the train and click **✂** between two of them. To pick them up again, drive up to
+  them and click **Atteler**.
 - Trains stop at buffers, at red signals and behind the train ahead.
 - **Poser / retirer des signaux**: signals are automatic. Red, the block is occupied; yellow, the next signal is red.
   Click one to hold it at red.
@@ -133,6 +155,11 @@ asks for a comparison and a filled basket, and forbids paying.
 | `⌘O` on `.xtc` | opens an XTrackCAD layout: track, tunnels, bridges, heights, texts, zones, layers. Detailed buildings become plain blocks. |
 | **Fichier → Exporter** | PNG of the current view, SVG at real size, DXF, `.xtc` |
 | **Fichier → Insérer un réseau…** | adds another layout beside yours |
+
+## Preferences
+
+`⌘,` or **Édition → Préférences…**: centimetres or inches, the size of the interface, and the snap grid. **Grille**, at the
+bottom right of the plan, turns the grid on and off.
 
 ## Keyboard
 

@@ -223,6 +223,7 @@ pub struct RailApp {
 
     // flex track tool
     flex_tool: bool,
+    shape: track_shape::ShapeUi,
     flex_from: Option<EndRef>,
     context_world: Option<Vec2>,
     show_order: bool,
@@ -332,6 +333,7 @@ impl RailApp {
             height_edit: None,
             profile_start: None,
             flex_tool: false,
+            shape: Default::default(),
             flex_from: None,
             context_world: None,
             show_order: false,
@@ -396,6 +398,8 @@ impl RailApp {
                 }
                 "showcase" => self.demo_showcase(),
                 "mountain" => self.demo_mountain(),
+                "bend" => self.demo_shaping(false),
+                "handlaid" => self.demo_shaping(true),
                 "operate" => {
                     self.set_mode(Mode::Operate);
                     self.playing = true;
@@ -1010,6 +1014,7 @@ impl RailApp {
         self.show_help
             || self.edit_ui.notes
             || self.edit_ui.prefs
+            || self.shape.scale.is_some()
             || self.show_order
             || self.designer.open
             || self.stock.open
@@ -1029,6 +1034,8 @@ impl RailApp {
         ];
         if let Some(w) = open.into_iter().find(|w| **w) {
             *w = false;
+        } else {
+            self.shape.scale = None;
         }
     }
 
@@ -1126,8 +1133,13 @@ impl RailApp {
         if take(none, Key::Delete) || take(none, Key::Backspace) {
             self.delete_selection();
         }
+        if self.shaping() && take(none, Key::Enter) {
+            self.lay_turnout();
+        }
         if take(none, Key::Escape) {
-            if self.edit_ui.ruler.is_some() || self.edit_ui.bring {
+            if self.shaping() {
+                self.stop_shaping();
+            } else if self.edit_ui.ruler.is_some() || self.edit_ui.bring {
                 self.edit_ui.ruler = None;
                 self.edit_ui.bring = false;
             } else if self.helix_form.is_some() || self.table_form.open.is_some() {
@@ -1396,6 +1408,8 @@ impl RailApp {
                 "Règle : cliquez deux points pour la distance, un troisième pour l'angle · Échap : ranger la règle"
             } else if self.edit_ui.bring {
                 "Cliquez le point orange de la voie à amener ici · Échap : annuler"
+            } else if let Some(h) = self.shaping_hint() {
+                h
             } else if self.active_end.is_some() {
                 "Cliquez une pièce du catalogue — ou S droite · C courbe · G/D aiguillage · Tab : changer le sens · ⌫ : retirer"
             } else if empty {
@@ -1845,6 +1859,8 @@ impl RailApp {
         let edit_table = self.table_editing();
         if edit_table {
             self.table_input(&resp, &ctx);
+        } else if self.shaping_input(&resp, &ctx) {
+            // a handle or a turnout took the pointer
         } else if resp.clicked() && self.flex_tool {
             self.flex_click(hovered_end, world, shift_now);
         } else if resp.clicked() && self.edit_ui.ruler.is_some() {
@@ -1887,7 +1903,8 @@ impl RailApp {
         }
 
         // --- drags
-        if !edit_table && resp.drag_started() {
+        let shaped = self.shape_dragging();
+        if !edit_table && !shaped && resp.drag_started() {
             let shift = ctx.input(|i| i.modifiers.shift);
             let press = ctx.input(|i| i.pointer.press_origin()).or(hover);
             let on_part = press.and_then(|p| self.layout.pick(self.cam.to_world(p), pick_tol));
@@ -2009,6 +2026,7 @@ impl RailApp {
             );
         }
 
+        self.draw_shaping(&painter);
         // open ends
         let t = ctx.input(|i| i.time);
         let pulse = ((t * 2.2).sin() * 0.5 + 0.5) as f32;
@@ -2117,6 +2135,18 @@ impl RailApp {
             {
                 self.split_flex(id, w);
                 ui.close();
+            }
+            if is_flex && let (Some(id), Some(w)) = (ctx_part, self.context_world) {
+                let tip = "Deux poignées pour donner à la voie la forme voulue";
+                if ui.button("Ajuster la courbe").on_hover_text(tip).clicked() {
+                    self.start_bend(id);
+                    ui.close();
+                }
+                let tip = "Construire un aiguillage dans cette voie";
+                if ui.button("Poser un aiguillage ici…").on_hover_text(tip).clicked() {
+                    self.start_turnout(id, w);
+                    ui.close();
+                }
             }
             if self.layout.layers.len() > 1 {
                 ui.menu_button("Mettre sur le calque", |ui| {
@@ -2301,7 +2331,7 @@ impl RailApp {
                     ("⌘G / ⇧⌘G", "Grouper, dégrouper"),
                     ("Flèches", "Décaler de 1 mm (⇧ : 10 mm)"),
                     ("J", "Règle : distances et angles"),
-                    ("Clic droit", "Tunnel, pont, voie parallèle, miroir…"),
+                    ("Clic droit", "Tunnel, pont, voie parallèle, miroir ; voie flexible : courber, aiguillage"),
                     ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
                     ("⇧ + glisser", "Sélection rectangle"),
                     ("Échap", "Quitter l'outil, puis désélectionner"),
@@ -2561,6 +2591,9 @@ impl eframe::App for RailApp {
                 self.camera_overlay(&ctx, canvas);
             }
             self.zoom_overlay(&ctx, canvas);
+            if self.mode == Mode::Build && !self.view3d.on {
+                self.turnout_window(&ctx, canvas);
+            }
         }
 
         self.help_window(&ctx);
@@ -2572,6 +2605,7 @@ impl eframe::App for RailApp {
         self.leave_window(&ctx);
         self.notes_window(&ctx);
         self.prefs_window(&ctx);
+        self.scale_window(&ctx);
         if picture {
             self.picture_step(&ctx, self.cam.viewport);
         } else {
@@ -2605,6 +2639,7 @@ mod power_ui;
 mod relief;
 mod shaping_tools;
 mod showcase;
+mod track_shape;
 
 mod table_edit;
 mod view3d;

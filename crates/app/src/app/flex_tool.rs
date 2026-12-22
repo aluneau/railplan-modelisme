@@ -150,12 +150,8 @@ impl RailApp {
         };
         let (da, pa) = flex::flex_part(&def.scale, &a, e0, cut);
         let (db, pb) = flex::flex_part(&def.scale, &b, Pose::new(cut.pos, cut.heading + PI), e1);
-        let (da, db) = (Arc::new(da), Arc::new(db));
-        self.edit(|l| {
-            l.remove(&[id]);
-            l.add_part(&da, pa);
-            l.add_part(&db, pb);
-        });
+        // heights, signals, layer and structure stay with the two halves
+        self.edit(|l| l.replace_with(id, vec![(da, pa), (db, pb)], 1));
         self.selection.clear();
         self.notify("Voie coupée en deux", ToastKind::Success);
     }

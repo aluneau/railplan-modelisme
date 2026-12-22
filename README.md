@@ -26,7 +26,7 @@ says when the circuit is closed, and shows any joint that does not quite meet.
 
 | | |
 |---|---|
-| ![Building](docs/images/build.png) | **Plan.** 5,000+ pieces from 337 libraries (Trix C, Märklin, Peco, Kato…), flexible track with real transition curves, helixes, turntables, traversers, your own custom pieces. |
+| ![Building](docs/images/build.png) | **Plan.** 5,000+ pieces from 337 libraries (Trix C, Märklin, Peco, Kato…), flexible track with real transition curves, helixes, turntables, traversers, hand-laid turnouts, your own custom pieces. |
 | ![3D view](docs/images/3d.png) | **See it in 3D.** Tunnels, bridges, buildings, lights and shadows. Follow a train, or ride in its cab. |
 | ![Heights](docs/images/heights.png) | **Climb.** Fix a few heights and the grades follow. Slopes that are too steep and bridges that are too low are flagged. |
 | ![Electricity](docs/images/electricity.png) | **Run trains.** Automatic signals, blocks, track detectors and turnout motors. If you want it, simulate the electricity too: analog or DCC, short circuits included. |
@@ -35,7 +35,7 @@ says when the circuit is closed, and shows any joint that does not quite meet.
 
 <p align="center"><img src="docs/images/cab.png" width="49%" alt="In the cab"> <img src="docs/images/dark.png" width="49%" alt="Dark theme"></p>
 
-And also: printing at real size on A4 sheets, wooden frames with their cutting list, layers, labels and dimensions,
+And also: uncoupling cars, taking a layout to another scale, centimetres or inches, printing at real size on A4 sheets, wooden frames with their cutting list, layers, labels and dimensions,
 SVG, DXF and PNG export, and XTrackCAD `.xtc` files both ways.
 
 ## Install

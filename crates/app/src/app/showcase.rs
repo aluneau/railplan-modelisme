@@ -121,6 +121,34 @@ impl RailApp {
         self.set_mode(Mode::Build);
     }
 
+    /// A curve being bent, or a turnout being laid in it, seen from near.
+    pub(super) fn demo_shaping(&mut self, turnout: bool) {
+        self.set_mode(super::Mode::Build);
+        let l = &mut self.layout;
+        l.clear();
+        l.table = model::Table::rect(1300.0, 800.0);
+        let pose = |x: f64, y: f64, deg: f64| Pose::new(Vec2::new(x, y), deg.to_radians());
+        let line =
+            [pose(80.0, 180.0, 0.0), pose(330.0, 180.0, 0.0), pose(1000.0, 480.0, 60.0), pose(1100.0, 720.0, 75.0)];
+        let ids: Vec<PartId> = line
+            .windows(2)
+            .map(|w| {
+                let segs = flex::join(w[0], w[1].reversed(), true, 330.0).expect("a gentle curve");
+                let (def, place) = flex::flex_part("HO", &segs, w[0].reversed(), w[1]);
+                l.add_part(&Arc::new(def), place)
+            })
+            .collect();
+        self.rev += 1;
+        self.fit_pending = true;
+        if turnout {
+            let segs = self.layout.world_segments(self.layout.part(ids[1]).unwrap());
+            self.start_turnout(ids[1], segs[segs.len() / 3].start_point());
+        } else {
+            self.start_bend(ids[1]);
+        }
+        self.mark_saved();
+    }
+
     /// A main line with a passing loop and a siding, around a mountain line that climbs over itself.
     pub(super) fn demo_mountain(&mut self) {
         self.apply_template(Template::Oval);

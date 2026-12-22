@@ -8,6 +8,7 @@ pub mod dxf;
 pub mod edit;
 pub mod elevation;
 pub mod flex;
+pub mod handlaid;
 mod history;
 pub mod network;
 pub mod shaping;

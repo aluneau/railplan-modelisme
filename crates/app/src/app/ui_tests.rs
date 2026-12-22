@@ -1664,3 +1664,65 @@ fn a_train_is_uncoupled_and_coupled_from_its_card() {
     h.run_steps(3);
     assert!(h.state().sim.trains.is_empty());
 }
+
+/// An oval with a piece of flexible track across the middle, between two points of the plan.
+fn with_flex(h: &mut Harness<'_, RailApp>) -> PartId {
+    let (from, to) = (geom::Pose::new(Vec2::new(500.0, 400.0), 0.0), geom::Pose::new(Vec2::new(1300.0, 500.0), 0.0));
+    let segs = model::flex::join(from, to.reversed(), true, 300.0).unwrap();
+    let (def, place) = model::flex::flex_part("HO", &segs, from.reversed(), to);
+    let id = h.state_mut().edit(|l| l.add_part(&std::sync::Arc::new(def), place));
+    h.state_mut().fit_pending = true;
+    h.run_steps(3);
+    id
+}
+
+#[test]
+fn flexible_track_is_bent_with_its_handles() {
+    let mut h = harness();
+    let id = with_flex(&mut h);
+    h.state_mut().start_bend(id);
+    h.run_steps(2);
+    let pts = h.state().bend_handles().unwrap();
+    let at = h.state().cam.to_screen(pts[2]);
+    drag(&mut h, at, at + egui::vec2(-60.0, -90.0));
+    let now = h.state().bend_handles().unwrap();
+    assert!(now[2].y > pts[2].y + 50.0 && now[3] == pts[3], "{now:?}");
+    assert!(h.state().layout.part(id).is_some(), "the same piece");
+    screenshot(&mut h, "83_bend");
+    // one undo step for the whole drag, and the handles follow
+    command(&mut h, Key::Z);
+    h.run_steps(2);
+    assert!(h.state().bend_handles().unwrap()[2].distance(pts[2]) < 1.0);
+    press(&mut h, Key::Escape);
+    assert!(h.state().bend_handles().is_none());
+}
+
+#[test]
+fn a_turnout_is_laid_by_hand_and_the_scale_changed() {
+    let mut h = harness();
+    let id = with_flex(&mut h);
+    let at = h.state().layout.world_segments(h.state().layout.part(id).unwrap())[5].start_point();
+    h.state_mut().start_turnout(id, at);
+    h.run_steps(3);
+    screenshot(&mut h, "84_turnout");
+    h.get_by_label("1:4").click();
+    h.run_steps(2);
+    h.get_by_label("Poser l'aiguillage").click();
+    h.run_steps(3);
+    assert_eq!(h.state().layout.parts.len(), 3);
+    let end = h.state().active_end.expect("ready to go on from the branch");
+    assert_eq!(h.state().layout.def_of(h.state().layout.part(end.part).unwrap()).ends.len(), 3);
+
+    let before = h.state().layout.analyze().track_length;
+    h.state_mut().start_scale();
+    // the window centres itself first
+    h.run_steps(10);
+    screenshot(&mut h, "85_scale");
+    // the title and the button say the same: the button comes last
+    h.get_all_by_label("Changer d'échelle").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(h.state().layout.main_scale().as_deref(), Some("N"));
+    assert!((h.state().layout.analyze().track_length / before - 87.0 / 160.0).abs() < 1e-6);
+    command(&mut h, Key::Z);
+    assert_eq!(h.state().layout.main_scale().as_deref(), Some("HO"));
+}

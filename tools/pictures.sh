@@ -35,6 +35,8 @@ still dark        "showcase,operate,dark"
 still designer    "designer"
 still order       "showcase,order"
 still mountain    "mountain"
+still bend        "bend"
+still handlaid    "handlaid"
 gif   trains      orbit 150 800 "mountain,3d" "crop=iw:iw*0.62,"
 gif   building    build 72  900 ""
 ls -la $OUT
