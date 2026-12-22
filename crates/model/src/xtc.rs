@@ -4,9 +4,13 @@
 //! library piece, straights and curves included), flex track (`STRAIGHT`,
 //! `CURVE`, and `CORNU`/`BZRTRK` through their stored sub-segments), the room
 //! size and title. Easements (`JOINT`) are approximated by a smooth cubic between
-//! their ends. Turntables, structures and drawings are counted and left out.
+//! their ends. Layout control objects come along: blocks (`BLOCK`), switch
+//! motors (`SWITCHMOTOR`, the address taken from the first number of their
+//! « normal » field or name) and sensors (`SENSOR`, put on the nearest track).
+//! Turntables, structures and drawings are counted and left out.
 
-use crate::{Layout, Table};
+use crate::network::Network;
+use crate::{Layout, PartId, Table};
 use catalog::{MM_PER_INCH, PartDef, PartKind, Route, segment_from_tokens, tokenize, xtc_angle_to_rad};
 use geom::{Pose, Segment, Vec2, angle_diff, wrap_angle};
 use std::collections::BTreeMap;
@@ -276,6 +280,12 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     let mut table_set = false;
     let mut edges: Vec<(Vec2, Vec2)> = Vec::new();
     let pt = |t: &[String], i: usize, j: usize| Some(Vec2::new(num(t, i)? * MM_PER_INCH, num(t, j)? * MM_PER_INCH));
+
+    // parts made from each track record, by XTrackCAD index
+    let mut by_index: BTreeMap<u32, Vec<PartId>> = BTreeMap::new();
+    let mut blocks: Vec<(String, Vec<u32>)> = Vec::new();
+    let mut motors: Vec<(u32, String, String)> = Vec::new();
+    let mut sensors: Vec<(Vec2, String)> = Vec::new();
     while i < lines.len() {
         let line = lines[i];
         i += 1;
@@ -308,6 +318,7 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                 }
             }
             "TURNOUT" | "STRAIGHT" | "CURVE" | "JOINT" | "CORNU" | "BZRTRK" => {
+                let before = imp.layout.parts.len();
                 let ok = match kind {
                     "TURNOUT" => imp.turnout(&header, &body),
                     "STRAIGHT" => imp.straight(&header, &body),
@@ -317,6 +328,32 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                 };
                 if ok.is_none() {
                     *imp.report.skipped.entry("pièces illisibles".into()).or_default() += 1;
+                }
+                if let Some(idx) = header.get(1).and_then(|s| s.parse::<u32>().ok()) {
+                    by_index.entry(idx).or_default().extend(imp.layout.parts[before..].iter().map(|p| p.id));
+                }
+            }
+            // BLOCK index "name" "script", then TRK index lines
+            "BLOCK" => {
+                let tracks = body
+                    .iter()
+                    .filter(|t| t.first().is_some_and(|k| k == "TRK"))
+                    .filter_map(|t| t.get(1)?.parse().ok())
+                    .collect();
+                blocks.push((header.get(2).cloned().unwrap_or_default(), tracks));
+            }
+            // SWITCHMOTOR index turnout "name" "normal" "reverse" "pointsense"
+            "SWITCHMOTOR" => {
+                if let Some(t) = header.get(2).and_then(|s| s.parse().ok()) {
+                    let name = header.get(3).cloned().unwrap_or_default();
+                    motors.push((t, name, header.get(4).cloned().unwrap_or_default()));
+                }
+            }
+            // SENSOR index layer scale visible x y "name" "script"
+            "SENSOR" if header.len() >= 8 => {
+                let n = header.len();
+                if let (Some(x), Some(y)) = (num(&header, n - 4), num(&header, n - 3)) {
+                    sensors.push((mm(x, y), header[n - 2].clone()));
                 }
             }
             "TABLEEDGE" => {
@@ -342,7 +379,42 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     if !boards.is_empty() {
         imp.layout.table = Table { boards, shape: None, wood: Default::default() };
     }
-    (imp.layout, imp.report)
+
+    let mut layout = imp.layout;
+    let parts_of = |i: &u32| by_index.get(i).cloned().unwrap_or_default();
+    for (name, tracks) in blocks {
+        let id = layout.control.add_block();
+        let b = layout.control.block_mut(id).unwrap();
+        if !name.trim().is_empty() {
+            b.name = name;
+        }
+        b.parts = tracks.iter().flat_map(parts_of).collect();
+    }
+    for (turnout, name, normal) in motors {
+        let Some(&part) = parts_of(&turnout).first() else { continue };
+        let number = |s: &str| {
+            let d: String = s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+            d.parse::<u32>().ok()
+        };
+        let address = number(&normal).or_else(|| number(&name));
+        let m = layout.control.motor_mut(part);
+        m.name = name;
+        if let Some(a) = address {
+            m.address = a;
+        }
+    }
+    if !sensors.is_empty() {
+        let net = Network::build(&layout, &layout.analyze());
+        for (at, name) in sensors {
+            if let Some((step, s)) = net.locate(at, 30.0) {
+                let id = layout.control.add_sensor(step.part, step.path, s);
+                if !name.trim().is_empty() {
+                    layout.control.sensors.iter_mut().find(|x| x.id == id).unwrap().name = name;
+                }
+            }
+        }
+    }
+    (layout, imp.report)
 }
 
 #[cfg(test)]

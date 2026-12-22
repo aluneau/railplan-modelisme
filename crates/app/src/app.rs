@@ -61,6 +61,10 @@ struct Settings {
     /// Flex joins without transition curves (they are on by default).
     #[serde(default)]
     no_easements: bool,
+
+    /// The user's rolling stock, kept across layouts.
+    #[serde(default)]
+    stock: model::stock::Inventory,
 }
 
 /// The joint the last placed part hangs from, so Tab can flip it.
@@ -104,6 +108,8 @@ pub struct RailApp {
 
     cam: Camera,
     fit_pending: bool,
+    /// The view as last fitted, until it is moved.
+    fitted: Option<Camera>,
     selection: Vec<PartId>,
     active_end: Option<EndRef>,
     last_attach: Option<LastAttach>,
@@ -124,6 +130,8 @@ pub struct RailApp {
     time_factor: f64,
     new_train_cars: usize,
     selected_train: Option<u32>,
+    stock: stock_ui::StockUi,
+    ctl: control_ui::ControlUi,
 
     // heights mode
     elev: Elevations,
@@ -192,6 +200,7 @@ impl RailApp {
             file: None,
             cam: Camera::new(),
             fit_pending: true,
+            fitted: None,
             selection: Vec::new(),
             active_end: None,
             last_attach: None,
@@ -210,6 +219,8 @@ impl RailApp {
             time_factor: 1.0,
             new_train_cars: 3,
             selected_train: None,
+            stock: Default::default(),
+            ctl: Default::default(),
             elev: Elevations::default(),
             elev_rev: u64::MAX,
             height_edit: None,
@@ -283,6 +294,10 @@ impl RailApp {
                     self.helix_form =
                         Some(model::shaping::Helix { radius: 250.0, turns: 2.25, rise: 90.0, left: true });
                 }
+
+                "stock" => self.demo_stock(),
+                "stockwin" => self.stock.open = true,
+                "control" => self.demo_control(),
                 "decor" => {
                     use model::decor::{Preset, Shape};
                     let l = &mut self.layout;
@@ -892,6 +907,10 @@ impl RailApp {
                     ui.close();
                 }
                 ui.separator();
+                if item(ui, "Matériel roulant…", "") {
+                    self.stock.open = true;
+                    ui.close();
+                }
                 if item(ui, "Imprimer à taille réelle (PDF)…", "⌘P") {
                     self.export(ExportFormat::Pdf);
                     ui.close();
@@ -1394,6 +1413,7 @@ impl RailApp {
                         }
                         ui.label(RichText::new(info).small().color(pal.text_weak));
                     }
+                    self.motor_inspector(ui, id);
                 } else {
                     ui.label(format!("{} pièces sélectionnées", self.selection.len()));
                 }
@@ -1927,7 +1947,15 @@ impl eframe::App for RailApp {
                     egui::ScrollArea::vertical().show(ui, |ui| self.operate_panel(ui));
                 }
             });
-        if self.mode != Mode::Operate {
+        if self.mode == Mode::Operate {
+            egui::Panel::right("control")
+                .default_size(290.0)
+                .size_range(240.0..=420.0)
+                .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(14, 6)))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.control_panel(ui));
+                });
+        } else {
             egui::Panel::right("inspector")
                 .default_size(290.0)
                 .size_range(240.0..=420.0)
@@ -1949,12 +1977,25 @@ impl eframe::App for RailApp {
                 .frame(egui::Frame::new().fill(pal.panel).inner_margin(Margin::symmetric(12, 8)))
                 .show(ui, |ui| self.relief_profile(ui));
         }
+        let fitting = self.fit_pending;
         egui::CentralPanel::no_frame().show(ui, |ui| match self.mode {
             Mode::Build => self.canvas(ui),
             Mode::Relief => self.relief_canvas(ui),
             Mode::Decor => self.decor_canvas(ui),
             Mode::Operate => self.operate_canvas(ui),
         });
+        // a view nobody moved since it was fitted stays fitted when its room changes
+        // (side panels settling, window resized)
+        if fitting && !self.fit_pending {
+            self.fitted = Some(self.cam);
+        } else if let Some(f) = self.fitted {
+            if f.center != self.cam.center || f.scale != self.cam.scale {
+                self.fitted = None;
+            } else if (f.viewport.size() - self.cam.viewport.size()).length() > 1.0 {
+                self.fit_pending = true;
+                ctx.request_repaint();
+            }
+        }
         if !self.layout.parts.is_empty() {
             let canvas = self.cam.viewport;
             self.zoom_overlay(&ctx, canvas);
@@ -1963,6 +2004,8 @@ impl eframe::App for RailApp {
         self.help_window(&ctx);
         self.order_window(&ctx);
         self.part_designer_window(&ctx);
+
+        self.stock_window(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1970,6 +2013,7 @@ impl eframe::App for RailApp {
     }
 }
 
+mod control_ui;
 mod decor_mode;
 mod flex_tool;
 mod operate;
@@ -1979,5 +2023,7 @@ mod relief;
 mod shaping_tools;
 
 mod table_edit;
+
+mod stock_ui;
 #[cfg(test)]
 mod ui_tests;

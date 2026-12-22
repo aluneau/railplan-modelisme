@@ -65,15 +65,61 @@ impl Status {
     }
 }
 
+/// What a vehicle is: it decides how it is drawn and listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VehicleKind {
+    #[default]
+    Loco,
+    /// A passenger coach (« voiture »).
+    Coach,
+    /// A goods wagon.
+    Wagon,
+}
+
+impl VehicleKind {
+    pub const ALL: [VehicleKind; 3] = [VehicleKind::Loco, VehicleKind::Coach, VehicleKind::Wagon];
+
+    pub fn label_fr(self) -> &'static str {
+        match self {
+            VehicleKind::Loco => "Locomotive",
+            VehicleKind::Coach => "Voiture",
+            VehicleKind::Wagon => "Wagon",
+        }
+    }
+}
+
+/// One vehicle of a train, front to back.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Vehicle {
+    #[serde(default)]
+    pub kind: VehicleKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Length over buffers (mm).
+    pub length: f64,
+    /// Its own colour; `None`: the train's colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+}
+
+impl Vehicle {
+    /// The vehicles of a quick train: a locomotive and `cars` coaches, sized for the gauge.
+    pub fn quick(gauge: f64, cars: usize) -> Vec<Vehicle> {
+        let v = |kind, length| Vehicle { kind, name: String::new(), length, color: None };
+        std::iter::once(v(VehicleKind::Loco, gauge * 11.0))
+            .chain((0..cars).map(|_| v(VehicleKind::Coach, gauge * 10.0)))
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Train {
     pub id: u32,
     pub name: String,
     pub color: [u8; 3],
-    pub cars: usize,
-    /// Length of the locomotive and of each car (mm).
-    pub loco_length: f64,
-    pub car_length: f64,
+    /// The vehicles, front first.
+    pub consist: Vec<Vehicle>,
     pub gauge: f64,
     /// Scale ratio (87 for H0), for speeds in scale km/h.
     pub ratio: f64,
@@ -90,7 +136,12 @@ pub struct Train {
 
 impl Train {
     pub fn length(&self) -> f64 {
-        self.loco_length + self.cars as f64 * self.car_length + self.cars as f64 * self.coupling()
+        let n = self.consist.len();
+        self.consist.iter().map(|v| v.length).sum::<f64>() + n.saturating_sub(1) as f64 * self.coupling()
+    }
+    /// Vehicles that are not locomotives.
+    pub fn cars(&self) -> usize {
+        self.consist.iter().filter(|v| v.kind != VehicleKind::Loco).count()
     }
     fn coupling(&self) -> f64 {
         self.gauge * 0.35
@@ -120,18 +171,45 @@ impl Train {
         None
     }
 
-    /// Each vehicle as (front point, rear point, is locomotive).
-    pub fn vehicles(&self, net: &Network) -> Vec<(Vec2, Vec2, bool)> {
+    /// Each vehicle as (front point, rear point, index in the consist).
+    pub fn vehicles(&self, net: &Network) -> Vec<(Vec2, Vec2, usize)> {
         let mut out = Vec::new();
         let mut d = 0.0;
-        for k in 0..=self.cars {
-            let len = if k == 0 { self.loco_length } else { self.car_length };
-            if let (Some((a, _)), Some((b, _))) = (self.point_behind(net, d), self.point_behind(net, d + len)) {
-                out.push((a, b, k == 0));
+        for (k, v) in self.consist.iter().enumerate() {
+            if let (Some((a, _)), Some((b, _))) = (self.point_behind(net, d), self.point_behind(net, d + v.length)) {
+                out.push((a, b, k));
             }
-            d += len + self.coupling();
+            d += v.length + self.coupling();
         }
         out
+    }
+
+    /// Colour a vehicle is drawn in.
+    pub fn vehicle_color(&self, k: usize) -> [u8; 3] {
+        self.consist.get(k).and_then(|v| v.color).unwrap_or(self.color)
+    }
+
+    /// Whether the train stands over the point `s` mm along `path` of `part` (walked forwards).
+    pub fn covers(&self, net: &Network, part: PartId, path: usize, s: f64) -> bool {
+        let len = self.length();
+        // distance from the head to the front of each step
+        let mut before = 0.0;
+        for (i, &st) in self.trail.iter().enumerate() {
+            let l = net.length(st);
+            let front = if i == 0 { self.head_s } else { l };
+            if st.part == part && st.path == path {
+                let at = if st.forward { s } else { l - s };
+                let back = front - (len - before);
+                if at <= front + 1e-6 && at >= back - 1e-6 {
+                    return true;
+                }
+            }
+            before += front;
+            if before >= len {
+                break;
+            }
+        }
+        false
     }
 
     /// Covered length: from the head back to the far end of the last step.
@@ -180,17 +258,21 @@ const COLORS: [[u8; 3]; 6] =
     [[200, 40, 40], [37, 99, 235], [22, 140, 80], [230, 140, 20], [130, 60, 190], [40, 40, 48]];
 const NAMES: [&str; 6] = ["Rouge", "Bleu", "Vert", "Orange", "Violet", "Noir"];
 
-/// Everything that moves: trains, turnout positions, signal aspects.
 /// A train as written in the layout file: where its two ends stand.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedTrain {
     pub name: String,
     pub color: [u8; 3],
+    /// Cars behind the locomotive; all a quick train needs (files written before compositions).
     pub cars: usize,
     pub head: Vec2,
     pub tail: Vec2,
+    /// The vehicles, front first; empty for a quick train of `cars` coaches.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consist: Vec<Vehicle>,
 }
 
+/// Everything that moves: trains, turnout positions, signal aspects.
 #[derive(Debug, Clone, Default)]
 pub struct Sim {
     pub trains: Vec<Train>,
@@ -220,8 +302,26 @@ impl Sim {
         Ok(next)
     }
 
-    /// Put a train with `cars` cars on the track nearest `at`, heading the way the track was laid.
+    /// Put a train with a locomotive and `cars` cars on the track nearest `at`,
+    /// heading the way the track was laid.
     pub fn place(&mut self, net: &Network, at: Vec2, cars: usize) -> Result<u32, &'static str> {
+        self.place_with(net, at, |gauge| Vehicle::quick(gauge, cars))
+    }
+
+    /// Put a train made of `consist` (front first) on the track nearest `at`.
+    pub fn place_consist(&mut self, net: &Network, at: Vec2, consist: Vec<Vehicle>) -> Result<u32, &'static str> {
+        if consist.is_empty() {
+            return Err("ce train n'a aucun véhicule");
+        }
+        self.place_with(net, at, |_| consist)
+    }
+
+    fn place_with(
+        &mut self,
+        net: &Network,
+        at: Vec2,
+        consist: impl FnOnce(f64) -> Vec<Vehicle>,
+    ) -> Result<u32, &'static str> {
         let (step, s) = net.locate(at, 25.0).ok_or("cliquez sur une voie")?;
         let node = &net.nodes[&step.part];
         self.next_id += 1;
@@ -231,9 +331,7 @@ impl Sim {
             id: self.next_id,
             name: format!("Train {}", NAMES[k]),
             color: COLORS[k],
-            cars,
-            loco_length: gauge * 11.0,
-            car_length: gauge * 10.0,
+            consist: consist(gauge),
             gauge,
             ratio: catalog::scale_ratio(&node.def.scale),
             set_speed: 0.0,
@@ -272,9 +370,10 @@ impl Sim {
                 Some(SavedTrain {
                     name: t.name.clone(),
                     color: t.color,
-                    cars: t.cars,
+                    cars: t.cars(),
                     head: t.point_behind(net, 0.0)?.0,
                     tail: t.point_behind(net, t.length())?.0,
+                    consist: t.consist.clone(),
                 })
             })
             .collect()
@@ -284,8 +383,15 @@ impl Sim {
     pub fn restore(&mut self, net: &Network, saved: &[SavedTrain]) -> usize {
         let mut lost = 0;
         for st in saved {
+            let put = |sim: &mut Sim, at: Vec2| {
+                if st.consist.is_empty() {
+                    sim.place(net, at, st.cars)
+                } else {
+                    sim.place_consist(net, at, st.consist.clone())
+                }
+            };
             // laid out behind the head, along the way the track was drawn…
-            let Ok(id) = self.place(net, st.head, st.cars) else {
+            let Ok(id) = put(self, st.head) else {
                 lost += 1;
                 continue;
             };
@@ -295,7 +401,7 @@ impl Sim {
                 // …or the other way: lay it behind the tail, then turn it round
                 self.remove(id);
                 self.next_id -= 1;
-                match self.place(net, st.tail, st.cars) {
+                match put(self, st.tail) {
                     Ok(id) => self.train_mut(id).unwrap().reverse(net),
                     Err(_) => {
                         lost += 1;
@@ -592,6 +698,84 @@ mod tests {
             assert_eq!((was.name.as_str(), was.cars), (now.name.as_str(), now.cars));
             assert!(was.head.distance(now.head) < 1.0 && was.tail.distance(now.tail) < 1.0, "{was:?} vs {now:?}");
         }
+    }
+
+    #[test]
+    fn each_vehicle_has_its_own_length_and_colour() {
+        let l = layout(Template::Oval);
+        let n = net(&l);
+        let mut sim = Sim::default();
+        let v = |kind, length, color| Vehicle { kind, name: String::new(), length, color };
+        let consist = vec![
+            v(VehicleKind::Loco, 200.0, Some([1, 2, 3])),
+            v(VehicleKind::Wagon, 100.0, None),
+            v(VehicleKind::Coach, 280.0, None),
+        ];
+        let id = sim.place_consist(&n, on_track(&l), consist).unwrap();
+        let t = sim.train_mut(id).unwrap();
+        let c = t.coupling();
+        assert!((t.length() - (580.0 + 2.0 * c)).abs() < 1e-9);
+        assert_eq!(t.cars(), 2);
+        let cars = t.vehicles(&n);
+        assert_eq!(cars.iter().map(|x| x.2).collect::<Vec<_>>(), vec![0, 1, 2]);
+        // chords are a little shorter than the arc on curves
+        for ((a, b, k), want) in cars.iter().zip([200.0, 100.0, 280.0]) {
+            let d = a.distance(*b);
+            assert!(d <= want + 1e-6 && d > want * 0.95, "vehicle {k}: {d} vs {want}");
+        }
+        assert_eq!(t.vehicle_color(0), [1, 2, 3]);
+        assert_eq!(t.vehicle_color(1), t.color);
+        assert!(sim.place_consist(&n, on_track(&l), Vec::new()).is_err());
+        // the quick train is a locomotive and its coaches
+        let q = Vehicle::quick(16.5, 3);
+        assert_eq!(q.len(), 4);
+        assert_eq!(q[0].kind, VehicleKind::Loco);
+    }
+
+    #[test]
+    fn a_train_covers_the_track_under_it_only() {
+        let l = layout(Template::Oval);
+        let n = net(&l);
+        let mut sim = Sim::default();
+        let id = sim.place(&n, on_track(&l), 2).unwrap();
+        let t = sim.train_mut(id).unwrap();
+        let head_step = t.trail[0];
+        let len = n.length(head_step);
+        let s_fwd = |travel: f64| if head_step.forward { travel } else { len - travel };
+        assert!(t.covers(&n, head_step.part, head_step.path, s_fwd(t.head_s - 1.0)));
+        if t.head_s + 2.0 < len {
+            assert!(!t.covers(&n, head_step.part, head_step.path, s_fwd(t.head_s + 2.0)), "ahead of the head");
+        }
+        let free: Vec<PartId> = l.parts.iter().map(|p| p.id).filter(|p| !t.parts().any(|q| q == *p)).collect();
+        assert!(free.iter().all(|&p| !t.covers(&n, p, 0, 10.0)));
+    }
+
+    #[test]
+    fn compositions_are_saved_with_the_layout() {
+        let mut l = layout(Template::Oval);
+        let n = net(&l);
+        let mut sim = Sim::default();
+        let consist = vec![
+            Vehicle { kind: VehicleKind::Loco, name: "BR 218".into(), length: 190.0, color: Some([200, 0, 0]) },
+            Vehicle { kind: VehicleKind::Wagon, name: "Tombereau".into(), length: 110.0, color: None },
+        ];
+        sim.place_consist(&n, on_track(&l), consist.clone()).unwrap();
+        l.trains = sim.snapshot(&n);
+        assert_eq!(l.trains[0].cars, 1);
+        let back = Layout::from_json(&l.to_json()).unwrap();
+        let mut again = Sim::default();
+        assert_eq!(again.restore(&n, &back.trains), 0);
+        assert_eq!(again.trains[0].consist, consist);
+        // a file from before compositions: just a number of cars
+        let old = r#"{"name":"Rouge","color":[200,40,40],"cars":3,"head":{"x":0,"y":0},"tail":{"x":0,"y":0}}"#;
+        let st: SavedTrain = serde_json::from_str(old).unwrap();
+        assert!(st.consist.is_empty());
+        let mut s2 = Sim::default();
+        let mut st = st;
+        st.head = l.trains[0].head;
+        st.tail = l.trains[0].tail;
+        s2.restore(&n, &[st]);
+        assert_eq!(s2.trains[0].consist.len(), 4);
     }
 
     #[test]

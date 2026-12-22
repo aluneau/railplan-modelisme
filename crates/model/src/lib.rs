@@ -2,6 +2,7 @@
 //! and analysis (connections, open ends, gaps, bill of materials).
 
 mod analysis;
+pub mod control;
 pub mod decor;
 pub mod dxf;
 pub mod elevation;
@@ -11,6 +12,8 @@ pub mod network;
 pub mod shaping;
 pub mod sim;
 pub mod table;
+
+pub mod stock;
 pub mod templates;
 pub mod xtc;
 pub mod xtc_export;
@@ -111,6 +114,9 @@ pub struct Layout {
     pub current_layer: usize,
     #[serde(default)]
     pub background: Option<decor::Background>,
+    /// Blocks, sensors and switch motors.
+    #[serde(default, skip_serializing_if = "control::Control::is_empty")]
+    pub control: control::Control,
     next_id: PartId,
 }
 
@@ -130,6 +136,7 @@ impl Default for Layout {
             layers: decor::default_layers(),
             current_layer: 0,
             background: None,
+            control: control::Control::default(),
             next_id: 1,
         }
     }
@@ -304,6 +311,7 @@ impl Layout {
         let parts = &self.parts;
         self.signals.retain(|s| parts.iter().any(|p| p.id == s.part));
         self.heights.retain(|m| parts.iter().any(|p| p.id == m.part));
+        self.control.prune(|id| parts.iter().any(|p| p.id == id));
     }
 
     pub fn signal_at(&self, part: PartId, end: usize) -> Option<&Signal> {
@@ -328,6 +336,7 @@ impl Layout {
         self.heights.clear();
         self.decor.clear();
         self.trains.clear();
+        self.control = control::Control::default();
     }
 
     pub(crate) fn prune_defs(&mut self) {

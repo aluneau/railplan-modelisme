@@ -25,6 +25,10 @@ pub enum Tool {
     Drive,
     PlaceTrain,
     Signals,
+    /// Pick the parts of a block.
+    Blocks,
+    /// Put sensors on the track or take them away.
+    Sensors,
 }
 
 /// Top scale speed offered on the throttle (km/h).
@@ -88,10 +92,12 @@ impl RailApp {
             let n = (dt / 0.02).ceil().max(1.0) as usize;
             for _ in 0..n {
                 self.sim.step(&self.net, &self.layout.signals, dt / n as f64);
+                self.ctl.watch.update(&self.layout.control, &self.net, &self.sim, true);
             }
             ctx.request_repaint();
         } else {
             self.sim.update_signals(&self.net, &self.layout.signals);
+            self.ctl.watch.update(&self.layout.control, &self.net, &self.sim, false);
         }
     }
 
@@ -188,9 +194,7 @@ impl RailApp {
                             Color32::from_rgb(t.color[0], t.color[1], t.color[2]),
                         );
                         ui.label(bold(&t.name));
-                        ui.label(
-                            RichText::new(format!("{} voiture{}", t.cars, plural(t.cars))).small().color(pal.text_weak),
-                        );
+                        ui.label(RichText::new(Self::consist_summary(t)).small().color(pal.text_weak));
                     });
                     let color = match t.status {
                         Status::Running => pal.ok,
@@ -237,14 +241,7 @@ impl RailApp {
                 self.selected_train = None;
             }
         }
-        ui.horizontal(|ui| {
-            let placing = self.tool == super::operate::Tool::PlaceTrain;
-            if ui.add(egui::Button::selectable(placing, "＋ Ajouter un train de")).clicked() {
-                self.tool = if placing { Tool::Drive } else { Tool::PlaceTrain };
-            }
-            ui.add(egui::DragValue::new(&mut self.new_train_cars).range(0..=12).suffix(" voitures"))
-                .on_hover_text("Nombre de voitures ou wagons");
-        });
+        self.compose_ui(ui);
         if self.tool == Tool::PlaceTrain {
             ui.label(RichText::new("Cliquez sur la voie pour y poser le train.").small().color(pal.accent));
         }
@@ -375,7 +372,8 @@ impl RailApp {
             && let Some(w) = world
         {
             match self.tool {
-                Tool::PlaceTrain => match self.sim.place(&net, w, self.new_train_cars) {
+                Tool::Blocks | Tool::Sensors => self.control_click(&net, w, part_under, hover),
+                Tool::PlaceTrain => match self.place_next_train(&net, w) {
                     Ok(id) => {
                         self.selected_train = Some(id);
                         self.tool = Tool::Drive;
@@ -420,6 +418,7 @@ impl RailApp {
         painter.rect_filled(resp.rect, 0.0, pal.canvas);
         self.draw_backdrop(&painter);
         self.draw_decor_under(&painter, &ctx);
+        self.draw_blocks(&painter, part_under);
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             let look = if turnout_under == Some(p.id) && self.tool == Tool::Drive && train_under.is_none() {
@@ -482,18 +481,21 @@ impl RailApp {
                 }
             }
         }
+        self.draw_control_marks(&painter, &net, hover);
         // trains
         for t in &self.sim.trains {
-            let color = Color32::from_rgb(t.color[0], t.color[1], t.color[2]);
             let selected = self.selected_train == Some(t.id);
             let half = (t.gauge * 1.0) as f32 * self.cam.scale as f32;
-            for (a, b, loco) in t.vehicles(&net) {
+            for (a, b, k) in t.vehicles(&net) {
+                let own = t.consist[k].color.is_some();
+                let color = super::stock_ui::rgb(t.vehicle_color(k));
+                let loco = k == 0;
                 let (sa, sb) = (self.cam.to_screen(a), self.cam.to_screen(b));
                 let d = (sa - sb).normalized();
                 let n = UVec2::new(-d.y, d.x) * half.max(3.0);
                 let inset = d * (half * 0.15);
                 let quad = vec![sa + n - inset, sa - n - inset, sb - n + inset, sb + n + inset];
-                let fill = if loco { color } else { color.gamma_multiply(0.78) };
+                let fill = if loco || own { color } else { color.gamma_multiply(0.78) };
                 let outline = if selected {
                     Stroke::new(2.0, pal.accent)
                 } else {
@@ -522,16 +524,37 @@ impl RailApp {
         }
 
         // pointer hints
-        let hint = match self.tool {
-            Tool::PlaceTrain => world.and_then(|w| net.locate(w, 25.0)).map(|_| "Poser le train ici"),
+        let hint: Option<String> = match self.tool {
+            Tool::PlaceTrain => world.and_then(|w| net.locate(w, 25.0)).map(|_| "Poser le train ici".into()),
             Tool::Signals => None,
+            Tool::Blocks => part_under.map(|p| {
+                let inside = self
+                    .ctl
+                    .block_edit
+                    .and_then(|b| self.layout.control.block(b))
+                    .is_some_and(|b| b.parts.contains(&p));
+                if inside { "Retirer du canton" } else { "Ajouter au canton" }.into()
+            }),
+            Tool::Sensors => {
+                if self.sensor_under(&net, hover).is_some() {
+                    Some("Retirer ce détecteur".into())
+                } else {
+                    world
+                        .and_then(|w| net.locate(w, (14.0 / self.cam.scale).max(10.0)))
+                        .map(|_| "Poser un détecteur ici".into())
+                }
+            }
             Tool::Drive => {
                 if train_under.is_some() {
-                    Some("Sélectionner ce train")
+                    Some("Sélectionner ce train".into())
                 } else if signal_under.is_some() {
-                    Some("Fermer / ouvrir ce signal")
-                } else if turnout_under.is_some() {
-                    Some("Basculer l'aiguillage")
+                    Some("Fermer / ouvrir ce signal".into())
+                } else if let Some(id) = turnout_under {
+                    Some(match self.layout.control.motor(id) {
+                        Some(m) if !m.name.is_empty() => format!("Basculer « {} » (adresse {})", m.name, m.address),
+                        Some(m) => format!("Basculer l'aiguillage {}", m.address),
+                        None => "Basculer l'aiguillage".into(),
+                    })
                 } else {
                     None
                 }
@@ -539,7 +562,7 @@ impl RailApp {
         };
         if let (Some(h), Some(text)) = (hover, hint) {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-            let g = painter.layout_no_wrap(text.to_owned(), FontId::proportional(12.0), pal.text);
+            let g = painter.layout_no_wrap(text, FontId::proportional(12.0), pal.text);
             let r = egui::Rect::from_min_size(h + UVec2::new(14.0, 18.0), g.size()).expand2(UVec2::new(8.0, 5.0));
             painter.rect(r, 6.0, pal.card, Stroke::new(1.0, pal.border), StrokeKind::Inside);
             painter.galley(r.min + UVec2::new(8.0, 5.0), g, pal.text);
@@ -628,12 +651,15 @@ impl RailApp {
     }
 
     pub(super) fn operate_status(&self) -> String {
+        if let Some(s) = self.control_status() {
+            return s;
+        }
         match self.tool {
             Tool::PlaceTrain => "Cliquez sur la voie pour poser le train · Échap : annuler".into(),
             Tool::Signals => {
                 "Cliquez sur un raccord pour poser un signal, sur un signal pour le retirer · Échap : terminer".into()
             }
-            Tool::Drive => {
+            Tool::Drive | Tool::Blocks | Tool::Sensors => {
                 let n = self.sim.trains.len();
                 format!(
                     "{n} train{} · Espace : marche/pause · ↑/↓ : vitesse · R : inverser · clic : aiguillage ou signal",

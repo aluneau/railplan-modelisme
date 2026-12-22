@@ -885,3 +885,154 @@ fn track_off_the_union_of_boards_is_flagged() {
     assert!(!h.state_mut().analysis().off_table.is_empty());
     h.get_by_label_contains("hors de la table");
 }
+
+// ---------------------------------------------------------------- rolling stock and layout control
+
+#[test]
+fn a_train_made_up_from_the_rolling_stock() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().demo_stock();
+    h.run_steps(2);
+    h.get_by_label_contains("3 véhicules");
+    h.get_by_label("＋ Poser ce train").click();
+    h.run_steps(2);
+    assert_eq!(h.state().tool, Tool::PlaceTrain);
+    let id = h.state().layout.parts[3].id;
+    let at = on_part(&h, id, 50.0);
+    click_canvas(&mut h, at);
+    let app = h.state();
+    assert_eq!(app.sim.trains.len(), 1);
+    let t = &app.sim.trains[0];
+    assert_eq!(t.name, "BR 218");
+    assert_eq!(t.consist.iter().map(|v| v.length).collect::<Vec<_>>(), vec![189.0, 282.0, 282.0]);
+    screenshot(&mut h, "30_consist");
+    // the quick option is still there
+    h.get_by_label("Rapide").click();
+    h.run_steps(2);
+    h.get_by_label("＋ Ajouter un train de").click();
+    h.run_steps(2);
+    let id = h.state().layout.parts[13].id;
+    let at = on_part(&h, id, 50.0);
+    click_canvas(&mut h, at);
+    assert_eq!(h.state().sim.trains[1].consist.len(), 4, "a locomotive and 3 coaches");
+}
+
+#[test]
+fn the_rolling_stock_window_adds_duplicates_and_deletes() {
+    let mut h = harness();
+    h.state_mut().stock.open = true;
+    h.run_steps(2);
+    h.get_by_label_contains("Votre collection est vide");
+    h.get_by_label("＋ Wagon").click();
+    h.run_steps(2);
+    let app = h.state();
+    assert_eq!(app.settings.stock.items.len(), 1);
+    assert_eq!(app.stock.selected, Some(app.settings.stock.items[0].id));
+    h.get_by_label("Dupliquer").click();
+    h.run_steps(2);
+    assert_eq!(h.state().settings.stock.items.len(), 2);
+    assert_eq!(h.state().settings.stock.items[1].name, "Nouveau wagon (copie)");
+    h.get_by_label("Ajouter au train →").click();
+    h.run_steps(2);
+    assert!(h.state().stock.from_stock);
+    assert_eq!(h.state().stock.compose.len(), 1);
+    screenshot(&mut h, "31_stock");
+    h.get_by_label("Supprimer").click();
+    h.run_steps(2);
+    assert_eq!(h.state().settings.stock.items.len(), 1);
+    assert!(h.state().stock.compose.is_empty(), "the deleted wagon leaves the train");
+}
+
+#[test]
+fn blocks_show_occupancy_and_sensors_count_passing_trains() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.get_by_label("＋ Nouveau canton").click();
+    h.run_steps(2);
+    assert_eq!(h.state().tool, Tool::Blocks);
+    let ids: Vec<PartId> = h.state().layout.parts.iter().map(|p| p.id).collect();
+    for k in [2, 3, 4] {
+        let at = on_part(&h, ids[k], 40.0);
+        click_canvas(&mut h, at);
+    }
+    assert_eq!(h.state().layout.control.blocks[0].parts, vec![ids[2], ids[3], ids[4]]);
+    assert!(h.state().history.can_undo());
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().tool, Tool::Drive);
+    h.get_by_label("libre");
+    // a sensor on the far side
+    h.get_by_label("Poser / retirer des détecteurs").click();
+    h.run_steps(2);
+    let at = on_part(&h, ids[12], 30.0);
+    click_canvas(&mut h, at);
+    assert_eq!(h.state().layout.control.sensors.len(), 1);
+    press(&mut h, Key::Escape);
+    // a train in the block
+    let at = on_part(&h, ids[3], 60.0);
+    {
+        let app = h.state_mut();
+        let net = app.network().clone();
+        let id = app.sim.place(&net, app.cam.to_world(at), 1).unwrap();
+        let t = app.sim.train_mut(id).unwrap();
+        t.set_speed = t.mm_s(120.0);
+        app.playing = true;
+        app.time_factor = 4.0;
+    }
+    h.run_steps(2);
+    h.get_by_label_contains("occupé");
+    let sid = h.state().layout.control.sensors[0].id;
+    for _ in 0..60 {
+        h.run_steps(20);
+        if h.state().ctl.watch.state(sid).count > 0 {
+            break;
+        }
+    }
+    let st = h.state().ctl.watch.state(sid);
+    assert!(st.count >= 1, "the train passed over the sensor");
+    assert_eq!(st.last_train.as_deref(), Some(h.state().sim.trains[0].name.as_str()));
+    screenshot(&mut h, "32_control");
+}
+
+#[test]
+fn a_turnout_gets_an_address_from_the_inspector() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::OvalWithPassingLoop);
+    h.run_steps(2);
+    let turnout = {
+        let l = &h.state().layout;
+        l.parts.iter().find(|p| l.def_of(p).routes.len() > 1).unwrap().id
+    };
+    h.state_mut().selection = vec![turnout];
+    h.run_steps(2);
+    h.get_by_label_contains("Adresse").click();
+    h.run_steps(2);
+    let m = h.state().layout.control.motor(turnout).cloned().unwrap();
+    assert_eq!(m.address, 1);
+    // and it is listed in operating mode, with the other turnout still to number
+    h.get_by_label("▶ Exploiter").click();
+    h.run_steps(3);
+    h.get_by_label("Numéroter les aiguillages sans adresse").click();
+    h.run_steps(2);
+    let c = &h.state().layout.control;
+    assert_eq!(c.motors.len(), 2);
+    assert!(c.duplicate_addresses().is_empty());
+}
+
+#[test]
+fn the_plan_stays_in_view_between_the_side_panels() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(2);
+    h.state_mut().set_mode(Mode::Operate);
+    h.run_steps(8);
+    let app = h.state();
+    let b = app.layout.table.bounds();
+    for p in [b.min, b.max] {
+        assert!(app.cam.viewport.contains(app.cam.to_screen(p)), "{p:?} is outside {:?}", app.cam.viewport);
+    }
+    // once moved by hand, the view is left alone
+    h.state_mut().cam.pan(UVec2::new(40.0, 0.0));
+    h.run_steps(2);
+    assert!(h.state().fitted.is_none());
+}

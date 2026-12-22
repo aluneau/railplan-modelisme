@@ -45,12 +45,15 @@ fn main_scale(layout: &Layout) -> String {
 /// Write the layout as the text of an `.xtc` file that XTrackCAD 5 can open.
 ///
 /// Joints are those found by [`Layout::analyze`]: joined ends are written as
-/// connected (`T4`), every other end as free (`E4`). Signals are not exported.
+/// connected (`T4`), every other end as free (`E4`). Blocks, switch motors and
+/// sensors follow as `BLOCK`, `SWITCHMOTOR` and `SENSOR` records (the motor's
+/// address goes in its « normal » field). Signals are not exported.
 pub fn export_xtc(layout: &Layout) -> String {
     // XTrackCAD record index of each part, in layout order.
     let index: HashMap<PartId, usize> = layout.parts.iter().enumerate().map(|(i, p)| (p.id, i + 1)).collect();
     let mut joined: HashMap<EndRef, PartId> = HashMap::new();
-    for (a, b, _) in layout.analyze().joints {
+    let analysis = layout.analyze();
+    for (a, b, _) in analysis.joints.iter().copied() {
         joined.insert(a, b.part);
         joined.insert(b, a.part);
     }
@@ -103,7 +106,9 @@ pub fn export_xtc(layout: &Layout) -> String {
         }
         let _ = writeln!(o, "\tEND$SEGS");
     }
-    write_table(o, layout, layout.parts.len() + 1);
+    // every record needs its own number: parts, then controls, then the table
+    let next = write_control(o, layout, &analysis, &index);
+    write_table(o, layout, next);
     let _ = writeln!(o, "END$TRACKS");
     out
 }
@@ -134,6 +139,41 @@ fn write_table(o: &mut String, layout: &Layout, first_index: usize) {
         let option = if m.kind == crate::table::MemberKind::Girder { BENCH_L_GIRDER } else { BENCH_RECT };
         draw(o, format!("B3 16760832 {width} {} 0 {} 0 {option}", point(m.a), point(m.b)));
     }
+}
+
+/// Blocks, switch motors and sensors, numbered after the parts. Returns the next free number.
+fn write_control(o: &mut String, layout: &Layout, analysis: &crate::Analysis, index: &HashMap<PartId, usize>) -> usize {
+    let c = &layout.control;
+    let mut next = layout.parts.len();
+    let mut new_index = || {
+        next += 1;
+        next
+    };
+    for b in &c.blocks {
+        let _ = writeln!(o, "BLOCK {} {} \"\"", new_index(), quoted(&b.name));
+        for p in b.parts.iter().filter_map(|p| index.get(p)) {
+            let _ = writeln!(o, "\tTRK {p}");
+        }
+        let _ = writeln!(o, "\tEND$BLOCK");
+    }
+    for m in &c.motors {
+        let Some(t) = index.get(&m.part) else { continue };
+        let name = if m.name.is_empty() { format!("Aiguillage {}", m.address) } else { m.name.clone() };
+        let _ = writeln!(o, "SWITCHMOTOR {} {t} {} \"{}\" \"\" \"\"", new_index(), quoted(&name), m.address);
+    }
+    if !c.sensors.is_empty() {
+        let net = crate::network::Network::build(layout, analysis);
+        let scale = main_scale(layout);
+        for s in &c.sensors {
+            let Some(node) = net.nodes.get(&s.part) else { continue };
+            if s.path >= node.paths.len() {
+                continue;
+            }
+            let (at, _) = node.point_at(s.path, true, s.s);
+            let _ = writeln!(o, "SENSOR {} 0 {scale} 1 {} {} \"\"", new_index(), point(at), quoted(&s.name));
+        }
+    }
+    new_index()
 }
 
 #[cfg(test)]
@@ -229,6 +269,53 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 40, "{checked} fixtures");
+    }
+
+    #[test]
+    fn blocks_motors_and_sensors_survive_a_round_trip() {
+        let cat = trix();
+        let lookup = |k: &str| cat.parts.iter().find(|p| p.article.ends_with(k)).cloned().map(Arc::new);
+        let mut l = Layout::default();
+        build(&mut l, Template::OvalWithPassingLoop, lookup).unwrap();
+        let ids: Vec<PartId> = l.parts.iter().map(|p| p.id).collect();
+        let b = l.control.add_block();
+        l.control.block_mut(b).unwrap().name = "Gare \"Nord\"".into();
+        for &p in &ids[2..6] {
+            l.control.toggle_block_part(b, p);
+        }
+        let turnout = l.parts.iter().find(|p| l.def_of(p).routes.len() > 1).unwrap().id;
+        let m = l.control.motor_mut(turnout);
+        m.address = 17;
+        m.name = "Entrée".into();
+        l.control.add_sensor(ids[8], 0, 30.0);
+        for b in &mut l.table.boards {
+            b.frame = crate::table::Frame::Box;
+        }
+        let text = export_xtc(&l);
+        // controls, table edges and frames are numbered in one sequence
+        let mut numbers: Vec<&str> = text
+            .lines()
+            .filter(|l| ["TURNOUT ", "BLOCK ", "SWITCHMOTOR ", "SENSOR ", "DRAW "].iter().any(|k| l.starts_with(k)))
+            .map(|l| l.split(' ').nth(1).unwrap())
+            .collect();
+        let all = numbers.len();
+        assert!(all > l.parts.len() + 3);
+        numbers.sort_unstable();
+        numbers.dedup();
+        assert_eq!(numbers.len(), all, "no number is used twice");
+        assert!(text.contains("\tEND$BLOCK"));
+        let (back, report) = import_xtc(&text);
+        assert_eq!(report.skipped_total(), 0);
+        assert_eq!(back.table.boards.len(), l.table.boards.len(), "the table comes back with the controls");
+        let pos = |layout: &Layout, id: PartId| layout.parts.iter().position(|p| p.id == id).unwrap();
+        let bb = &back.control.blocks[0];
+        assert_eq!(bb.name, "Gare \"Nord\"");
+        assert_eq!(bb.parts.iter().map(|&p| pos(&back, p)).collect::<Vec<_>>(), vec![2, 3, 4, 5]);
+        let bm = &back.control.motors[0];
+        assert_eq!((bm.address, bm.name.as_str(), pos(&back, bm.part)), (17, "Entrée", pos(&l, turnout)));
+        let bs = &back.control.sensors[0];
+        assert_eq!((bs.name.as_str(), pos(&back, bs.part)), ("Détecteur 1", 8));
+        assert!((bs.s - 30.0).abs() < 3.0, "{}", bs.s);
     }
 
     #[test]
