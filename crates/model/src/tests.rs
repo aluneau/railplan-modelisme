@@ -134,3 +134,41 @@ fn pick_finds_nearest_part() {
     assert_eq!(l.pick(mid + Vec2::new(0.0, 3.0), 10.0), Some(p.id));
     assert_eq!(l.pick(Vec2::new(-5000.0, 0.0), 10.0), None);
 }
+
+/// Parts made with the designer give trains the expected ways through, and
+/// join like catalogue parts.
+#[test]
+fn designed_parts_have_the_expected_paths() {
+    use catalog::custom::{Design, ShapeKind};
+    use std::collections::HashSet;
+    for (kind, ways) in [
+        (ShapeKind::Straight, 1),
+        (ShapeKind::Curve, 1),
+        (ShapeKind::TurnoutLeft, 2),
+        (ShapeKind::TurnoutRight, 2),
+        (ShapeKind::Wye, 2),
+        (ShapeKind::ThreeWay, 3),
+        (ShapeKind::CurvedLeft, 2),
+        (ShapeKind::CurvedRight, 2),
+        (ShapeKind::Crossing, 2),
+        (ShapeKind::DoubleSlip, 4),
+        (ShapeKind::Bumper, 1),
+    ] {
+        let def = Arc::new(Design::new(kind, "HO").build().unwrap());
+        let paths = network::paths_of(&def);
+        assert_eq!(paths.len(), ways, "{kind:?}: {paths:?}");
+        let routes: HashSet<usize> = paths.iter().map(|p| p.route).collect();
+        assert_eq!(routes.len(), def.routes.len(), "{kind:?}: every position has a way");
+        // a straight attached at every end joins it without a gap
+        let straight = Arc::new(Design::new(ShapeKind::Straight, "HO").build().unwrap());
+        let mut l = Layout::default();
+        let id = l.add_part(&def, geom::Pose::IDENTITY);
+        for e in 0..def.ends.len() {
+            let at = l.world_end(id, e).unwrap();
+            l.attach_part(&straight, 0, at);
+        }
+        let a = l.analyze();
+        assert_eq!(a.joints.len(), def.ends.len(), "{kind:?}");
+        assert!(a.gaps.is_empty(), "{kind:?}");
+    }
+}

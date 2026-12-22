@@ -727,3 +727,86 @@ fn parallel_mirror_and_tunnel_are_undoable() {
     assert!(app.history.undo(&mut app.layout));
     assert!(app.layout.parts.iter().all(|p| p.structure == model::Structure::Ground));
 }
+
+/// A fresh "Mes pièces" file for one test, never the user's own.
+fn own_parts_file(h: &mut Harness<'_, RailApp>, name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("railplan-ui-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join(catalog::custom::FILE_NAME);
+    h.state_mut().designer.file = Some(path.clone());
+    path
+}
+
+#[test]
+fn designing_a_straight_saves_it_to_my_parts_and_places_it() {
+    let mut h = harness();
+    let path = own_parts_file(&mut h, "straight");
+    h.get_by_label("＋ Créer une pièce…").click();
+    h.run_steps(3);
+    assert!(h.state().designer.open);
+    h.get_by_label("Courbe").click();
+    h.run_steps(2);
+    h.get_by_label("Droite").click();
+    h.run_steps(2);
+    assert_eq!(h.state().designer.design.kind, catalog::custom::ShapeKind::Straight);
+    h.state_mut().designer.design.length = 250.0;
+    h.run_steps(2);
+    assert_eq!(h.state().designer.design.suggested_description(), "Droite 250 mm");
+    h.get_by_label_contains("Encombrement 250 mm");
+    screenshot(&mut h, "60_part_designer");
+    h.get_by_label("Enregistrer et poser").click();
+    h.run_steps(3);
+
+    let app = h.state();
+    assert!(!app.designer.open);
+    assert_eq!(app.layout.parts.len(), 1);
+    let def = app.layout.def_of(&app.layout.parts[0]);
+    assert_eq!(def.description, "Droite 250 mm");
+    assert!((def.length() - 250.0).abs() < 1e-3);
+    assert_eq!(app.lib.entries[app.cat_idx.unwrap()].title, "Mes pièces");
+    let cat = catalog::Catalog::load(&path).unwrap();
+    assert_eq!(cat.parts.len(), 1);
+    assert_eq!(cat.parts[0].id, def.id);
+    // it is listed and searchable like any other part
+    h.state_mut().search = "250".into();
+    h.run_steps(2);
+    h.get_by_label(" Droite 250 mm").click();
+    h.run_steps(2);
+    assert_eq!(h.state().layout.parts.len(), 2);
+    assert!(h.state_mut().analysis().gaps.is_empty());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn own_parts_can_be_edited_and_deleted() {
+    let mut h = harness();
+    let path = own_parts_file(&mut h, "edit");
+    h.state_mut().open_part_designer(None);
+    h.state_mut().designer.design = catalog::custom::Design::new(catalog::custom::ShapeKind::Curve, "HO");
+    h.state_mut().designer.design.article = "R9".into();
+    h.state_mut().save_designed_part(true);
+    h.run_steps(2);
+    let id = h.state().layout.parts[0].def.clone();
+    assert_eq!(id, "Mes pièces/R9");
+
+    // edit: the placed copy takes the new radius
+    h.state_mut().open_part_designer(Some(&id));
+    assert_eq!(h.state().designer.editing.as_deref(), Some(id.as_str()));
+    h.state_mut().designer.design.radius = 500.0;
+    h.run_steps(2);
+    h.get_by_label("Enregistrer les modifications").click();
+    h.run_steps(2);
+    let app = h.state();
+    let r = app.layout.def_of(&app.layout.parts[0]).min_radius().unwrap();
+    assert!((r - 500.0).abs() < 1e-3, "{r}");
+    assert_eq!(catalog::Catalog::load(&path).unwrap().parts[0].description, "Courbe R=500 mm 30°");
+
+    // delete: the catalogue empties and leaves the list; the plan keeps its copy
+    h.state_mut().delete_own_part(&id);
+    h.run_steps(2);
+    let app = h.state();
+    assert!(app.lib.entries.iter().all(|e| e.title != "Mes pièces"));
+    assert_eq!(app.lib.entries[app.cat_idx.unwrap()].title, "Trix C-Track HO-Scale");
+    assert_eq!(app.layout.parts.len(), 1);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

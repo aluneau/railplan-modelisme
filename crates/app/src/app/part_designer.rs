@@ -1,0 +1,510 @@
+//! "Créer une pièce" window: design a track part from its type and a few
+//! sizes, with a live preview, and keep it in the user's "Mes pièces"
+//! catalogue (an XTrackCAD parameter file in the railplan data directory).
+
+use super::{RailApp, ToastKind};
+use crate::camera::Camera;
+use crate::fonts::bold;
+use crate::library::{fr, user_parts_path};
+use crate::render::{self, PartLook};
+use catalog::PartDef;
+use catalog::custom::{CustomFile, Design, Field, ShapeKind, TITLE};
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Layout as ULayout, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+};
+use geom::{Pose, Vec2};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub(super) struct PartDesigner {
+    pub open: bool,
+    pub design: Design,
+    /// The description follows the sizes until the user types one.
+    auto_description: bool,
+    /// Id of the part being edited, `None` for a new one.
+    pub editing: Option<String>,
+    /// The user's parts file.
+    pub file: Option<PathBuf>,
+    confirm_delete: bool,
+    /// Type tiles, drawn once per scale.
+    thumbs: Option<(String, Vec<(ShapeKind, PartDef)>)>,
+}
+
+impl PartDesigner {
+    pub fn new() -> Self {
+        PartDesigner {
+            open: false,
+            design: Design::new(ShapeKind::Straight, "HO"),
+            auto_description: true,
+            editing: None,
+            file: user_parts_path(),
+            confirm_delete: false,
+            thumbs: None,
+        }
+    }
+}
+
+/// `188,3` for 188.3, `360` for 360.0.
+fn short(v: f64) -> String {
+    let s = fr(v, 1);
+    s.strip_suffix(",0").map(str::to_owned).unwrap_or(s)
+}
+
+/// Accepts `188,3`, `188.3`, `188,3 mm`.
+fn parse_number(s: &str) -> Option<f64> {
+    let t: String = s.chars().filter(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | '-')).collect();
+    t.replace(',', ".").parse().ok()
+}
+
+/// French name of a route of a designed part.
+fn route_fr(name: &str, routes: usize) -> &str {
+    match name {
+        "Normal" if routes == 1 => "Longueur",
+        "Normal" => "Voie directe",
+        "Reverse" => "Voie déviée",
+        "Left" => "Branche gauche",
+        "Right" => "Branche droite",
+        "Cross1" | "Cross2" => "Traversée",
+        "Slip1" | "Slip2" => "Jonction",
+        other => other,
+    }
+}
+
+impl RailApp {
+    /// Open the designer, for a new part or to edit one of "Mes pièces".
+    pub(super) fn open_part_designer(&mut self, edit: Option<&str>) {
+        let d = &mut self.designer;
+        d.confirm_delete = false;
+        if let Some(id) = edit
+            && let Some(path) = &d.file
+            && let Some(found) = CustomFile::load(path).find(id)
+        {
+            d.design = found.clone();
+            d.auto_description = d.design.description.trim().is_empty();
+            d.editing = Some(id.to_owned());
+            d.open = true;
+            return;
+        }
+        let scale = self
+            .cat_idx
+            .and_then(|i| self.lib.entries.get(i))
+            .and_then(|e| e.scales.first().cloned())
+            .unwrap_or_else(|| "HO".into());
+        let d = &mut self.designer;
+        if d.design.scale != scale || d.editing.is_some() {
+            let kind = if d.editing.is_some() { ShapeKind::Straight } else { d.design.kind };
+            d.design = Design::new(kind, &scale);
+            d.auto_description = true;
+        }
+        d.editing = None;
+        d.open = true;
+    }
+
+    /// Whether the catalogue on show is the user's own parts.
+    pub(super) fn showing_own_parts(&self) -> bool {
+        let entry = self.cat_idx.and_then(|i| self.lib.entries.get(i));
+        entry.is_some_and(|e| self.designer.file.as_ref() == Some(&e.path))
+    }
+
+    /// Write the parts file and show the "Mes pièces" catalogue again.
+    fn write_own_parts(&mut self, file: &CustomFile) -> Result<Option<usize>, String> {
+        let path = self.designer.file.clone().ok_or("Dossier de données introuvable")?;
+        file.save(&path).map_err(|e| format!("Enregistrement impossible : {e}"))?;
+        let before = self.cat_idx;
+        let shown = self.showing_own_parts();
+        let idx = self.lib.refresh_path(&path);
+        match idx {
+            Some(i) => {
+                self.cat_idx = Some(i);
+                self.kind_filter = None;
+                self.settings.catalog = Some(TITLE.to_owned());
+            }
+            // the file is empty and left the list: show another catalogue
+            None if shown => {
+                self.cat_idx =
+                    self.lib.find("Trix C-Track").or(if self.lib.entries.is_empty() { None } else { Some(0) })
+            }
+            None => self.cat_idx = before,
+        }
+        Ok(idx)
+    }
+
+    /// Save the design to "Mes pièces"; with `place`, also put it on the plan.
+    pub(super) fn save_designed_part(&mut self, place: bool) {
+        let Some(path) = self.designer.file.clone() else {
+            self.notify("Dossier de données introuvable : la pièce ne peut pas être enregistrée", ToastKind::Error);
+            return;
+        };
+        let mut design = self.designer.design.clone();
+        if self.designer.auto_description {
+            design.description.clear();
+        }
+        // a part of another catalogue with the same key would be mistaken for this one
+        let id = design.id();
+        if !self.showing_own_parts() && self.catalog_parts().iter().any(|p| p.id == id) {
+            self.notify("Ce fabricant et ce numéro existent déjà dans le catalogue affiché", ToastKind::Error);
+            return;
+        }
+        let mut file = CustomFile::load(&path);
+        let def = match file.upsert(design, self.designer.editing.as_deref()) {
+            Ok(def) => def,
+            Err(e) => {
+                self.notify(e, ToastKind::Error);
+                return;
+            }
+        };
+        let idx = match self.write_own_parts(&file) {
+            Ok(i) => i,
+            Err(e) => {
+                self.notify(e, ToastKind::Error);
+                return;
+            }
+        };
+        // the version from the catalogue, so the plan and the list share it
+        let def = idx
+            .and_then(|i| self.lib.get(i).ok())
+            .and_then(|l| l.parts.iter().find(|p| p.id == def.id).cloned())
+            .unwrap_or_else(|| Arc::new(def));
+        // parts already on the plan take the new shape
+        let old = self.designer.editing.clone().unwrap_or_else(|| def.id.clone());
+        if self.layout.defs.contains_key(&def.id) || self.layout.defs.contains_key(&old) {
+            let d = def.clone();
+            self.edit(|l| {
+                for p in l.parts.iter_mut().filter(|p| p.def == old) {
+                    p.def = d.id.clone();
+                }
+                l.defs.insert(d.id.clone(), d);
+            });
+        }
+        let what = if self.designer.editing.is_some() { "modifiée" } else { "ajoutée à Mes pièces" };
+        self.notify(format!("Pièce « {} » {what}", def.description), ToastKind::Success);
+        self.designer.open = false;
+        self.designer.editing = None;
+        if place {
+            self.place_part(def);
+        }
+    }
+
+    /// Remove a part from "Mes pièces" (copies already on the plan stay).
+    pub(super) fn delete_own_part(&mut self, id: &str) {
+        let Some(path) = self.designer.file.clone() else { return };
+        let mut file = CustomFile::load(&path);
+        if !file.remove(id) {
+            return;
+        }
+        match self.write_own_parts(&file) {
+            Ok(_) => self.notify("Pièce supprimée de Mes pièces", ToastKind::Info),
+            Err(e) => self.notify(e, ToastKind::Error),
+        }
+        if self.designer.editing.as_deref() == Some(id) {
+            self.designer.open = false;
+            self.designer.editing = None;
+        }
+    }
+
+    pub(super) fn part_designer_window(&mut self, ctx: &egui::Context) {
+        if !self.designer.open {
+            return;
+        }
+        let mut open = true;
+        let title = if self.designer.editing.is_some() { "Modifier une pièce" } else { "Créer une pièce" };
+        let mut action = None;
+        egui::Window::new(title)
+            .id(egui::Id::unique("part_designer"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .pivot(Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
+            .default_width(760.0)
+            .show(ctx, |ui| action = self.designer_contents(ui));
+        if !open {
+            self.designer.open = false;
+            self.designer.editing = None;
+        }
+        match action {
+            Some(Action::Save) => self.save_designed_part(false),
+            Some(Action::SaveAndPlace) => self.save_designed_part(true),
+            Some(Action::Delete(id)) => self.delete_own_part(&id),
+            Some(Action::Cancel) => {
+                self.designer.open = false;
+                self.designer.editing = None;
+            }
+            None => {}
+        }
+    }
+
+    fn designer_contents(&mut self, ui: &mut Ui) -> Option<Action> {
+        let pal = self.pal;
+        let scales = self.known_scales();
+        let d = &mut self.designer;
+        let mut action = None;
+
+        // ---- type
+        ui.label(bold("TYPE DE PIÈCE").small().color(pal.text_weak));
+        ui.add_space(2.0);
+        let scale = d.design.scale.clone();
+        if d.thumbs.as_ref().is_none_or(|(s, _)| *s != scale) {
+            let tiles =
+                ShapeKind::ALL.iter().filter_map(|&k| Design::new(k, &scale).build().ok().map(|p| (k, p))).collect();
+            d.thumbs = Some((scale.clone(), tiles));
+        }
+        let mut picked = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for (kind, thumb) in d.thumbs.as_ref().map(|t| &t.1[..]).unwrap_or_default() {
+                let on = d.design.kind == *kind;
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(100.0, 74.0), Sense::click());
+                let fill = if on {
+                    pal.accent_soft
+                } else if resp.hovered() {
+                    pal.card_hover
+                } else {
+                    pal.card
+                };
+                let stroke = if on || resp.hovered() { pal.accent } else { pal.border };
+                ui.painter().rect(rect, CornerRadius::same(8), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+                let img = Rect::from_min_size(rect.min + egui::vec2(8.0, 5.0), egui::vec2(84.0, 44.0));
+                render::draw_thumbnail(ui.painter(), img, thumb, &pal);
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.max.y - 13.0),
+                    Align2::CENTER_CENTER,
+                    kind.label_fr(),
+                    FontId::proportional(11.5),
+                    if on { pal.accent } else { pal.text },
+                );
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, kind.label_fr()));
+                if resp.clicked() && !on {
+                    picked = Some(*kind);
+                }
+            }
+        });
+        if let Some(k) = picked {
+            d.design.kind = k;
+            d.design.set_defaults();
+            d.confirm_delete = false;
+        }
+        ui.add_space(8.0);
+
+        // ---- sizes and names | preview
+        let built = d.design.build();
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(330.0);
+                ui.label(bold("DIMENSIONS").small().color(pal.text_weak));
+                egui::Grid::new("designer_sizes").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    for &(field, label) in d.design.kind.fields() {
+                        ui.label(label);
+                        let angle = field == Field::Angle;
+                        let v = d.design.value_mut(field);
+                        let drag = egui::DragValue::new(v)
+                            .speed(if angle { 0.1 } else { 0.5 })
+                            .range(if angle { 0.1..=180.0 } else { 1.0..=10_000.0 })
+                            .custom_formatter(|v, _| short(v))
+                            .custom_parser(parse_number)
+                            .suffix(if angle { "°" } else { " mm" });
+                        ui.add(drag);
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label(bold("NOM").small().color(pal.text_weak));
+                egui::Grid::new("designer_names").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    ui.label("Fabricant / gamme");
+                    ui.add(egui::TextEdit::singleline(&mut d.design.system).hint_text(TITLE).desired_width(200.0));
+                    ui.end_row();
+                    ui.label("Référence");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut d.design.article).hint_text("facultative").desired_width(200.0),
+                    );
+                    ui.end_row();
+                    ui.label("Description");
+                    ui.horizontal(|ui| {
+                        let mut text = if d.auto_description {
+                            d.design.suggested_description()
+                        } else {
+                            d.design.description.clone()
+                        };
+                        let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(200.0));
+                        if r.changed() {
+                            d.auto_description = text.trim().is_empty();
+                            d.design.description = text;
+                        }
+                        if !d.auto_description
+                            && ui.small_button("↻").on_hover_text("Reprendre la description proposée").clicked()
+                        {
+                            d.auto_description = true;
+                            d.design.description.clear();
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Échelle");
+                    egui::ComboBox::from_id_salt("designer_scale")
+                        .selected_text(format!(
+                            "{}  (voie {} mm)",
+                            d.design.scale,
+                            short(catalog::gauge_mm(&d.design.scale))
+                        ))
+                        .show_ui(ui, |ui| {
+                            for s in &scales {
+                                ui.selectable_value(&mut d.design.scale, s.clone(), s);
+                            }
+                        });
+                    ui.end_row();
+                });
+            });
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.label(bold("APERÇU").small().color(pal.text_weak));
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(380.0, 230.0), Sense::hover());
+                ui.painter().rect(
+                    rect,
+                    CornerRadius::same(8),
+                    pal.canvas,
+                    Stroke::new(1.0, pal.border),
+                    StrokeKind::Inside,
+                );
+                match &built {
+                    Ok(p) => {
+                        preview(ui, rect, p, &pal);
+                        ui.add_space(2.0);
+                        ui.label(RichText::new(sizes_text(p)).small().color(pal.text_weak));
+                    }
+                    Err(e) => {
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            e,
+                            FontId::proportional(13.0),
+                            pal.error,
+                        );
+                    }
+                }
+            });
+        });
+
+        // ---- actions
+        ui.add_space(8.0);
+        ui.separator();
+        let ok = built.is_ok();
+        ui.horizontal(|ui| {
+            let editing = d.editing.clone();
+            let main = if editing.is_some() { "Enregistrer les modifications" } else { "Enregistrer dans Mes pièces" };
+            let b =
+                egui::Button::new(bold(main).color(Color32::WHITE)).fill(pal.accent).min_size(egui::vec2(0.0, 28.0));
+            if ui.add_enabled(ok, b).clicked() {
+                action = Some(Action::Save);
+            }
+            if ui
+                .add_enabled(ok, egui::Button::new("Enregistrer et poser").min_size(egui::vec2(0.0, 28.0)))
+                .on_hover_text("Enregistrer la pièce puis la poser sur le plan")
+                .clicked()
+            {
+                action = Some(Action::SaveAndPlace);
+            }
+            if ui.button("Annuler").clicked() {
+                action = Some(Action::Cancel);
+            }
+            if let Some(id) = editing {
+                ui.with_layout(ULayout::right_to_left(Align::Center), |ui| {
+                    let label = if d.confirm_delete { "Confirmer la suppression" } else { "Supprimer" };
+                    let text = RichText::new(label).color(if d.confirm_delete { pal.error } else { pal.text_weak });
+                    if ui.add(egui::Button::new(text).frame(d.confirm_delete)).clicked() {
+                        if d.confirm_delete {
+                            action = Some(Action::Delete(id));
+                        } else {
+                            d.confirm_delete = true;
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(path) = &d.file {
+            let mut shown = path.display().to_string();
+            if let Some(home) = std::env::var_os("HOME").map(|h| h.to_string_lossy().into_owned())
+                && !home.is_empty()
+                && let Some(rest) = shown.strip_prefix(&home)
+            {
+                shown = format!("~{rest}");
+            }
+            ui.label(
+                RichText::new(format!("Enregistrée dans le catalogue « {TITLE} » ({shown}), au format XTrackCAD"))
+                    .small()
+                    .color(pal.text_weak),
+            );
+        }
+        action
+    }
+
+    /// Every scale of the catalogues on offer, the current one first.
+    fn known_scales(&self) -> Vec<String> {
+        let mut v: Vec<String> = vec![self.designer.design.scale.clone()];
+        for e in &self.lib.entries {
+            for s in &e.scales {
+                if !v.contains(s) {
+                    v.push(s.clone());
+                }
+            }
+        }
+        v[1..].sort();
+        v
+    }
+}
+
+enum Action {
+    Save,
+    SaveAndPlace,
+    Delete(String),
+    Cancel,
+}
+
+/// Overall size, track lengths and smallest radius of a part.
+fn sizes_text(p: &PartDef) -> String {
+    let size = p.bounds().size();
+    let mut s = if size.y < 0.5 {
+        format!("Encombrement {} mm", short(size.x))
+    } else {
+        format!("Encombrement {} × {} mm", short(size.x), short(size.y))
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    for r in &p.routes {
+        let name = route_fr(&r.name, p.routes.len());
+        if seen.contains(&name) {
+            continue;
+        }
+        seen.push(name);
+        let len: f64 = r.segments.iter().filter_map(|&i| p.segments.get(i)).map(|s| s.length()).sum();
+        s += &format!("  ·  {name} {} mm", short(len));
+    }
+    if let Some(r) = p.min_radius() {
+        s += &format!("  ·  rayon mini {} mm", short(r));
+    }
+    s
+}
+
+/// The part drawn to fit `rect`, with its ends numbered and a scale bar.
+fn preview(ui: &Ui, rect: Rect, p: &PartDef, pal: &crate::theme::Palette) {
+    let painter = ui.painter().with_clip_rect(rect);
+    let mut cam = Camera::new();
+    cam.viewport = rect;
+    cam.fit(p.bounds().expand(catalog::gauge_mm(&p.scale) * 1.5), 34.0);
+    render::draw_part(&painter, &cam, p, &Pose::IDENTITY, &PartLook::NORMAL, pal);
+    for (i, e) in p.ends.iter().enumerate() {
+        render::draw_open_end(&painter, &cam, e, false, 0.0, pal);
+        let dir = Vec2::from_angle(e.heading);
+        let at = cam.to_screen(e.pos) + egui::vec2(dir.x as f32, -dir.y as f32) * 16.0;
+        painter.text(at, Align2::CENTER_CENTER, format!("{}", i + 1), FontId::proportional(12.0), pal.accent);
+    }
+    // a scale bar: the largest round length under a third of the width
+    let max_mm = rect.width() as f64 / 3.0 / cam.scale;
+    let bar = [10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0].into_iter().rev().find(|&m| m <= max_mm).unwrap_or(10.0);
+    let y = rect.max.y - 12.0;
+    let x0 = rect.min.x + 12.0;
+    let x1 = x0 + cam.len(bar);
+    let s = Stroke::new(1.5, pal.text_weak);
+    painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], s);
+    painter.line_segment([egui::pos2(x0, y - 4.0), egui::pos2(x0, y + 1.0)], s);
+    painter.line_segment([egui::pos2(x1, y - 4.0), egui::pos2(x1, y + 1.0)], s);
+    let label = if bar >= 10.0 && bar % 10.0 == 0.0 { format!("{} cm", bar / 10.0) } else { format!("{bar} mm") };
+    painter.text(egui::pos2(x1 + 6.0, y - 2.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), pal.text_weak);
+}

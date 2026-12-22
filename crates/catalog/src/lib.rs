@@ -4,7 +4,9 @@
 //! part (straights and curves included). Drawing-only records are ignored: the
 //! app renders track itself from the centreline geometry.
 
+pub mod custom;
 mod xtp;
+pub mod xtp_write;
 
 pub use xtp::{MM_PER_INCH, ParseError, parse_xtp, segment_from_tokens, tokenize, xtc_angle_to_rad};
 

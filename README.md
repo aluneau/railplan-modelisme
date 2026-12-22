@@ -36,6 +36,11 @@ cargo run --release -p railplan
 - Right-click a piece: **Voie parallèle** (uses the matching catalogue piece when there is one),
   **Redresser**, **Retourner (miroir)** (left and right turnouts are swapped), and
   **La voie passe…** au sol / en tunnel / sur un pont.
+- **Créer une pièce…** (catalogue panel or Fichier menu): design your own straight, curve, turnout
+  (left, right, Y, three-way, curved), crossing, double slip or buffer stop from a few sizes, with a
+  live preview. Parts are kept in the **Mes pièces** catalogue, an XTrackCAD `.xtp` file in the
+  railplan data directory (`RAILPLAN_DATA`, else e.g. `~/Library/Application Support/railplan` or
+  `~/.local/share/railplan`); right-click one of them to edit or delete it.
 - **Fichier → Commander les pièces…**: search links per article and a ready-made request for an AI
   assistant to compare shops and fill a basket (it stops before payment).
 - `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,

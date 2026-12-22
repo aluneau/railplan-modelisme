@@ -61,6 +61,12 @@ impl Library {
                 lib.add_path(&p);
             }
         }
+        // the user's own parts ("Mes pièces", made in the app); tests leave it out
+        if !cfg!(test)
+            && let Some(p) = catalog::custom::user_catalog_path()
+        {
+            lib.add_path(&p);
+        }
         lib.entries.sort_by_key(|a| a.title.to_lowercase());
         lib
     }

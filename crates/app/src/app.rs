@@ -154,6 +154,9 @@ pub struct RailApp {
     calib: Option<(Vec2, Option<Vec2>)>,
     calib_cm: f64,
     focus_text: bool,
+
+    /// "Créer une pièce" window.
+    designer: part_designer::PartDesigner,
 }
 
 impl RailApp {
@@ -225,6 +228,7 @@ impl RailApp {
             calib: None,
             calib_cm: 100.0,
             focus_text: false,
+            designer: part_designer::PartDesigner::new(),
         };
         if app.lib.entries.is_empty() {
             app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
@@ -262,6 +266,7 @@ impl RailApp {
                 "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
                 "help" => self.show_help = true,
                 "trains" => self.demo_trains(),
+                "designer" => self.open_part_designer(None),
                 "shaping" => {
                     use model::Structure;
                     let ids: Vec<PartId> = self.layout.parts.iter().map(|p| p.id).collect();
@@ -887,6 +892,10 @@ impl RailApp {
                     }
                 });
                 ui.separator();
+                if item(ui, "Créer une pièce…", "") {
+                    self.open_part_designer(None);
+                    ui.close();
+                }
                 if item(ui, "Commander les pièces…", "") {
                     self.show_order = true;
                     ui.close();
@@ -1059,9 +1068,18 @@ impl RailApp {
             self.kind_filter = None;
             self.settings.catalog = self.lib.entries.get(i).map(|e| e.title.clone());
         }
-        if ui.small_button("Ouvrir un catalogue .xtp…").clicked() {
-            self.open_catalog_file();
-        }
+        ui.horizontal(|ui| {
+            if ui.small_button("Ouvrir un catalogue .xtp…").clicked() {
+                self.open_catalog_file();
+            }
+            if ui
+                .small_button("＋ Créer une pièce…")
+                .on_hover_text("Dessiner une pièce sur mesure : droite, courbe, aiguillage, croisement…")
+                .clicked()
+            {
+                self.open_part_designer(None);
+            }
+        });
         ui.add_space(6.0);
         ui.add(
             egui::TextEdit::singleline(&mut self.search)
@@ -1146,8 +1164,13 @@ impl RailApp {
             })
             .collect();
 
+        let own = self.showing_own_parts();
+        if own {
+            ui.label(RichText::new("Clic droit sur une pièce : modifier ou supprimer").small().color(pal.text_weak));
+        }
         let mut hovered = None;
         let mut clicked = None;
+        let mut edit_own: Option<(String, bool)> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if visible.is_empty() {
                 ui.add_space(20.0);
@@ -1168,12 +1191,27 @@ impl RailApp {
                     if r.clicked() {
                         clicked = Some((*p).clone());
                     }
+                    if own {
+                        r.context_menu(|ui| {
+                            if ui.button("Modifier…").clicked() {
+                                edit_own = Some((p.id.clone(), false));
+                            }
+                            if ui.button("Supprimer de Mes pièces").clicked() {
+                                edit_own = Some((p.id.clone(), true));
+                            }
+                        });
+                    }
                 }
             }
         });
         self.hovered_card = hovered;
         if let Some(p) = clicked {
             self.place_part(p);
+        }
+        match edit_own {
+            Some((id, false)) => self.open_part_designer(Some(&id)),
+            Some((id, true)) => self.delete_own_part(&id),
+            None => {}
         }
     }
 
@@ -1947,6 +1985,7 @@ impl eframe::App for RailApp {
 
         self.help_window(&ctx);
         self.order_window(&ctx);
+        self.part_designer_window(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1958,6 +1997,7 @@ mod decor_mode;
 mod flex_tool;
 mod operate;
 mod order;
+mod part_designer;
 mod relief;
 mod shaping_tools;
 #[cfg(test)]

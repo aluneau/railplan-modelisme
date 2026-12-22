@@ -10,8 +10,8 @@
 //! `x y angle` (the local frame is rotated clockwise by `angle`).
 
 use crate::{EndRef, Layout, PartId};
-use catalog::{MM_PER_INCH, PartDef};
-use geom::{Segment, Vec2};
+use catalog::PartDef;
+use catalog::xtp_write::{inch, point, quoted, reversed_segments, segment_line, xtc_angle};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -21,76 +21,15 @@ const VERSION: &str = "VERSION 12 5.2.0";
 /// Trailing endpoint fields of XTrackCAD 5.2 (elevation options, offsets…), all neutral.
 const END_TAIL: &str = "0 0.0 0.0 0.0 0.0 0 0 0 0.000000";
 
-/// Radians counter-clockwise from +x → XTrackCAD degrees clockwise from north, in [0, 360).
-fn xtc_angle(rad: f64) -> f64 {
-    let a = (90.0 - rad.to_degrees()).rem_euclid(360.0);
-    // rem_euclid may round up to exactly 360.0
-    if a >= 360.0 { 0.0 } else { a }
-}
-
 /// Record rotation: degrees clockwise, in [0, 360), of a transform's counter-clockwise heading.
 fn rotation(heading: f64) -> f64 {
     let a = (-heading.to_degrees()).rem_euclid(360.0);
     if a >= 360.0 { 0.0 } else { a }
 }
 
-/// A string as an XTrackCAD quoted token: `"` is escaped by doubling it.
-fn quoted(s: &str) -> String {
-    format!("\"{}\"", s.replace('"', "\"\""))
-}
-
 /// The record title, `manufacturer<TAB>description<TAB>part number`, as the importer splits it.
 fn title(def: &PartDef) -> String {
     quoted(&format!("{}\t{}\t{}", def.system, def.description, def.article))
-}
-
-/// Inches, with the precision XTrackCAD writes.
-fn inch(v: f64) -> String {
-    format!("{:.6}", v / MM_PER_INCH)
-}
-
-fn point(p: Vec2) -> String {
-    format!("{} {}", inch(p.x), inch(p.y))
-}
-
-/// For each segment, whether it is travelled backwards (end to start) along the
-/// routes using it. XTrackCAD follows a route from one segment to the next by
-/// their end points, so each segment is written in its direction of travel: the
-/// first route through a segment decides.
-fn reversed_segments(def: &PartDef) -> Vec<bool> {
-    let mut reversed: Vec<Option<bool>> = vec![None; def.segments.len()];
-    let nearest_end = |p: Vec2| def.ends.iter().map(|e| e.pos.distance(p)).fold(f64::INFINITY, f64::min);
-    for route in &def.routes {
-        let mut at: Option<Vec2> = None;
-        for (i, seg) in route.segments.iter().filter_map(|&i| def.segments.get(i).map(|s| (i, s))) {
-            let (p, q) = (seg.start_point(), seg.end_point());
-            let back = match at {
-                Some(a) => a.distance(q) < a.distance(p),
-                None => nearest_end(q) < nearest_end(p),
-            };
-            let back = *reversed[i].get_or_insert(back);
-            at = Some(if back { p } else { q });
-        }
-    }
-    reversed.into_iter().map(|r| r.unwrap_or(false)).collect()
-}
-
-/// One segment line, in the part's local frame.
-fn segment_line(seg: &Segment, reversed: bool) -> String {
-    match *seg {
-        Segment::Line { a, b } => {
-            let (p, q) = if reversed { (b, a) } else { (a, b) };
-            format!("S 0 0.000000 {} {}", point(p), point(q))
-        }
-        // C color width radius cx cy a0 a1: the arc spans a0 → a0 + a1 clockwise from north,
-        // i.e. it starts (counter-clockwise) at a0 + a1. A negative radius means it is
-        // travelled counter-clockwise, which is our own direction.
-        Segment::Arc { center, radius, start, sweep } => {
-            let a0 = xtc_angle(start + sweep);
-            let r = if reversed { radius } else { -radius };
-            format!("C 0 0.000000 {} {} {:.6} {:.6}", inch(r), point(center), a0, sweep.to_degrees())
-        }
-    }
 }
 
 /// The most common scale among the parts (`HO` for an empty layout).
@@ -172,7 +111,7 @@ mod tests {
     use crate::templates::{Template, build};
     use crate::xtc::import_xtc;
     use catalog::Catalog;
-    use geom::angle_diff;
+    use geom::{Segment, Vec2, angle_diff};
     use std::path::PathBuf;
     use std::sync::Arc;
 

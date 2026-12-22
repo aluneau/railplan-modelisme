@@ -569,6 +569,7 @@ dependencies = [
  "encoding_rs",
  "geom",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -41,6 +41,12 @@ pub fn params_dir() -> Option<PathBuf> {
     candidates.into_iter().find(|d| d.is_dir())
 }
 
+/// The user's own parts catalogue ("Mes pièces"), in the railplan data directory.
+/// Tests never touch the real one.
+pub fn user_parts_path() -> Option<PathBuf> {
+    if cfg!(test) { None } else { catalog::custom::user_catalog_path() }
+}
+
 impl Library {
     pub fn scan() -> Library {
         let mut lib = Library::default();
@@ -57,8 +63,29 @@ impl Library {
                 lib.add_path(&p);
             }
         }
+        if let Some(p) = user_parts_path() {
+            lib.add_path(&p);
+        }
         lib.entries.sort_by_key(|a| a.title.to_lowercase());
         lib
+    }
+
+    /// Read a file again after it changed on disk (the user's own parts).
+    /// Returns its new index, or `None` when it holds no part any more (it is then
+    /// removed from the list, and indices after it shift down by one).
+    pub fn refresh_path(&mut self, path: &Path) -> Option<usize> {
+        let Some(i) = self.entries.iter().position(|e| e.path == path) else { return self.add_path(path) };
+        match catalog::peek(path) {
+            Some((title, scales, count)) => {
+                let e = &mut self.entries[i];
+                (e.title, e.scales, e.count, e.loaded) = (title, scales, count, None);
+                Some(i)
+            }
+            None => {
+                self.entries.remove(i);
+                None
+            }
+        }
     }
 
     /// Add a file (if it contains track); returns its index.
