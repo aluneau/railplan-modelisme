@@ -3,7 +3,7 @@
 
 use crate::library::describe_fr;
 use geom::{Segment, Vec2};
-use model::decor::{Shape, dimension_text};
+use model::decor::{EDGE_WIDTH, Shape, Typeface, dimension_text};
 use model::{Analysis, Layout};
 use std::fmt::Write;
 
@@ -86,8 +86,27 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
                 esc(text)
             );
         };
-        match &d.shape {
-            Shape::Text { at, text, size, angle } => note(*at, *size, *angle, text),
+        let shape = &*d.drawn();
+        let dashes = |width: f64| {
+            let p: Vec<String> = d.style.dash.pattern(width).iter().map(|x| format!("{x:.1}")).collect();
+            if p.is_empty() { String::new() } else { format!(r#" stroke-dasharray="{}""#, p.join(" ")) }
+        };
+        match shape {
+            Shape::Text { at, text, size, angle } => {
+                let (x, y) = p(*at);
+                let family = match d.style.font {
+                    Typeface::Sans => "",
+                    Typeface::Serif => r#" font-family="Georgia, 'Times New Roman', serif""#,
+                    Typeface::Mono => r#" font-family="Menlo, 'Courier New', monospace""#,
+                };
+                let weight = if d.style.bold { r#" font-weight="bold""# } else { "" };
+                let _ = writeln!(
+                    notes,
+                    r#"<text transform="translate({x:.1} {y:.1}) rotate({:.1})" font-size="{size:.1}"{family}{weight}>{}</text>"#,
+                    -angle.to_degrees(),
+                    esc(text)
+                );
+            }
             Shape::Dimension { a, b } => {
                 let along = (*b - *a).normalized();
                 let mut angle = along.y.atan2(along.x);
@@ -107,24 +126,35 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
                 let [r, g, b, a] = color.0;
                 let _ = writeln!(
                     s,
-                    r##"<polyline points="{}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-opacity="{:.2}" stroke-width="{width:.1}" stroke-linejoin="round"/>"##,
+                    r##"<polyline points="{}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-opacity="{:.2}" stroke-width="{width:.1}" stroke-linejoin="round"{}/>"##,
                     poly(pts),
-                    f64::from(a) / 255.0
+                    f64::from(a) / 255.0,
+                    dashes(*width)
                 );
             }
             Shape::Rect { preset, label, .. }
             | Shape::Polygon { preset, label, .. }
             | Shape::Circle { preset, label, .. } => {
                 let [r, g, b, a] = preset.fill().0;
-                let look = format!(
-                    r##"fill="#{r:02x}{g:02x}{b:02x}" fill-opacity="{:.2}" stroke="#555555" stroke-width="0.8""##,
-                    f64::from(a) / 255.0
-                );
-                let _ = if let Shape::Circle { center, radius, .. } = &d.shape {
+                let ink = d.edge_color();
+                let look = if d.style.outline {
+                    let [r, g, b] = ink;
+                    format!(
+                        r##"fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{EDGE_WIDTH:.1}"{}"##,
+                        dashes(EDGE_WIDTH)
+                    )
+                } else {
+                    format!(
+                        r##"fill="#{r:02x}{g:02x}{b:02x}" fill-opacity="{:.2}" stroke="#555555" stroke-width="0.8"{}"##,
+                        f64::from(a) / 255.0,
+                        dashes(0.8)
+                    )
+                };
+                let _ = if let Shape::Circle { center, radius, .. } = shape {
                     let (cx, cy) = p(*center);
                     writeln!(s, r#"<circle cx="{cx:.1}" cy="{cy:.1}" r="{radius:.1}" {look}/>"#)
                 } else {
-                    writeln!(s, r#"<polygon points="{}" {look}/>"#, poly(&d.shape.outline()))
+                    writeln!(s, r#"<polygon points="{}" {look}/>"#, poly(&shape.outline()))
                 };
                 if !label.is_empty() {
                     note(d.shape.bounds().center(), 12.0, 0.0, label);

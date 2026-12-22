@@ -384,7 +384,7 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     let mut blocks: Vec<(String, Vec<u32>)> = Vec::new();
     let mut motors: Vec<(u32, String, String)> = Vec::new();
     let mut sensors: Vec<(Vec2, String)> = Vec::new();
-    let mut drawn: Vec<(Shape, usize)> = Vec::new();
+    let mut drawn: Vec<(Shape, usize, crate::decor::Style)> = Vec::new();
     let mut layers: BTreeMap<usize, Layer> = BTreeMap::new();
     let mut version = 12;
     // fixed heights: the part, the place of the end, the height
@@ -478,11 +478,11 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                 let d = crate::xtc_draw::read_draw(&header, &body);
                 edges.extend(d.edges);
                 let layer = layer_of(&header);
-                drawn.extend(d.shapes.into_iter().map(|s| (s, layer)));
+                drawn.extend(d.shapes.into_iter().map(|s| (s, layer, d.style)));
             }
             "STRUCTURE" => {
                 if let Some(s) = building(&header, &body) {
-                    drawn.push((s, layer_of(&header)));
+                    drawn.push((s, layer_of(&header), Default::default()));
                     imp.report.buildings += 1;
                 }
             }
@@ -491,7 +491,7 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                 let z = ["Z", "0", &header[6], &header[7], &header[8], "0", &header[10], &header[9]];
                 let d = crate::xtc_draw::read_draw(&[], &[z.map(str::to_owned).to_vec()]);
                 let layer = layer_of(&header);
-                drawn.extend(d.shapes.into_iter().map(|s| (s, layer)));
+                drawn.extend(d.shapes.into_iter().map(|s| (s, layer, d.style)));
             }
             // LAYERS index visible frozen onMap colour … "name"
             "LAYERS" if header.len() > 5 => {
@@ -512,8 +512,8 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     }
 
     let mut layout = imp.layout;
-    for (shape, layer) in drawn {
-        layout.add_decor(shape, layer);
+    for (shape, layer, style) in drawn {
+        layout.add_styled(shape, layer, style);
     }
     let mut marked: Vec<Vec2> = Vec::new();
     for (id, at, height) in heights {

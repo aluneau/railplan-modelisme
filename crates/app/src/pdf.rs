@@ -72,10 +72,14 @@ impl Page {
         let _ = writeln!(self.ops, "BT /{font} {size:.2} Tf {x:.2} {y:.2} Td ({}) Tj ET", pdf_string(s));
     }
     /// Text centred on a point, turned by `angle` radians.
-    fn text_turned(&mut self, at: Vec2, size: f64, angle: f64, bold: bool, s: &str) {
-        let p = at + Vec2::new(-text_width(s, size) / 2.0, -size * 0.35).rotate(angle);
+    fn text_turned(&mut self, at: Vec2, size: f64, angle: f64, font: &str, s: &str) {
+        let width = if font.starts_with("F5") || font.starts_with("F6") {
+            0.6 * size * s.chars().count() as f64
+        } else {
+            text_width(s, size)
+        };
+        let p = at + Vec2::new(-width / 2.0, -size * 0.35).rotate(angle);
         let (sin, cos) = angle.sin_cos();
-        let font = if bold { "F2" } else { "F1" };
         let _ = writeln!(
             self.ops,
             "BT /{font} {size:.2} Tf {cos:.4} {sin:.4} {:.4} {cos:.4} {:.2} {:.2} Tm ({}) Tj ET",
@@ -84,6 +88,19 @@ impl Page {
             p.y,
             pdf_string(s)
         );
+    }
+}
+
+/// The font of a label: Helvetica, Times or Courier, all built into every PDF reader.
+fn font(s: &model::decor::Style) -> &'static str {
+    use model::decor::Typeface;
+    match (s.font, s.bold) {
+        (Typeface::Sans, false) => "F1",
+        (Typeface::Sans, true) => "F2",
+        (Typeface::Serif, false) => "F3",
+        (Typeface::Serif, true) => "F4",
+        (Typeface::Mono, false) => "F5",
+        (Typeface::Mono, true) => "F6",
     }
 }
 
@@ -116,17 +133,19 @@ fn write_pdf(pages: &[Page], title: &str) -> Vec<u8> {
     let mut objs: Vec<String> = Vec::new();
     // 1 catalog, 2 pages, 3 font, 4 bold font, 5 info, then (page, content) pairs
     let n = pages.len();
-    let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 6 + 2 * i)).collect();
+    let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 10 + 2 * i)).collect();
     objs.push("<< /Type /Catalog /Pages 2 0 R >>".into());
     objs.push(format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" ")));
-    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into());
-    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".into());
+    let fonts = ["Helvetica", "Helvetica-Bold", "Times-Roman", "Times-Bold", "Courier", "Courier-Bold"];
+    for f in fonts {
+        objs.push(format!("<< /Type /Font /Subtype /Type1 /BaseFont /{f} /Encoding /WinAnsiEncoding >>"));
+    }
     objs.push(format!("<< /Title ({}) /Producer (railplan) >>", pdf_string(title)));
     for (i, p) in pages.iter().enumerate() {
         let (w, h) = (p.size.0 * PT_PER_MM, p.size.1 * PT_PER_MM);
         objs.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {} 0 R >>",
-            7 + 2 * i
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R /F6 8 0 R >> >> /Contents {} 0 R >>",
+            11 + 2 * i
         ));
         objs.push(format!("<< /Length {} >>\nstream\n{}endstream", p.ops.len(), p.ops));
     }
@@ -141,7 +160,7 @@ fn write_pdf(pages: &[Page], title: &str) -> Vec<u8> {
     for off in offsets {
         let _ = writeln!(tail, "{off:010} 00000 n ");
     }
-    let _ = write!(tail, "trailer\n<< /Size {} /Root 1 0 R /Info 5 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1);
+    let _ = write!(tail, "trailer\n<< /Size {} /Root 1 0 R /Info 9 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1);
     out.extend_from_slice(tail.as_bytes());
     out
 }
@@ -272,21 +291,24 @@ fn draw_plan(
     // decor areas under the track, as light tints that also print well in black and white
     use model::decor::Shape;
     for d in layout.decor.iter().filter(|d| layout.layer_visible(d.layer)) {
-        let outline: Vec<Vec2> = match &d.shape {
-            Shape::Circle { center, radius, .. } => {
-                (0..48).map(|k| *center + Vec2::from_angle(k as f64 / 48.0 * std::f64::consts::TAU) * *radius).collect()
-            }
-            Shape::Line { pts, width, .. } => {
-                page.stroke_gray(0.45, (width * scale).max(0.2));
-                page.polyline(&pts.iter().map(|p| to_page(*p)).collect::<Vec<_>>());
-                continue;
-            }
-            s if s.is_area() => s.outline(),
+        let shape = d.drawn();
+        let (pts, width) = match &*shape {
+            Shape::Line { pts, width, .. } => (pts.clone(), *width),
+            s if s.is_area() => (d.edge(), model::decor::EDGE_WIDTH),
             _ => continue,
         };
-        page.fill_gray(0.9);
-        page.stroke_gray(0.45, 0.25);
-        page.polygon(&outline.into_iter().map(to_page).collect::<Vec<_>>());
+        if shape.is_area() && !d.style.outline {
+            page.fill_gray(0.9);
+            page.stroke_gray(if d.style.dash == model::decor::Dash::Solid { 0.45 } else { 0.9 }, 0.25);
+            page.polygon(&pts[..pts.len().saturating_sub(1)].iter().map(|p| to_page(*p)).collect::<Vec<_>>());
+            if d.style.dash == model::decor::Dash::Solid {
+                continue;
+            }
+        }
+        page.stroke_gray(0.45, (width * scale).max(0.2));
+        for l in d.style.dash.cut(&pts, width) {
+            page.polyline(&l.iter().map(|p| to_page(*p)).collect::<Vec<_>>());
+        }
     }
     let tol = 0.2 / scale.max(1e-3);
     let pts = |s: &Segment| -> Vec<Vec2> { s.points(tol).into_iter().map(to_page).collect() };
@@ -350,7 +372,7 @@ fn draw_plan(
                 Shape::Text { at, text, size, angle } => {
                     // the sheet may be laid sideways
                     let ahead = to_page(*at + Vec2::from_angle(*angle)) - to_page(*at);
-                    page.text_turned(to_page(*at), size * scale, ahead.y.atan2(ahead.x), true, text);
+                    page.text_turned(to_page(*at), size * scale, ahead.y.atan2(ahead.x), font(&d.style), text);
                 }
                 Shape::Dimension { a, b } => {
                     let (pa, pb) = (to_page(*a), to_page(*b));
@@ -378,7 +400,7 @@ fn draw_plan(
                 }
                 let gauge = 16.5;
                 let p = to_page(e.pos[k] + Vec2::new(gauge * 1.6, gauge * 1.6));
-                let text = format!("h {:.1} cm", e.height[k] / 10.0).replace('.', ",");
+                let text = format!("h {}", model::units::len(e.height[k]));
                 page.text(p.x, p.y, 2.6, 0.0, e.fixed[k], &text);
             }
         }

@@ -2,6 +2,7 @@
 
 use crate::camera::Camera;
 use crate::fonts::bold;
+use crate::library::Named as _;
 use crate::library::{Library, describe_fr};
 use crate::render::{self, PartLook};
 use crate::theme::{self, Palette};
@@ -28,9 +29,21 @@ const ROTATE_STEP: f64 = std::f64::consts::PI / 12.0; // 15°
 /// What a drag does in Décor mode.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum DecorDrag {
-    Create { start: Vec2 },
-    Move { moved: bool, last: Vec2 },
-    Background { moved: bool, last: Vec2 },
+    Create {
+        start: Vec2,
+    },
+    Move {
+        moved: bool,
+        grab: Vec2,
+    },
+    /// A point of the chosen item.
+    Handle {
+        index: usize,
+    },
+    Background {
+        moved: bool,
+        last: Vec2,
+    },
     Pan,
 }
 
@@ -69,6 +82,25 @@ struct Settings {
     /// Unit prices typed by the user, by article.
     #[serde(default)]
     prices: std::collections::BTreeMap<String, f64>,
+
+    #[serde(default)]
+    units: model::units::Units,
+    #[serde(default)]
+    grid: Grid,
+}
+
+/// The grid that holds what is moved and drawn.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Grid {
+    on: bool,
+    /// Millimetres between two lines.
+    step: f64,
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        Grid { on: false, step: 50.0 }
+    }
 }
 
 /// The joint the last placed part hangs from, so Tab can flip it.
@@ -80,9 +112,16 @@ struct LastAttach {
 }
 
 enum Drag {
-    Move { moved: bool, snap: Option<Pose> },
+    /// `grab`: from the first end of what is moved to the pointer.
+    Move {
+        moved: bool,
+        snap: Option<Pose>,
+        grab: Vec2,
+    },
     Pan,
-    Box { start: Pos2 },
+    Box {
+        start: Pos2,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -153,6 +192,8 @@ pub struct RailApp {
     /// Background image that could not be read.
     bg_missing: Option<String>,
     show_help: bool,
+    /// Window title last asked for.
+    title: String,
     pointer_world: Option<Vec2>,
 
     // operating mode
@@ -199,9 +240,12 @@ pub struct RailApp {
     decor_sel: Option<model::decor::DecorId>,
     decor_pts: Vec<Vec2>,
     decor_drag: Option<DecorDrag>,
+    decor_style: model::decor::Style,
+    /// Point of the chosen item that was clicked.
+    decor_point: Option<usize>,
     bg_tex: Option<(String, egui::TextureHandle, [usize; 2])>,
     calib: Option<(Vec2, Option<Vec2>)>,
-    calib_cm: f64,
+    calib_mm: f64,
     focus_text: bool,
 
     /// "Créer une pièce" window.
@@ -265,6 +309,7 @@ impl RailApp {
             removed_train: None,
             bg_missing: None,
             show_help: false,
+            title: String::new(),
             pointer_world: None,
             mode: Mode::Build,
             tool: Tool::Drive,
@@ -299,9 +344,11 @@ impl RailApp {
             decor_sel: None,
             decor_pts: Vec::new(),
             decor_drag: None,
+            decor_style: Default::default(),
+            decor_point: None,
             bg_tex: None,
             calib: None,
-            calib_cm: 100.0,
+            calib_mm: 1000.0,
             focus_text: false,
             designer: part_designer::PartDesigner::new(),
 
@@ -962,6 +1009,7 @@ impl RailApp {
     fn window_open(&self) -> bool {
         self.show_help
             || self.edit_ui.notes
+            || self.edit_ui.prefs
             || self.show_order
             || self.designer.open
             || self.stock.open
@@ -976,6 +1024,7 @@ impl RailApp {
             &mut self.designer.open,
             &mut self.show_order,
             &mut self.edit_ui.notes,
+            &mut self.edit_ui.prefs,
             &mut self.show_help,
         ];
         if let Some(w) = open.into_iter().find(|w| **w) {
@@ -1152,6 +1201,10 @@ impl RailApp {
                     ui.close();
                 }
                 ui.separator();
+                if item(ui, "Préférences…", "⌘,") {
+                    self.edit_ui.prefs = true;
+                    ui.close();
+                }
                 if item(ui, "Notes du projet…", "") {
                     self.edit_ui.notes = true;
                     ui.close();
@@ -1289,6 +1342,19 @@ impl RailApp {
                                     self.toggle_3d();
                                 }
                             }
+                            if !on {
+                                let step = model::units::len(self.settings.grid.step);
+                                let tip = format!("Aimanter à une grille de {step} · clic droit : la régler");
+                                let r = ui
+                                    .add(egui::Button::selectable(self.settings.grid.on, "Grille"))
+                                    .on_hover_text(tip);
+                                if r.clicked() {
+                                    self.settings.grid.on ^= true;
+                                }
+                                if r.secondary_clicked() {
+                                    self.edit_ui.prefs = true;
+                                }
+                            }
                             ui.separator();
                             let cab = on && self.view3d.in_cab();
                             let b = egui::Button::new(RichText::new("−").size(15.0));
@@ -1348,7 +1414,7 @@ impl RailApp {
                 }
                 if let Some(p) = self.pointer_world.filter(|_| flat) {
                     ui.label(
-                        RichText::new(crate::library::frenchify(&format!("x {:.1} cm   y {:.1} cm", p.x / 10.0, p.y / 10.0)))
+                        RichText::new(format!("x {}   y {}", model::units::len(p.x), model::units::len(p.y)))
                             .small()
                             .monospace()
                             .color(pal.text_weak),
@@ -1375,7 +1441,7 @@ impl RailApp {
             .selected_text(current)
             .width(ui.available_width())
             .height(420.0)
-            .show_ui(ui, |ui| {
+            .show_named(ui, "Catalogue", |ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.cat_query).hint_text("Filtrer les marques…"));
                 let q = self.cat_query.to_lowercase();
                 for (i, e) in self.lib.entries.iter().enumerate() {
@@ -1699,9 +1765,9 @@ impl RailApp {
                         let d = self.layout.def_of(p);
                         ui.label(bold(format!("{}  {}", d.article, describe_fr(&d.description))));
                         ui.label(RichText::new(&d.system).small().color(pal.text_weak));
-                        let mut info = format!("Longueur {} mm", crate::library::fr(d.length(), 1));
+                        let mut info = format!("Longueur {}", model::units::small(d.length()));
                         if let Some(r) = d.min_radius() {
-                            info += &format!(" · rayon {} mm", crate::library::fr(r, 1));
+                            info += &format!(" · rayon {}", model::units::small(r));
                         }
                         ui.label(RichText::new(info).small().color(pal.text_weak));
                     }
@@ -1830,22 +1896,30 @@ impl RailApp {
                 if !self.selection.contains(&id) {
                     self.selection = self.layout.with_groups(&[id]);
                 }
-                Drag::Move { moved: false, snap: None }
+                let first = self.selection.first().and_then(|id| self.layout.world_end(*id, 0)).map(|e| e.pos);
+                let at = press.map(|p| self.cam.to_world(p)).unwrap_or_default();
+                Drag::Move { moved: false, snap: None, grab: at - first.unwrap_or(at) }
             } else {
                 Drag::Pan
             });
         }
         if resp.dragged() {
             let delta = resp.drag_delta();
+            let now = ctx.input(|i| i.pointer.latest_pos()).map(|p| self.cam.to_world(p));
+            let place = now.map(|w| match self.drag {
+                Some(Drag::Move { grab, .. }) => self.grid_point(w - grab),
+                _ => w,
+            });
             match &mut self.drag {
                 Some(Drag::Pan) => self.cam.pan(delta),
-                Some(Drag::Move { moved, snap }) => {
+                Some(Drag::Move { moved, snap, .. }) => {
                     if !*moved {
                         self.history.record(&self.layout);
                         *moved = true;
                     }
-                    let d = Vec2::new(delta.x as f64 / self.cam.scale, -delta.y as f64 / self.cam.scale);
                     let sel = self.selection.clone();
+                    let first = sel.first().and_then(|id| self.layout.world_end(*id, 0)).map(|e| e.pos);
+                    let d = place.zip(first).map_or(Vec2::ZERO, |(p, f)| p - f);
                     self.layout.translate(&sel, d);
                     *snap = self.layout.find_snap(&sel, SNAP_PX / self.cam.scale, SNAP_ANGLE);
                     self.rev += 1;
@@ -1856,7 +1930,7 @@ impl RailApp {
         }
         if resp.drag_stopped() {
             match self.drag.take() {
-                Some(Drag::Move { moved: true, snap: Some(m) }) => {
+                Some(Drag::Move { moved: true, snap: Some(m), .. }) => {
                     let sel = self.selection.clone();
                     self.layout.transform_group(&sel, m);
                     self.rev += 1;
@@ -2090,6 +2164,27 @@ impl RailApp {
                     );
                 }
             }
+        }
+        // the grid that holds things, when it is on and wide enough to be seen
+        let s = self.settings.grid.step.max(1.0);
+        if self.settings.grid.on && !self.view3d.on && cam.len(s) >= 5.0 {
+            self.draw_table(painter);
+            let line = Stroke::new(1.0, pal.accent.gamma_multiply(0.16));
+            for i in (vis.min.x / s).floor() as i64..=(vis.max.x / s).ceil() as i64 {
+                let x = i as f64 * s;
+                painter.line_segment(
+                    [cam.to_screen(Vec2::new(x, vis.min.y)), cam.to_screen(Vec2::new(x, vis.max.y))],
+                    line,
+                );
+            }
+            for j in (vis.min.y / s).floor() as i64..=(vis.max.y / s).ceil() as i64 {
+                let y = j as f64 * s;
+                painter.line_segment(
+                    [cam.to_screen(Vec2::new(vis.min.x, y)), cam.to_screen(Vec2::new(vis.max.x, y))],
+                    line,
+                );
+            }
+            return;
         }
         self.draw_table(painter);
     }
@@ -2360,6 +2455,10 @@ impl eframe::App for RailApp {
         }
         self.shortcuts(&ctx);
         self.film_step(&ctx);
+        model::units::set(self.settings.units);
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Comma)) {
+            self.edit_ui.prefs ^= true;
+        }
         let pal = self.pal;
 
         let title = format!(
@@ -2370,7 +2469,11 @@ impl eframe::App for RailApp {
                 .and_then(|p| p.file_name())
                 .map_or("Sans titre".into(), |n| n.to_string_lossy().into_owned())
         );
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        // a command wakes the window up: sent every time, it would redraw for ever
+        if title != self.title {
+            self.title.clone_from(&title);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
 
         egui::Panel::top("top")
             .frame(
@@ -2467,6 +2570,7 @@ impl eframe::App for RailApp {
         self.sheets_window(&ctx);
         self.leave_window(&ctx);
         self.notes_window(&ctx);
+        self.prefs_window(&ctx);
         if picture {
             self.picture_step(&ctx, self.cam.viewport);
         } else {

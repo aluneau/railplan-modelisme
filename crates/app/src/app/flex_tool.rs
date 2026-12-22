@@ -25,9 +25,7 @@ impl FlexPlan {
     }
 }
 
-fn cm(mm: f64) -> String {
-    format!("{:.1} cm", mm / 10.0).replace('.', ",")
-}
+use model::units::len as cm;
 
 impl RailApp {
     pub(super) fn toggle_flex(&mut self) {

@@ -4,14 +4,14 @@
 use super::operate::Mode;
 use super::{RailApp, ToastKind};
 use crate::fonts::bold;
-use crate::library::fr;
+use crate::library::Named as _;
 use crate::render::PartLook;
 use egui::epaint::{Mesh, TextShape, Vertex};
 use egui::{
     Align2, Color32, FontId, Key, Pos2, Rect, RichText, Sense, Shape as EShape, Stroke, StrokeKind, Ui, Vec2 as UVec2,
 };
 use geom::Vec2;
-use model::decor::{Background, Preset, Rgba, Shape};
+use model::decor::{Background, Dash, Decor, Join, Preset, Rgba, Shape, Style, Typeface};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DecorTool {
@@ -23,11 +23,13 @@ pub enum DecorTool {
     Polygon,
     Circle,
     Line,
+    Curve,
+    Arc,
     Calibrate,
 }
 
 impl DecorTool {
-    pub const ALL: [(DecorTool, &'static str, &'static str, Key); 7] = [
+    pub const ALL: [(DecorTool, &'static str, &'static str, Key); 9] = [
         (DecorTool::Select, "Sélection", "Choisir, déplacer, supprimer (Échap)", Key::Escape),
         (DecorTool::Text, "Texte", "Cliquez pour poser un texte (T)", Key::T),
         (DecorTool::Dimension, "Cote", "Cliquez deux points pour afficher leur distance (K)", Key::K),
@@ -35,17 +37,23 @@ impl DecorTool {
         (DecorTool::Polygon, "Polygone", "Cliquez chaque sommet ; double-clic ou Entrée pour fermer (P)", Key::P),
         (DecorTool::Circle, "Cercle", "Glissez du centre vers le bord (O)", Key::O),
         (DecorTool::Line, "Trait", "Cliquez chaque point ; double-clic ou Entrée pour finir (L)", Key::L),
+        (DecorTool::Curve, "Courbe", "Une courbe douce par les points cliqués ; double-clic pour finir (C)", Key::C),
+        (DecorTool::Arc, "Arc", "Un arc de cercle : ses deux bouts, puis son milieu (A)", Key::A),
     ];
 
     fn hint(self) -> &'static str {
         match self {
-            DecorTool::Select => "Cliquez un élément pour le choisir · glissez pour le déplacer · ⌫ : supprimer",
+            DecorTool::Select => {
+                "Cliquez un élément pour le choisir · glissez pour le déplacer · tirez ses points pour le modifier · ⌫ : supprimer"
+            }
             DecorTool::Text => "Cliquez où poser le texte, puis tapez-le à droite",
             DecorTool::Dimension => "Cliquez le premier point, puis le second (les extrémités de voie aimantent)",
             DecorTool::Rect => "Glissez d'un coin à l'autre · ⇧ : carré",
             DecorTool::Polygon => "Cliquez chaque sommet · double-clic, Entrée ou clic sur le premier point : fermer",
             DecorTool::Circle => "Glissez du centre vers le bord",
             DecorTool::Line => "Cliquez chaque point · double-clic ou Entrée : terminer",
+            DecorTool::Curve => "Cliquez les points de la courbe · double-clic ou Entrée : terminer",
+            DecorTool::Arc => "Cliquez les deux bouts de l'arc, puis un point par où il passe",
             DecorTool::Calibrate => "Cliquez deux points de l'image dont vous connaissez la distance réelle",
         }
     }
@@ -55,9 +63,7 @@ pub fn color(c: Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(c.0[0], c.0[1], c.0[2], c.0[3])
 }
 
-fn cm(mm: f64) -> String {
-    format!("{} cm", fr(mm / 10.0, 1))
-}
+use model::units::len as cm;
 
 /// Triangles of a simple polygon (ear clipping), as index triples.
 pub fn triangulate(pts: &[Pos2]) -> Vec<[u32; 3]> {
@@ -108,6 +114,15 @@ pub fn triangulate(pts: &[Pos2]) -> Vec<[u32; 3]> {
     out
 }
 
+/// A line in dashes or not, `width` and its pattern in millimetres.
+fn dashed(painter: &egui::Painter, cam: &crate::camera::Camera, d: Dash, pts: &[Vec2], width: f64, stroke: Stroke) {
+    // dashes too small to be told apart are drawn as a plain line
+    let d = if d.pattern(width).iter().any(|l| l * cam.scale < 1.5) { Dash::Solid } else { d };
+    for l in d.cut(pts, width) {
+        painter.add(EShape::line(l.iter().map(|p| cam.to_screen(*p)).collect(), stroke));
+    }
+}
+
 fn fill_polygon(painter: &egui::Painter, pts: &[Pos2], fill: Color32, stroke: Stroke) {
     let mut mesh = Mesh::default();
     for p in pts {
@@ -135,7 +150,7 @@ impl RailApp {
             if !self.layout.layer_visible(d.layer) || !(d.shape.is_area() || matches!(d.shape, Shape::Line { .. })) {
                 continue;
             }
-            self.draw_shape(painter, &d.shape, dim);
+            self.draw_decor(painter, d, dim);
         }
     }
 
@@ -145,12 +160,26 @@ impl RailApp {
             if !self.layout.layer_visible(d.layer) || d.shape.is_area() || matches!(d.shape, Shape::Line { .. }) {
                 continue;
             }
-            self.draw_shape(painter, &d.shape, 1.0);
+            self.draw_decor(painter, d, 1.0);
         }
     }
 
+    /// A shape being drawn, as it will look.
     fn draw_shape(&self, painter: &egui::Painter, shape: &Shape, alpha: f32) {
+        let d = Decor { id: 0, layer: 0, shape: shape.clone(), style: self.decor_style };
+        self.draw_decor(painter, &d, alpha);
+    }
+
+    fn draw_decor(&self, painter: &egui::Painter, d: &Decor, alpha: f32) {
         let pal = self.pal;
+        let (drawn, style) = (d.drawn(), d.style);
+        let shape = &*drawn;
+        if shape.is_area() && (style.outline || style.dash != Dash::Solid) {
+            let [r, g, b] = d.edge_color();
+            let c = Color32::from_rgb(r, g, b).gamma_multiply(alpha);
+            let w = model::decor::EDGE_WIDTH;
+            dashed(painter, &self.cam, style.dash, &d.edge(), w, Stroke::new((w * self.cam.scale).max(1.2) as f32, c));
+        }
         let s = |p: Vec2| self.cam.to_screen(p);
         let px = |mm: f64| (mm * self.cam.scale) as f32;
         let label = |painter: &egui::Painter, at: Pos2, text: &str| {
@@ -165,11 +194,18 @@ impl RailApp {
                 );
             }
         };
+        let border = if style.dash == Dash::Solid && !style.outline { 90.0 } else { 0.0 };
         match shape {
+            Shape::Rect { label: l, .. } | Shape::Polygon { label: l, .. } | Shape::Circle { label: l, .. }
+                if style.outline =>
+            {
+                let at = s(shape.bounds().center());
+                painter.text(at, Align2::CENTER_CENTER, l, FontId::proportional(12.0), pal.text.gamma_multiply(alpha));
+            }
             Shape::Rect { preset, label: l, .. } | Shape::Polygon { preset, label: l, .. } => {
                 let pts: Vec<Pos2> = shape.outline().into_iter().map(s).collect();
                 let fill = color(preset.fill()).gamma_multiply(alpha);
-                fill_polygon(painter, &pts, fill, Stroke::new(1.2, Color32::from_black_alpha((90.0 * alpha) as u8)));
+                fill_polygon(painter, &pts, fill, Stroke::new(1.2, Color32::from_black_alpha((border * alpha) as u8)));
                 let c = self.cam.to_screen(shape.bounds().center());
                 let shown = if l.is_empty() && *preset == Preset::Building { "" } else { l.as_str() };
                 label(painter, c, shown);
@@ -180,20 +216,25 @@ impl RailApp {
                     s(*center),
                     px(*radius),
                     fill,
-                    Stroke::new(1.2, Color32::from_black_alpha((90.0 * alpha) as u8)),
+                    Stroke::new(1.2, Color32::from_black_alpha((border * alpha) as u8)),
                 );
                 label(painter, s(*center), l);
             }
             Shape::Line { pts, width, color: c } => {
-                let p: Vec<Pos2> = pts.iter().map(|p| s(*p)).collect();
-                painter.add(EShape::line(p, Stroke::new(px(*width).max(1.0), color(*c).gamma_multiply(alpha))));
+                let stroke = Stroke::new(px(*width).max(1.0), color(*c).gamma_multiply(alpha));
+                dashed(painter, &self.cam, style.dash, pts, *width, stroke);
             }
             Shape::Text { at, text, size, angle } => {
-                let font = FontId::proportional(px(*size).clamp(4.0, 400.0));
+                let font = FontId::new(px(*size).clamp(4.0, 400.0), crate::fonts::family(style.font));
                 let g = painter.layout_no_wrap(text.clone(), font, pal.text);
                 let half = g.size() / 2.0;
                 let rot = egui::emath::Rot2::from_angle(-*angle as f32);
                 let top_left = s(*at) - rot * half;
+                if style.bold {
+                    // these fonts have no bold of their own: drawn twice, a hair apart
+                    let step = rot * UVec2::new(px(*size) * 0.035, 0.0);
+                    painter.add(TextShape::new(top_left + step, g.clone(), pal.text).with_angle(-*angle as f32));
+                }
                 painter.add(TextShape::new(top_left, g, pal.text).with_angle(-*angle as f32));
             }
             Shape::Dimension { a, b } => {
@@ -309,9 +350,93 @@ impl RailApp {
             }
         });
 
+        self.style_section(ui);
         self.buildings_section(ui);
         self.layers_section(ui);
         self.background_section(ui);
+    }
+
+    /// Line style and fill, for what is drawn next and for the item chosen.
+    fn style_section(&mut self, ui: &mut Ui) {
+        let mut style = self.decor_style;
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("dash").selected_text(style.dash.label_fr()).width(110.0).show_named(
+                ui,
+                "Style de trait",
+                |ui| {
+                    for d in Dash::ALL {
+                        ui.selectable_value(&mut style.dash, d, d.label_fr());
+                    }
+                },
+            );
+            ui.checkbox(&mut style.outline, "Contour seul").on_hover_text("Zones sans remplissage");
+        });
+        if style != self.decor_style {
+            self.decor_style = style;
+            if let Some(id) = self.decor_sel {
+                self.edit(|l| {
+                    if let Some(d) = l.decor_mut(id) {
+                        (d.style.dash, d.style.outline) = (style.dash, style.outline);
+                    }
+                });
+            }
+        }
+    }
+
+    /// The part of the inspector about how the item is drawn.
+    fn style_rows(ui: &mut Ui, shape: &Shape, style: &mut Style) -> bool {
+        let before = *style;
+        if let Shape::Text { .. } = shape {
+            ui.label("Police");
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("font").selected_text(style.font.label_fr()).show_named(
+                    ui,
+                    "Police",
+                    |ui| {
+                        for f in Typeface::ALL {
+                            ui.selectable_value(&mut style.font, f, f.label_fr());
+                        }
+                    },
+                );
+                ui.checkbox(&mut style.bold, "Gras");
+            });
+            ui.end_row();
+        }
+        if !matches!(shape, Shape::Text { .. } | Shape::Dimension { .. }) {
+            ui.label("Trait");
+            egui::ComboBox::from_id_salt("item_dash").selected_text(style.dash.label_fr()).show_named(
+                ui,
+                "Trait",
+                |ui| {
+                    for d in Dash::ALL {
+                        ui.selectable_value(&mut style.dash, d, d.label_fr());
+                    }
+                },
+            );
+            ui.end_row();
+        }
+        if shape.is_area() {
+            ui.label("");
+            ui.checkbox(&mut style.outline, "Contour seul");
+            ui.end_row();
+        }
+        let points = match shape {
+            Shape::Line { pts, .. } => pts.len(),
+            Shape::Polygon { .. } => 4,
+            _ => 0,
+        };
+        if points >= 3 {
+            ui.label("Forme");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut style.join, Join::Straight, "Droite");
+                ui.selectable_value(&mut style.join, Join::Smooth, "Courbe");
+                if points == 3 {
+                    ui.selectable_value(&mut style.join, Join::Arc, "Arc").on_hover_text("Un arc de cercle");
+                }
+            });
+            ui.end_row();
+        }
+        before != *style
     }
 
     /// Ready-made buildings of the libraries, at their real size.
@@ -473,11 +598,9 @@ impl RailApp {
             ui.label(RichText::new("Opacité").small());
             changed |= ui.add(egui::Slider::new(&mut bg.opacity, 0.05..=1.0).show_value(false)).changed();
         });
-        let mut width_cm = bg.width / 10.0;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Largeur réelle").small());
-            if ui.add(crate::library::num(&mut width_cm).range(1.0..=5000.0).speed(0.5).suffix(" cm")).changed() {
-                bg.width = width_cm * 10.0;
+            if ui.add(crate::library::len_field(&mut bg.width, 10.0..=50_000.0)).changed() {
                 changed = true;
             }
         });
@@ -529,6 +652,7 @@ impl RailApp {
         };
         let mut shape = d.shape.clone();
         let mut layer = d.layer;
+        let mut style = d.style;
         ui.label(bold(shape.label_fr()));
         let focus = std::mem::take(&mut self.focus_text);
         let mut changed = false;
@@ -550,11 +674,7 @@ impl RailApp {
                     changed |= out.response.changed();
                     ui.end_row();
                     ui.label("Hauteur");
-                    let mut c = *size / 10.0;
-                    if ui.add(crate::library::num(&mut c).range(0.3..=50.0).speed(0.05).suffix(" cm")).changed() {
-                        *size = c * 10.0;
-                        changed = true;
-                    }
+                    changed |= ui.add(crate::library::len_field(size, 3.0..=500.0).speed(0.05)).changed();
                     ui.end_row();
                     ui.label("Angle");
                     let mut deg = angle.to_degrees();
@@ -570,11 +690,7 @@ impl RailApp {
                     ui.end_row();
                     for (name, v) in [("Largeur", w), ("Profondeur", h)] {
                         ui.label(name);
-                        let mut c = *v / 10.0;
-                        if ui.add(crate::library::num(&mut c).range(0.5..=2000.0).speed(0.2).suffix(" cm")).changed() {
-                            *v = c * 10.0;
-                            changed = true;
-                        }
+                        changed |= ui.add(crate::library::len_field(v, 5.0..=20_000.0)).changed();
                         ui.end_row();
                     }
                     ui.label("Angle");
@@ -590,9 +706,9 @@ impl RailApp {
                     changed |= ui.add(egui::TextEdit::singleline(label).desired_width(170.0)).changed();
                     ui.end_row();
                     ui.label("Diamètre");
-                    let mut c = *radius / 5.0;
-                    if ui.add(crate::library::num(&mut c).range(0.5..=2000.0).speed(0.2).suffix(" cm")).changed() {
-                        *radius = c * 5.0;
+                    let mut c = *radius * 2.0;
+                    if ui.add(crate::library::len_field(&mut c, 5.0..=20_000.0)).changed() {
+                        *radius = c / 2.0;
                         changed = true;
                     }
                     ui.end_row();
@@ -604,11 +720,7 @@ impl RailApp {
                 }
                 Shape::Line { width, .. } => {
                     ui.label("Épaisseur");
-                    let mut c = *width;
-                    if ui.add(crate::library::num(&mut c).range(0.5..=200.0).speed(0.2).suffix(" mm")).changed() {
-                        *width = c;
-                        changed = true;
-                    }
+                    changed |= ui.add(crate::library::small_field(width, 0.5..=200.0)).changed();
                     ui.end_row();
                 }
                 Shape::Dimension { a, b } => {
@@ -617,10 +729,11 @@ impl RailApp {
                     ui.end_row();
                 }
             }
+            changed |= Self::style_rows(ui, &shape, &mut style);
             ui.label("Calque");
             egui::ComboBox::from_id_salt("decor_layer")
                 .selected_text(self.layout.layers.get(layer).map_or("—".into(), |l| l.name.clone()))
-                .show_ui(ui, |ui| {
+                .show_named(ui, "Calque", |ui| {
                     for (i, l) in self.layout.layers.iter().enumerate() {
                         changed |= ui.selectable_value(&mut layer, i, &l.name).changed();
                     }
@@ -632,9 +745,11 @@ impl RailApp {
                 if let Some(d) = l.decor_mut(id) {
                     d.shape = shape;
                     d.layer = layer;
+                    d.style = style;
                 }
             });
         }
+        self.points_row(ui, id);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui.button("Dupliquer").on_hover_text(super::keys("⌘D")).clicked() {
@@ -654,12 +769,96 @@ impl RailApp {
         });
     }
 
+    /// What can be done with the points of the item.
+    fn points_row(&mut self, ui: &mut Ui, id: model::decor::DecorId) {
+        let Some(d) = self.layout.decor.iter().find(|d| d.id == id) else { return };
+        let weak = |t: &str| RichText::new(t.to_owned()).small().color(self.pal.text_weak);
+        match &d.shape {
+            Shape::Rect { preset, label, .. } => {
+                let poly = Shape::Polygon { pts: d.shape.outline(), preset: *preset, label: label.clone() };
+                let tip = "En faire un polygone, dont on peut déplacer et ajouter les sommets";
+                if ui.button("Modifier les sommets").on_hover_text(tip).clicked() {
+                    self.edit(|l| {
+                        if let Some(d) = l.decor_mut(id) {
+                            d.shape = poly;
+                        }
+                    });
+                }
+            }
+            Shape::Polygon { .. } | Shape::Line { .. } if d.style.join != Join::Arc => {
+                ui.label(weak(
+                    "Tirez un point pour le déplacer, un petit « + » pour en ajouter un. ⌫ retire le point cliqué.",
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    /// Take away the point that was clicked. False when there is none, or too few would be left.
+    fn remove_decor_point(&mut self) -> bool {
+        let (Some(id), Some(k)) = (self.decor_sel, self.decor_point.take()) else { return false };
+        let Some(mut shape) = self.layout.decor.iter().find(|d| d.id == id).map(|d| d.shape.clone()) else {
+            return false;
+        };
+        let ok = shape.remove_point(k);
+        if ok {
+            self.edit(|l| l.decor_mut(id).unwrap().shape = shape);
+        }
+        ok
+    }
+
+    /// The handle of the chosen item under a point of the screen: its number, and whether it is a new point.
+    fn decor_handle_at(&self, at: Pos2) -> Option<(usize, bool)> {
+        if self.decor_tool != DecorTool::Select {
+            return None;
+        }
+        let d = self.layout.decor.iter().find(|d| Some(d.id) == self.decor_sel)?;
+        if !self.layout.layer_usable(d.layer) {
+            return None;
+        }
+        let near = |p: Vec2| self.cam.to_screen(p).distance(at) < 9.0;
+        if let Some(i) = d.shape.handles().into_iter().position(near) {
+            return Some((i, false));
+        }
+        self.new_points(d).into_iter().find(|(_, p)| near(*p)).map(|(i, _)| (i, true))
+    }
+
+    /// Places where a point can be added, when there is room to show them.
+    fn new_points(&self, d: &Decor) -> Vec<(usize, Vec2)> {
+        let h = d.shape.handles();
+        let clear = |p: Vec2| h.iter().all(|q| self.cam.to_screen(*q).distance(self.cam.to_screen(p)) > 20.0);
+        if d.style.join == Join::Arc {
+            return Vec::new();
+        }
+        d.shape.middles().into_iter().filter(|(_, p)| clear(*p)).collect()
+    }
+
+    fn draw_handles(&self, painter: &egui::Painter) {
+        let Some(d) = self.layout.decor.iter().find(|d| Some(d.id) == self.decor_sel) else { return };
+        if self.decor_tool != DecorTool::Select || !self.layout.layer_usable(d.layer) {
+            return;
+        }
+        let pal = self.pal;
+        for (_, p) in self.new_points(d) {
+            let p = self.cam.to_screen(p);
+            painter.circle(p, 5.5, pal.card, Stroke::new(1.0, pal.accent.gamma_multiply(0.7)));
+            for v in [UVec2::new(3.0, 0.0), UVec2::new(0.0, 3.0)] {
+                painter.line_segment([p - v, p + v], Stroke::new(1.0, pal.accent));
+            }
+        }
+        for (i, p) in d.shape.handles().into_iter().enumerate() {
+            let on = self.decor_point == Some(i);
+            let fill = if on { pal.accent } else { pal.card };
+            painter.circle(self.cam.to_screen(p), 5.0, fill, Stroke::new(2.0, pal.accent));
+        }
+    }
+
     fn duplicate_decor(&mut self) {
         let Some(id) = self.decor_sel else { return };
         let Some(d) = self.layout.decor.iter().find(|d| d.id == id).cloned() else { return };
         let mut shape = d.shape;
         shape.translate(Vec2::new(30.0, -30.0));
-        let new = self.edit(|l| l.add_decor(shape, d.layer));
+        let new = self.edit(|l| l.add_styled(shape, d.layer, d.style));
         self.decor_sel = Some(new);
     }
 
@@ -682,6 +881,7 @@ impl RailApp {
             }
         }
         if (take(Key::Delete) || take(Key::Backspace))
+            && !self.remove_decor_point()
             && let Some(id) = self.decor_sel.take()
         {
             self.edit(|l| l.remove_decor(&[id]));
@@ -740,16 +940,33 @@ impl RailApp {
             DecorTool::Polygon if pts.len() >= 3 => {
                 Shape::Polygon { pts, preset: self.decor_preset, label: String::new() }
             }
-            DecorTool::Line if pts.len() >= 2 => Shape::Line { pts, width: 3.0, color: Rgba([0x55, 0x4B, 0x40, 0xFF]) },
+            DecorTool::Line | DecorTool::Curve | DecorTool::Arc if pts.len() >= 2 => {
+                Shape::Line { pts, width: 3.0, color: Rgba([0x55, 0x4B, 0x40, 0xFF]) }
+            }
             _ => return,
         };
-        let id = self.edit(|l| l.add_decor(shape, layer));
+        let join = match self.decor_tool {
+            DecorTool::Curve => Join::Smooth,
+            DecorTool::Arc => Join::Arc,
+            _ => Join::Straight,
+        };
+        let style = Style { join, ..self.decor_style };
+        let id = self.edit(|l| l.add_styled(shape, layer, style));
         self.decor_sel = Some(id);
+    }
+
+    /// The nearest crossing of the grid, when it holds what is drawn.
+    pub(super) fn grid_point(&self, w: Vec2) -> Vec2 {
+        if !self.settings.grid.on {
+            return w;
+        }
+        let s = self.settings.grid.step.max(1.0);
+        Vec2::new((w.x / s).round() * s, (w.y / s).round() * s)
     }
 
     /// Snap to track ends when close (screen distance).
     pub(super) fn snap_point(&self, w: Vec2) -> Vec2 {
-        let mut best = (10.0_f32, w);
+        let mut best = (10.0_f32, self.grid_point(w));
         for p in &self.layout.parts {
             for e in self.layout.world_ends(p) {
                 let d = self.cam.to_screen(e.pos).distance(self.cam.to_screen(w));
@@ -790,7 +1007,7 @@ impl RailApp {
         let alt = ctx.input(|i| i.modifiers.alt);
 
         // ---- clicks
-        if resp.double_clicked() && matches!(self.decor_tool, DecorTool::Polygon | DecorTool::Line) {
+        if resp.double_clicked() && matches!(self.decor_tool, DecorTool::Polygon | DecorTool::Line | DecorTool::Curve) {
             self.finish_points();
         } else if resp.clicked()
             && let Some(w) = world
@@ -800,7 +1017,12 @@ impl RailApp {
             let refused = draws && !self.layer_ready();
             match self.decor_tool {
                 _ if refused => self.decor_pts.clear(),
-                DecorTool::Select => self.decor_sel = hovered,
+                DecorTool::Select => {
+                    self.decor_point = hover.and_then(|p| self.decor_handle_at(p)).filter(|h| !h.1).map(|h| h.0);
+                    if self.decor_point.is_none() {
+                        self.decor_sel = hovered;
+                    }
+                }
                 DecorTool::Text => {
                     let size = (self.layout.table.size().x / 60.0).clamp(10.0, 60.0);
                     let id = self
@@ -820,14 +1042,20 @@ impl RailApp {
                         self.decor_pts.push(p);
                     }
                 }
-                DecorTool::Polygon | DecorTool::Line => {
+                DecorTool::Polygon | DecorTool::Line | DecorTool::Curve | DecorTool::Arc => {
                     let close_first = self.decor_tool == DecorTool::Polygon
                         && self.decor_pts.len() >= 3
                         && self.cam.to_screen(self.decor_pts[0]).distance(self.cam.to_screen(w)) < 10.0;
                     if close_first {
                         self.finish_points();
                     } else {
-                        self.decor_pts.push(w);
+                        let p = self.snap_point(w);
+                        self.decor_pts.push(p);
+                        if self.decor_tool == DecorTool::Arc && self.decor_pts.len() == 3 {
+                            // the bulge is clicked last, but lies between the two ends
+                            self.decor_pts.swap(1, 2);
+                            self.finish_points();
+                        }
                     }
                 }
                 DecorTool::Calibrate => {
@@ -846,15 +1074,27 @@ impl RailApp {
             let press = ctx.input(|i| i.pointer.press_origin()).map(|p| self.cam.to_world(p));
             if let Some(p) = press {
                 let on_item = self.layout.pick_decor(p, tol);
+                let handle = self.decor_handle_at(self.cam.to_screen(p));
                 let tool = self.decor_tool;
                 let area = matches!(tool, DecorTool::Rect | DecorTool::Circle);
                 self.decor_drag = Some(if area && self.layer_ready() {
-                    super::DecorDrag::Create { start: p }
+                    super::DecorDrag::Create { start: self.grid_point(p) }
                 } else if alt && self.layout.background.is_some() {
                     super::DecorDrag::Background { moved: false, last: p }
+                } else if let Some((index, new)) = handle {
+                    self.history.record(&self.layout);
+                    if new && let Some(d) = self.decor_sel.and_then(|id| self.layout.decor_mut(id)) {
+                        d.shape.insert_point(index, p);
+                    }
+                    self.decor_point = Some(index);
+                    super::DecorDrag::Handle { index }
                 } else if tool == DecorTool::Select && on_item.is_some() {
+                    if self.decor_sel != on_item {
+                        self.decor_point = None;
+                    }
                     self.decor_sel = on_item;
-                    super::DecorDrag::Move { moved: false, last: p }
+                    let corner = on_item.and_then(|id| self.layout.decor_mut(id)).map_or(p, |d| d.shape.bounds().min);
+                    super::DecorDrag::Move { moved: false, grab: p - corner }
                 } else {
                     super::DecorDrag::Pan
                 });
@@ -869,17 +1109,29 @@ impl RailApp {
                 *last = now;
                 d
             };
+            let place = world.map(|w| match self.decor_drag {
+                Some(super::DecorDrag::Move { grab, .. }) => self.grid_point(w - grab),
+                Some(super::DecorDrag::Handle { .. }) => self.snap_point(w),
+                _ => w,
+            });
             match &mut self.decor_drag {
+                Some(super::DecorDrag::Handle { index }) => {
+                    if let (Some(p), Some(d)) = (place, self.decor_sel.and_then(|id| self.layout.decor_mut(id))) {
+                        d.shape.move_handle(*index, p);
+                        self.rev += 1;
+                    }
+                }
                 Some(super::DecorDrag::Pan) => self.cam.pan(delta),
-                Some(super::DecorDrag::Move { moved, last }) => {
-                    let d = step(last);
+                Some(super::DecorDrag::Move { moved, .. }) => {
                     if !*moved {
                         self.history.record(&self.layout);
                         *moved = true;
                     }
                     if let Some(id) = self.decor_sel
                         && let Some(x) = self.layout.decor_mut(id)
+                        && let Some(p) = place
                     {
+                        let d = p - x.shape.bounds().min;
                         x.shape.translate(d);
                         self.rev += 1;
                     }
@@ -899,13 +1151,14 @@ impl RailApp {
             }
         }
         let creating = match self.decor_drag {
-            Some(super::DecorDrag::Create { start }) => world.map(|w| self.new_area(start, w, shift)),
+            Some(super::DecorDrag::Create { start }) => world.map(|w| self.new_area(start, self.grid_point(w), shift)),
             _ => None,
         };
         if resp.drag_stopped() {
             if let (Some(super::DecorDrag::Create { .. }), Some(Some(shape))) = (self.decor_drag, creating.clone()) {
                 let layer = self.layout.current_layer;
-                let id = self.edit(|l| l.add_decor(shape, layer));
+                let style = Style { join: Join::Straight, ..self.decor_style };
+                let id = self.edit(|l| l.add_styled(shape, layer, style));
                 self.decor_sel = Some(id);
             }
             self.decor_drag = None;
@@ -935,6 +1188,7 @@ impl RailApp {
                 StrokeKind::Outside,
             );
         }
+        self.draw_handles(&painter);
         // the shape being drawn
         if let Some(Some(shape)) = &creating {
             self.draw_shape(&painter, shape, 0.7);
@@ -950,12 +1204,24 @@ impl RailApp {
         if let Some(w) = world {
             let accent = Stroke::new(2.0, pal.accent);
             match self.decor_tool {
-                DecorTool::Polygon | DecorTool::Line if !self.decor_pts.is_empty() => {
-                    let mut pts: Vec<Pos2> = self.decor_pts.iter().map(|p| self.cam.to_screen(*p)).collect();
-                    pts.push(self.cam.to_screen(w));
-                    painter.add(EShape::line(pts.clone(), accent));
-                    for p in &pts[..pts.len() - 1] {
-                        painter.circle_filled(*p, 4.0, pal.accent);
+                DecorTool::Polygon | DecorTool::Line | DecorTool::Curve | DecorTool::Arc
+                    if !self.decor_pts.is_empty() =>
+                {
+                    let mut pts = self.decor_pts.clone();
+                    let next = self.snap_point(w);
+                    if self.decor_tool == DecorTool::Arc && pts.len() == 2 {
+                        pts.insert(1, next)
+                    } else {
+                        pts.push(next)
+                    }
+                    let line = match self.decor_tool {
+                        DecorTool::Curve => model::decor::smooth(&pts, false),
+                        DecorTool::Arc if pts.len() == 3 => model::decor::arc_through(pts[0], pts[1], pts[2]),
+                        _ => pts,
+                    };
+                    painter.add(EShape::line(line.iter().map(|p| self.cam.to_screen(*p)).collect(), accent));
+                    for p in &self.decor_pts {
+                        painter.circle_filled(self.cam.to_screen(*p), 4.0, pal.accent);
                     }
                 }
                 DecorTool::Dimension => {
@@ -1031,9 +1297,9 @@ impl RailApp {
             egui::Frame::popup(ui.style()).fill(pal.card).show(ui, |ui| {
                 ui.label(bold("Distance réelle entre ces deux points"));
                 ui.horizontal(|ui| {
-                    ui.add(crate::library::num(&mut self.calib_cm).range(0.1..=10_000.0).speed(0.5).suffix(" cm"));
+                    ui.add(crate::library::len_field(&mut self.calib_mm, 1.0..=100_000.0));
                     if ui.button("OK").clicked() {
-                        done = Some(self.calib_cm);
+                        done = Some(self.calib_mm);
                     }
                     if ui.button("Annuler").clicked() {
                         cancel = true;
@@ -1045,7 +1311,7 @@ impl RailApp {
         if let Some(real) = done {
             self.edit(|l| {
                 if let Some(bg) = &mut l.background {
-                    bg.calibrate(p1, p2, real * 10.0);
+                    bg.calibrate(p1, p2, real);
                 }
             });
             self.set_decor_tool(DecorTool::Select);

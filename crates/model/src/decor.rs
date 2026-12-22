@@ -39,7 +39,6 @@ impl Preset {
         }
     }
 
-    /// Fill colour.
     /// The kind of area a structure of a library is, from its name (English or German mostly).
     pub fn for_structure(name: &str) -> Preset {
         let n = name.to_lowercase();
@@ -54,6 +53,7 @@ impl Preset {
         }
     }
 
+    /// Fill colour.
     pub fn fill(self) -> Rgba {
         Rgba(match self {
             Preset::Building => [0xC9, 0xA9, 0x8C, 0xF0],
@@ -115,7 +115,248 @@ pub struct Decor {
     #[serde(default)]
     pub layer: usize,
     pub shape: Shape,
+    #[serde(default, skip_serializing_if = "Style::is_default")]
+    pub style: Style,
 }
+
+/// How a line, or the edge of an area, is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Dash {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+    DashDot,
+}
+
+impl Dash {
+    pub const ALL: [Dash; 4] = [Dash::Solid, Dash::Dashed, Dash::Dotted, Dash::DashDot];
+
+    pub fn label_fr(self) -> &'static str {
+        match self {
+            Dash::Solid => "Continu",
+            Dash::Dashed => "Tirets",
+            Dash::Dotted => "Pointillés",
+            Dash::DashDot => "Trait-point",
+        }
+    }
+
+    /// Lengths drawn and left blank in turn (mm), for a line `width` mm wide.
+    pub fn pattern(self, width: f64) -> Vec<f64> {
+        let w = width.max(1.5);
+        match self {
+            Dash::Solid => vec![],
+            Dash::Dashed => vec![5.0 * w, 3.0 * w],
+            Dash::Dotted => vec![w, 2.0 * w],
+            Dash::DashDot => vec![6.0 * w, 2.0 * w, w, 2.0 * w],
+        }
+    }
+
+    /// The stretches of a polyline that are drawn.
+    pub fn cut(self, pts: &[Vec2], width: f64) -> Vec<Vec<Vec2>> {
+        let pattern = self.pattern(width);
+        if pattern.is_empty() {
+            return vec![pts.to_vec()];
+        }
+        let mut out: Vec<Vec<Vec2>> = Vec::new();
+        let (mut k, mut left) = (0, pattern[0]);
+        let mut now: Vec<Vec2> = pts.first().copied().into_iter().collect();
+        for w in pts.windows(2) {
+            let len = w[0].distance(w[1]);
+            let mut at = 0.0;
+            while len - at > left {
+                at += left;
+                let p = w[0].lerp(w[1], at / len);
+                if k % 2 == 0 {
+                    now.push(p);
+                    out.push(std::mem::take(&mut now));
+                    // a plan has better things to do than a million dots
+                    if out.len() > 20_000 {
+                        return out;
+                    }
+                } else {
+                    now = vec![p];
+                }
+                k += 1;
+                left = pattern[k % pattern.len()];
+            }
+            left -= len - at;
+            if k % 2 == 0 {
+                now.push(w[1]);
+            }
+        }
+        if now.len() > 1 {
+            out.push(now);
+        }
+        out
+    }
+}
+
+/// How the points of a line or polygon are joined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Join {
+    #[default]
+    Straight,
+    /// A smooth curve through every point.
+    Smooth,
+    /// The arc of a circle through three points (of a line).
+    Arc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Typeface {
+    #[default]
+    Sans,
+    Serif,
+    Mono,
+}
+
+impl Typeface {
+    pub const ALL: [Typeface; 3] = [Typeface::Sans, Typeface::Serif, Typeface::Mono];
+
+    pub fn label_fr(self) -> &'static str {
+        match self {
+            Typeface::Sans => "Bâton",
+            Typeface::Serif => "Empattements",
+            Typeface::Mono => "Machine à écrire",
+        }
+    }
+}
+
+/// The look of a décor item, beyond its shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Style {
+    pub dash: Dash,
+    /// Areas: only the edge is drawn.
+    pub outline: bool,
+    pub join: Join,
+    pub font: Typeface,
+    pub bold: bool,
+}
+
+impl Style {
+    pub fn is_default(&self) -> bool {
+        *self == Style::default()
+    }
+}
+
+/// A smooth curve through points (cubic arcs whose tangents follow the neighbours).
+pub fn smooth(pts: &[Vec2], closed: bool) -> Vec<Vec2> {
+    let n = pts.len();
+    if n < 3 {
+        return pts.to_vec();
+    }
+    let at = |i: isize| {
+        let m = n as isize;
+        if closed { Some(pts[i.rem_euclid(m) as usize]) } else { (0..m).contains(&i).then(|| pts[i as usize]) }
+    };
+    // tangent per millimetre, weighted so that uneven spacing makes no loops
+    let slope = |i: isize| {
+        let p = at(i).unwrap();
+        let before = at(i - 1).map(|q| (p - q, q.distance(p).max(1e-6)));
+        let after = at(i + 1).map(|q| (q - p, q.distance(p).max(1e-6)));
+        match (before, after) {
+            (Some((u, a)), Some((v, b))) => (u * (b / a) + v * (a / b)) * (1.0 / (a + b)),
+            (Some((u, a)), None) => u * (1.0 / a),
+            (None, Some((v, b))) => v * (1.0 / b),
+            _ => Vec2::ZERO,
+        }
+    };
+    let mut out = vec![pts[0]];
+    for i in 0..(if closed { n } else { n - 1 }) as isize {
+        let (a, b) = (at(i).unwrap(), at(i + 1).unwrap());
+        let d = a.distance(b);
+        let (u, v) = (slope(i) * d, slope(i + 1) * d);
+        const STEPS: usize = 14;
+        for k in 1..=STEPS {
+            let t = k as f64 / STEPS as f64;
+            let (t2, t3) = (t * t, t * t * t);
+            out.push(
+                a * (2.0 * t3 - 3.0 * t2 + 1.0) + u * (t3 - 2.0 * t2 + t) + b * (3.0 * t2 - 2.0 * t3) + v * (t3 - t2),
+            );
+        }
+    }
+    if closed {
+        out.pop();
+    }
+    out
+}
+
+/// The arc from `a` to `c` through `b`; straight when they are in line.
+pub fn arc_through(a: Vec2, b: Vec2, c: Vec2) -> Vec<Vec2> {
+    let (u, v) = (b - a, c - a);
+    let cross = 2.0 * u.cross(v);
+    if cross.abs() < 1e-3 * u.length() * v.length() {
+        return vec![a, b, c];
+    }
+    let (uu, vv) = (u.dot(u), v.dot(v));
+    let center = a + Vec2::new(v.y * uu - u.y * vv, u.x * vv - v.x * uu) * (1.0 / cross);
+    let r = center.distance(a);
+    let turn = std::f64::consts::TAU;
+    let start = (a - center).angle();
+    let mut sweep = ((c - center).angle() - start).rem_euclid(turn);
+    let mid = ((b - center).angle() - start).rem_euclid(turn);
+    if mid > sweep {
+        sweep -= turn;
+    }
+    let n = ((sweep.abs() / 0.06).ceil() as usize).max(8);
+    (0..=n).map(|k| center + Vec2::from_angle(start + sweep * k as f64 / n as f64) * r).collect()
+}
+
+impl Decor {
+    /// The shape as drawn: curves become many short straights.
+    pub fn drawn(&self) -> std::borrow::Cow<'_, Shape> {
+        use std::borrow::Cow;
+        match (&self.shape, self.style.join) {
+            (Shape::Line { pts, width, color }, Join::Arc) if pts.len() == 3 => {
+                Cow::Owned(Shape::Line { pts: arc_through(pts[0], pts[1], pts[2]), width: *width, color: *color })
+            }
+            (Shape::Line { pts, width, color }, Join::Smooth | Join::Arc) => {
+                Cow::Owned(Shape::Line { pts: smooth(pts, false), width: *width, color: *color })
+            }
+            (Shape::Polygon { pts, preset, label }, Join::Smooth) => {
+                Cow::Owned(Shape::Polygon { pts: smooth(pts, true), preset: *preset, label: label.clone() })
+            }
+            _ => Cow::Borrowed(&self.shape),
+        }
+    }
+
+    /// The edge of an area, as a closed line.
+    pub fn edge(&self) -> Vec<Vec2> {
+        let mut pts = match &*self.drawn() {
+            Shape::Circle { center, radius, .. } => (0..72)
+                .map(|k| *center + Vec2::from_angle(f64::from(k) / 72.0 * std::f64::consts::TAU) * *radius)
+                .collect(),
+            s => s.outline(),
+        };
+        pts.extend(pts.first().copied());
+        pts
+    }
+
+    /// Colour of the edge of an area drawn without its fill: its usual colour, darker.
+    pub fn edge_color(&self) -> [u8; 3] {
+        match &self.shape {
+            Shape::Rect { preset, .. } | Shape::Polygon { preset, .. } | Shape::Circle { preset, .. } => {
+                let [r, g, b, _] = preset.fill().0;
+                [r, g, b].map(|c| (f64::from(c) * 0.62) as u8)
+            }
+            _ => [0; 3],
+        }
+    }
+
+    /// True when `p` is on (or within `tol` mm of) the item. An area without fill is held by its edge.
+    pub fn hit(&self, p: Vec2, tol: f64) -> bool {
+        if self.style.outline && self.shape.is_area() {
+            let e = self.edge();
+            return e.windows(2).any(|w| geom::Segment::Line { a: w[0], b: w[1] }.distance_to(p) <= tol);
+        }
+        self.drawn().hit(p, tol)
+    }
+}
+
+/// Width of the edge of an area without fill (mm).
+pub const EDGE_WIDTH: f64 = 2.5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
@@ -167,6 +408,69 @@ impl Background {
 }
 
 impl Shape {
+    /// The points that can be dragged: corners, ends, or the edge of a circle.
+    pub fn handles(&self) -> Vec<Vec2> {
+        match self {
+            Shape::Text { .. } => Vec::new(),
+            Shape::Dimension { a, b } => vec![*a, *b],
+            Shape::Circle { center, radius, .. } => vec![*center + Vec2::new(*radius, 0.0)],
+            Shape::Rect { .. } => self.outline(),
+            Shape::Polygon { pts, .. } | Shape::Line { pts, .. } => pts.clone(),
+        }
+    }
+
+    /// Drag one of the handles. A rectangle keeps its opposite corner and its angle.
+    pub fn move_handle(&mut self, i: usize, to: Vec2) {
+        let old = self.outline();
+        match self {
+            Shape::Dimension { a, b } => *(if i == 0 { a } else { b }) = to,
+            Shape::Circle { center, radius, .. } => *radius = center.distance(to).max(2.0),
+            Shape::Rect { center, w, h, angle, .. } if old.len() == 4 => {
+                let fixed = old[(i + 2) % 4];
+                let d = (to - fixed).rotate(-*angle);
+                (*w, *h) = (d.x.abs().max(4.0), d.y.abs().max(4.0));
+                *center = fixed + (to - fixed) * 0.5;
+            }
+            Shape::Polygon { pts, .. } | Shape::Line { pts, .. } => {
+                if let Some(p) = pts.get_mut(i) {
+                    *p = to;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Where a point can be added: the middle of each side, with the place of the new point.
+    pub fn middles(&self) -> Vec<(usize, Vec2)> {
+        let (pts, closed) = match self {
+            Shape::Polygon { pts, .. } => (pts, true),
+            Shape::Line { pts, .. } => (pts, false),
+            _ => return Vec::new(),
+        };
+        let n = pts.len();
+        (0..if closed { n } else { n.saturating_sub(1) }).map(|i| (i + 1, pts[i].lerp(pts[(i + 1) % n], 0.5))).collect()
+    }
+
+    pub fn insert_point(&mut self, i: usize, at: Vec2) {
+        if let Shape::Polygon { pts, .. } | Shape::Line { pts, .. } = self {
+            pts.insert(i.min(pts.len()), at);
+        }
+    }
+
+    /// Take a point away. Refused when too few would be left.
+    pub fn remove_point(&mut self, i: usize) -> bool {
+        let (pts, least) = match self {
+            Shape::Polygon { pts, .. } => (pts, 3),
+            Shape::Line { pts, .. } => (pts, 2),
+            _ => return false,
+        };
+        let ok = pts.len() > least && i < pts.len();
+        if ok {
+            pts.remove(i);
+        }
+        ok
+    }
+
     pub fn bounds(&self) -> Bounds {
         let mut b = Bounds::EMPTY;
         match self {
@@ -237,7 +541,7 @@ impl Shape {
     pub fn label_fr(&self) -> String {
         match self {
             Shape::Text { text, .. } => format!("Texte « {text} »"),
-            Shape::Dimension { a, b } => format!("Cote {:.1} cm", a.distance(*b) / 10.0).replace('.', ","),
+            Shape::Dimension { a, b } => format!("Cote {}", crate::units::len(a.distance(*b))),
             Shape::Rect { preset, label, .. }
             | Shape::Polygon { preset, label, .. }
             | Shape::Circle { preset, label, .. } => {
@@ -259,7 +563,7 @@ impl Shape {
 
 /// The figure written on a dimension line.
 pub fn dimension_text(a: Vec2, b: Vec2) -> String {
-    format!("{:.1} cm", a.distance(b) / 10.0).replace('.', ",")
+    crate::units::len(a.distance(b))
 }
 
 /// Point in polygon (even-odd rule).
@@ -278,7 +582,13 @@ pub fn inside(poly: &[Vec2], p: Vec2) -> bool {
 impl Layout {
     pub fn add_decor(&mut self, shape: Shape, layer: usize) -> DecorId {
         let id = self.decor.iter().map(|d| d.id + 1).max().unwrap_or(1);
-        self.decor.push(Decor { id, layer, shape });
+        self.decor.push(Decor { id, layer, shape, style: Style::default() });
+        id
+    }
+
+    pub fn add_styled(&mut self, shape: Shape, layer: usize, style: Style) -> DecorId {
+        let id = self.add_decor(shape, layer);
+        self.decor.last_mut().unwrap().style = style;
         id
     }
 
@@ -302,8 +612,8 @@ impl Layout {
     pub fn pick_decor(&self, p: Vec2, tol: f64) -> Option<DecorId> {
         // labels first (drawn on top), then areas, last drawn first
         let usable = |d: &&Decor| self.layer_usable(d.layer);
-        let over = self.decor.iter().rev().filter(usable).find(|d| !d.shape.is_area() && d.shape.hit(p, tol));
-        over.or_else(|| self.decor.iter().rev().filter(usable).find(|d| d.shape.is_area() && d.shape.hit(p, tol)))
+        let over = self.decor.iter().rev().filter(usable).find(|d| !d.shape.is_area() && d.hit(p, tol));
+        over.or_else(|| self.decor.iter().rev().filter(usable).find(|d| d.shape.is_area() && d.hit(p, tol)))
             .map(|d| d.id)
     }
 
@@ -370,6 +680,46 @@ mod tests {
         assert!(t.hit(Vec2::new(10.0, 5.0), 0.0));
         let poly = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0)];
         assert!(inside(&poly, Vec2::new(2.0, 2.0)) && !inside(&poly, Vec2::new(8.0, 8.0)));
+    }
+
+    #[test]
+    fn dashes_curves_and_points() {
+        let v = Vec2::new;
+        let cut = Dash::Dashed.cut(&[v(0.0, 0.0), v(100.0, 0.0), v(100.0, 60.0)], 2.0);
+        let drawn: f64 = cut.iter().flat_map(|l| l.windows(2).map(|w| w[0].distance(w[1])).collect::<Vec<_>>()).sum();
+        assert_eq!(cut.len(), 10);
+        assert!((drawn - 100.0).abs() < 1e-6, "10 dashes of 10 mm: {drawn}");
+        assert_eq!(Dash::Solid.cut(&[v(0.0, 0.0), v(9.0, 0.0)], 1.0).len(), 1);
+
+        // the arc stays at the same distance from its centre
+        let arc = arc_through(v(100.0, 0.0), v(0.0, 100.0), v(-100.0, 0.0));
+        assert!(arc.iter().all(|p| (p.length() - 100.0).abs() < 1e-6) && arc.iter().all(|p| p.y > -1e-6));
+        let pts = [v(0.0, 0.0), v(100.0, 50.0), v(200.0, 0.0), v(100.0, -80.0)];
+        let curve = smooth(&pts, true);
+        assert!(pts.iter().all(|p| curve.iter().any(|q| q.distance(*p) < 1e-6)), "through every point");
+
+        let mut l = Layout::default();
+        let square = Shape::Rect {
+            center: v(0.0, 0.0),
+            w: 100.0,
+            h: 100.0,
+            angle: 0.0,
+            preset: Preset::Water,
+            label: String::new(),
+        };
+        let id = l.add_styled(square, 0, Style { outline: true, ..Default::default() });
+        assert_eq!(l.pick_decor(v(0.0, 0.0), 3.0), None, "nothing to hold inside an outline");
+        assert_eq!(l.pick_decor(v(50.0, 10.0), 3.0), Some(id));
+        let s = &mut l.decor_mut(id).unwrap().shape;
+        s.move_handle(2, v(150.0, 50.0));
+        assert_eq!((s.bounds().min, s.bounds().max), (v(-50.0, -50.0), v(150.0, 50.0)));
+        assert_eq!(Layout::from_json(&l.to_json()).unwrap().decor, l.decor);
+
+        let mut line = Shape::Line { pts: vec![v(0.0, 0.0), v(10.0, 0.0)], width: 1.0, color: Rgba([0; 4]) };
+        let (i, at) = line.middles()[0];
+        line.insert_point(i, at);
+        assert_eq!(line.handles(), [v(0.0, 0.0), v(5.0, 0.0), v(10.0, 0.0)]);
+        assert!(line.remove_point(1) && !line.remove_point(0));
     }
 
     #[test]

@@ -752,7 +752,7 @@ fn designing_a_straight_saves_it_to_my_parts_and_places_it() {
     h.state_mut().designer.design.length = 250.0;
     h.run_steps(2);
     assert_eq!(h.state().designer.design.suggested_description(), "Droite 250 mm");
-    h.get_by_label_contains("Encombrement 250 mm");
+    h.get_by_label_contains("Encombrement 250,0 mm");
     screenshot(&mut h, "60_part_designer");
     h.get_by_label("Enregistrer et poser").click();
     h.run_steps(3);
@@ -1541,4 +1541,96 @@ fn notes_and_an_inserted_layout() {
     h.get_by_label_contains("Notes du projet");
     press(&mut h, Key::Escape);
     assert!(!h.state().edit_ui.notes);
+}
+
+#[test]
+fn a_curve_and_an_arc_are_drawn_and_their_points_moved() {
+    use model::decor::{Dash, Join, Shape};
+    let mut h = harness();
+    decor_mode(&mut h);
+    let c = canvas_rect(&h).center();
+    let v = egui::vec2;
+    h.key_press(Key::A);
+    h.run_steps(2);
+    for d in [v(-150.0, 0.0), v(150.0, 0.0), v(0.0, -80.0)] {
+        click_canvas(&mut h, c + d);
+    }
+    let d = h.state().layout.decor[0].clone();
+    assert_eq!(d.style.join, Join::Arc);
+    let Shape::Line { pts, .. } = &d.shape else { panic!() };
+    assert!(pts[1].y > pts[0].y && (pts[1].x - pts[0].x) * (pts[2].x - pts[1].x) > 0.0, "the bulge is in the middle");
+
+    // drag its middle, in one undo step
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    h.state_mut().decor_sel = Some(d.id);
+    h.run_steps(2);
+    let mid = h.state().cam.to_screen(pts[1]);
+    drag(&mut h, mid, mid - v(0.0, 60.0));
+    let Shape::Line { pts: moved, .. } = h.state().layout.decor[0].shape.clone() else { panic!() };
+    assert!(moved[1].y > pts[1].y + 10.0 && moved[0] == pts[0], "{moved:?}");
+    command(&mut h, Key::Z);
+    assert_eq!(h.state().layout.decor[0], d);
+
+    // a smooth line through four points, dashed; one point is then added and one removed
+    h.state_mut().decor_style.dash = Dash::Dashed;
+    h.key_press(Key::C);
+    h.run_steps(2);
+    for d in [v(-150.0, 100.0), v(-50.0, 160.0), v(50.0, 100.0), v(150.0, 160.0)] {
+        click_canvas(&mut h, c + d);
+    }
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    let id = h.state().layout.decor[1].id;
+    assert_eq!(
+        h.state().layout.decor[1].style,
+        model::decor::Style { dash: Dash::Dashed, join: Join::Smooth, ..Default::default() }
+    );
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    h.state_mut().decor_sel = Some(id);
+    h.run_steps(2);
+    let (_, middle) = h.state().layout.decor[1].shape.middles()[0];
+    let middle = h.state().cam.to_screen(middle);
+    drag(&mut h, middle, middle - v(10.0, 50.0));
+    assert_eq!(h.state().layout.decor[1].shape.handles().len(), 5);
+    let third = h.state().cam.to_screen(h.state().layout.decor[1].shape.handles()[3]);
+    click_canvas(&mut h, third);
+    h.key_press(Key::Delete);
+    h.run_steps(2);
+    assert_eq!(h.state().layout.decor.len(), 2, "the point goes, not the line");
+    assert_eq!(h.state().layout.decor[1].shape.handles().len(), 4);
+    screenshot(&mut h, "80_curves");
+}
+
+#[test]
+fn inches_and_the_grid() {
+    let mut h = harness();
+    h.state_mut().settings.units = model::units::Units::Inches;
+    h.state_mut().settings.grid = super::Grid { on: true, step: 50.0 };
+    h.state_mut().edit_ui.prefs = true;
+    h.run_steps(2);
+    h.get_by_label("Pouces");
+    screenshot(&mut h, "81_preferences");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().edit_ui.prefs);
+    decor_mode(&mut h);
+    h.key_press(Key::B);
+    h.run_steps(2);
+    let c = canvas_rect(&h).center();
+    drag(&mut h, c - egui::vec2(133.0, 71.0), c + egui::vec2(97.0, 64.0));
+    let b = h.state().layout.decor[0].shape.bounds();
+    for x in [b.min.x, b.min.y, b.max.x, b.max.y] {
+        assert!((x / 50.0 - (x / 50.0).round()).abs() < 1e-6, "{b:?}");
+    }
+    model::units::set(model::units::Units::Metric);
+}
+
+#[test]
+fn an_idle_window_stops_drawing() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    // panics when the interface keeps asking to be drawn again
+    h.run();
 }

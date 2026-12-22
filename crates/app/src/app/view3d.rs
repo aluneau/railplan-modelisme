@@ -425,20 +425,30 @@ impl RailApp {
             }
             // flat things never lie at exactly the same height
             let lift = 0.4 + i as f64 * 0.02;
-            let preset = match &d.shape {
-                Shape::Rect { preset, .. } | Shape::Polygon { preset, .. } | Shape::Circle { preset, .. } => *preset,
-                Shape::Line { pts, width, color } => {
-                    let c = rgb([color.0[0], color.0[1], color.0[2]]);
-                    for w in pts.windows(2) {
+            let shape = d.drawn();
+            let ribbon = |m: &mut Mesh, pts: &[Vec2], width: f64, c| {
+                for l in d.style.dash.cut(pts, width) {
+                    for w in l.windows(2) {
                         let t = (w[1] - w[0]).normalized();
                         let line = vec![(V3::on(w[0], 0.0), t), (V3::on(w[1], 0.0), t)];
                         m.sweep(&line, &[(width / 2.0, lift), (-width / 2.0, lift)], c);
                     }
+                }
+            };
+            if d.style.outline && shape.is_area() {
+                ribbon(m, &d.edge(), model::decor::EDGE_WIDTH, rgb(d.edge_color()));
+                continue;
+            }
+            let preset = match &*shape {
+                Shape::Rect { preset, .. } | Shape::Polygon { preset, .. } | Shape::Circle { preset, .. } => *preset,
+                Shape::Line { pts, width, color } => {
+                    let c = rgb([color.0[0], color.0[1], color.0[2]]);
+                    ribbon(m, pts, *width, c);
                     continue;
                 }
                 _ => continue,
             };
-            let outline: Vec<Vec2> = match &d.shape {
+            let outline: Vec<Vec2> = match &*shape {
                 Shape::Circle { center, radius, .. } => (0..40)
                     .map(|k| *center + Vec2::from_angle(k as f64 / 40.0 * std::f64::consts::TAU) * *radius)
                     .collect(),
@@ -446,7 +456,7 @@ impl RailApp {
             };
             let fill = preset.fill().0;
             let c = rgb([fill[0], fill[1], fill[2]]);
-            match (preset, &d.shape) {
+            match (preset, &*shape) {
                 (Preset::Building, Shape::Rect { center, w, h, angle, .. }) => {
                     m.prism(&outline, 0.0, 6.0 * metre, c, c);
                     // a pitched roof along the longer side

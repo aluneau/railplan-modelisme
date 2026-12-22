@@ -113,7 +113,7 @@ impl RailApp {
                 let mut gap = self.parallel_gap.unwrap_or_else(|| shaping::track_spacing(gauge));
                 ui.horizontal(|ui| {
                     ui.label("Entraxe");
-                    let field = crate::library::num(&mut gap).range(gauge..=500.0).speed(0.5).suffix(" mm");
+                    let field = crate::library::small_field(&mut gap, gauge..=500.0);
                     if ui.add(field).changed() {
                         self.parallel_gap = Some(gap);
                     }
@@ -195,10 +195,7 @@ impl RailApp {
         egui::Grid::new("helix_form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             let length = |ui: &mut Ui, name: &str, v: &mut f64, min: f64, max: f64| {
                 ui.label(name);
-                let mut c = *v / 10.0;
-                if ui.add(crate::library::num(&mut c).range(min..=max).speed(0.1).suffix(" cm")).changed() {
-                    *v = c * 10.0;
-                }
+                ui.add(crate::library::len_field(v, min * 10.0..=max * 10.0));
                 ui.end_row();
             };
             length(ui, "Rayon", &mut h.radius, 5.0, 300.0);
@@ -216,9 +213,9 @@ impl RailApp {
         let steep = h.grade() > self.layout.relief.max_grade;
         ui.label(
             RichText::new(format!(
-                "Pente {} % · monte de {} cm · {} m de voie",
+                "Pente {} % · monte de {} · {} m de voie",
                 fr(h.grade(), 1),
-                fr(h.total_rise() / 10.0, 1),
+                model::units::len(h.total_rise()),
                 fr(h.length() / 1000.0, 2)
             ))
             .small()
@@ -230,8 +227,8 @@ impl RailApp {
         }
         if h.turns > 1.0 && h.rise < need {
             let text = format!(
-                "Les trains ne passent pas sous le tour du dessus : il faut {} cm par tour.",
-                fr(need / 10.0, 1)
+                "Les trains ne passent pas sous le tour du dessus : il faut {} par tour.",
+                model::units::len(need)
             );
             ui.label(RichText::new(text).small().color(pal.error));
         }

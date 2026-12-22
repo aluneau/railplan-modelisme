@@ -64,20 +64,7 @@ impl TableForm {
 
 /// A length field in centimetres, with a decimal comma.
 fn cm_field(ui: &mut Ui, mm: &mut f64, range: std::ops::RangeInclusive<f64>) -> egui::Response {
-    let mut cm = *mm / 10.0;
-    let r = ui.add(
-        crate::library::num(&mut cm)
-            .range(range)
-            .speed(0.1)
-            .fixed_decimals(1)
-            .suffix(" cm")
-            .custom_formatter(|v, _| fr(v, 1))
-            .custom_parser(|s| s.trim().trim_end_matches("cm").trim().replace(',', ".").parse().ok()),
-    );
-    if r.changed() {
-        *mm = cm * 10.0;
-    }
-    r
+    ui.add(crate::library::len_field(mm, range.start() * 10.0..=range.end() * 10.0))
 }
 
 /// How long a bridge move is shown (s): turntables turn slowly, like the real ones.
@@ -127,7 +114,7 @@ impl RailApp {
                         for (name, d) in TURNTABLE_PRESETS {
                             if ui
                                 .add(egui::Button::selectable((f.diameter - d).abs() < 0.05, "7286"))
-                                .on_hover_text(format!("{name} : {} cm", fr(d / 10.0, 1)))
+                                .on_hover_text(format!("{name} : {}", model::units::len(d)))
                                 .clicked()
                             {
                                 f.diameter = d;

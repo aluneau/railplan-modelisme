@@ -3,7 +3,8 @@
 //! boards directly on the plan (move, resize by the corners, snap, add, remove).
 
 use super::{RailApp, ToastKind};
-use crate::library::{cm, cut_text, fr};
+use crate::library::Named as _;
+use crate::library::{cut_text, fr};
 use crate::theme::Palette;
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2 as UVec2};
 use geom::{Bounds, Vec2};
@@ -172,7 +173,7 @@ impl RailApp {
             let stroke = if selected { Stroke::new(2.5, pal.accent) } else { Stroke::new(1.5, pal.table_edge) };
             painter.add(egui::Shape::closed_line(pts, stroke));
             let big = dragging.is_some_and(|d| d.index == i);
-            let text = format!("{} × {} cm", cm(b.width), cm(b.depth));
+            let text = model::units::size(b.width, b.depth);
             let font = FontId::proportional(if big { 15.0 } else { 12.0 });
             let g = painter.layout_no_wrap(text, font, if selected { pal.accent } else { pal.text });
             let at = cam.to_screen(b.center()) - g.size() / 2.0;
@@ -187,7 +188,7 @@ impl RailApp {
                 if big {
                     // where it is: its corner from the table origin
                     let o = cam.to_screen(b.pos);
-                    let t = format!("x {} · y {} cm", cm(b.pos.x), cm(b.pos.y));
+                    let t = format!("x {} · y {}", model::units::len(b.pos.x), model::units::len(b.pos.y));
                     painter.text(o + UVec2::new(6.0, 6.0), Align2::LEFT_TOP, t, FontId::proportional(11.5), pal.accent);
                 }
             }
@@ -474,7 +475,11 @@ impl RailApp {
         let mut hovered = None;
         ui.horizontal_wrapped(|ui| {
             for kind in ShapeKind::ALL {
-                let label = if kind == ShapeKind::Modules { "Modules de 120 × 60 cm" } else { kind.label_fr() };
+                let label = if kind == ShapeKind::Modules {
+                    format!("Modules de {}", model::units::size(1200.0, 600.0))
+                } else {
+                    kind.label_fr().to_owned()
+                };
                 let r = ui.add(egui::Button::selectable(current == Some(kind), label));
                 if r.hovered() {
                     hovered = Some(kind);
@@ -494,9 +499,7 @@ impl RailApp {
             let mut resp: Option<egui::Response> = None;
             let field = |ui: &mut Ui, label: &str, mm: &mut f64, max: f64| {
                 ui.label(label);
-                let mut v = *mm / 10.0;
-                let r = ui.add(crate::library::num(&mut v).range(10.0..=max).suffix(" cm").speed(1.0));
-                *mm = if r.changed() { (v * 10.0).round() } else { *mm };
+                let r = ui.add(crate::library::len_field(mm, 100.0..=max * 10.0).speed(1.0));
                 r.changed().then_some(r)
             };
             egui::Grid::new("table_dims").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
@@ -587,7 +590,7 @@ impl RailApp {
         ui.horizontal(|ui| {
             ui.label("Cadre de toutes les planches");
             let text = all.map_or("Mixte", Frame::label_fr);
-            egui::ComboBox::from_id_salt("table_frame").selected_text(text).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("table_frame").selected_text(text).show_named(ui, "Cadre de la table", |ui| {
                 for f in Frame::ALL {
                     if ui.selectable_label(all == Some(f), f.label_fr()).clicked() {
                         self.edit(|l| l.table.boards.iter_mut().for_each(|b| b.frame = f));
@@ -619,9 +622,7 @@ impl RailApp {
         egui::Grid::new("board_fields").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
             let cm_field = |ui: &mut Ui, label: &str, mm: &mut f64, range: std::ops::RangeInclusive<f64>| {
                 ui.label(label);
-                let mut v = *mm / 10.0;
-                let r = ui.add(crate::library::num(&mut v).range(range).suffix(" cm").speed(1.0));
-                *mm = if r.changed() { (v * 10.0).round() } else { *mm };
+                let r = ui.add(crate::library::len_field(mm, range.start() * 10.0..=range.end() * 10.0).speed(1.0));
                 r.changed().then_some(r)
             };
             let mut changed = Vec::new();
@@ -658,13 +659,17 @@ impl RailApp {
         ui.horizontal(|ui| {
             ui.label("Cadre de cette planche");
             let cur = self.layout.table.boards[i].frame;
-            egui::ComboBox::from_id_salt("board_frame").selected_text(cur.label_fr()).show_ui(ui, |ui| {
-                for f in Frame::ALL {
-                    if ui.selectable_label(cur == f, f.label_fr()).clicked() {
-                        self.edit(|l| l.table.boards[i].frame = f);
+            egui::ComboBox::from_id_salt("board_frame").selected_text(cur.label_fr()).show_named(
+                ui,
+                "Cadre du plateau",
+                |ui| {
+                    for f in Frame::ALL {
+                        if ui.selectable_label(cur == f, f.label_fr()).clicked() {
+                            self.edit(|l| l.table.boards[i].frame = f);
+                        }
                     }
-                }
-            });
+                },
+            );
         });
         ui.horizontal(|ui| {
             if ui.button("↻ 90°").on_hover_text("R").clicked() {
@@ -687,25 +692,25 @@ impl RailApp {
         ui.horizontal(|ui| {
             ui.label("Tasseaux");
             let mut h = w.height;
-            let r = ui.add(crate::library::num(&mut h).range(10.0..=300.0).speed(1.0));
+            let r = ui.add(crate::library::small_field(&mut h, 10.0..=300.0).suffix(""));
             if r.changed() {
-                w.height = h.round();
+                w.height = h;
                 resp = Some(r);
             }
             ui.label("×");
             let mut t = w.thickness;
-            let r = ui.add(crate::library::num(&mut t).range(5.0..=100.0).suffix(" mm").speed(1.0));
+            let r = ui.add(crate::library::small_field(&mut t, 5.0..=100.0));
             if r.changed() {
-                w.thickness = t.round();
+                w.thickness = t;
                 resp = Some(r);
             }
         });
         ui.horizontal(|ui| {
             ui.label("Traverses tous les");
-            let mut s = w.spacing / 10.0;
-            let r = ui.add(crate::library::num(&mut s).range(10.0..=150.0).suffix(" cm").speed(1.0));
+            let mut s = w.spacing;
+            let r = ui.add(crate::library::len_field(&mut s, 100.0..=1500.0).speed(1.0));
             if r.changed() {
-                w.spacing = (s * 10.0).round();
+                w.spacing = s;
                 resp = Some(r);
             }
         });

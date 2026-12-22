@@ -82,7 +82,7 @@ impl Layout {
         for d in &other.decor {
             let mut shape = d.shape.clone();
             shape.translate(by);
-            self.add_decor(shape, layer(d.layer));
+            self.add_styled(shape, layer(d.layer), d.style);
         }
         for b in &other.control.blocks {
             let id = self.control.add_block();

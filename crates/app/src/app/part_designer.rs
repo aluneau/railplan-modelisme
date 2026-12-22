@@ -5,6 +5,7 @@
 use super::{RailApp, ToastKind};
 use crate::camera::Camera;
 use crate::fonts::bold;
+use crate::library::Named as _;
 use crate::library::{fr, user_parts_path};
 use crate::render::{self, PartLook};
 use catalog::PartDef;
@@ -297,12 +298,16 @@ impl RailApp {
                         ui.label(label);
                         let angle = field == Field::Angle;
                         let v = d.design.value_mut(field);
-                        let drag = crate::library::num(v)
-                            .speed(if angle { 0.1 } else { 0.5 })
-                            .range(if angle { 0.1..=180.0 } else { 1.0..=10_000.0 })
-                            .custom_formatter(|v, _| short(v))
-                            .custom_parser(parse_number)
-                            .suffix(if angle { "°" } else { " mm" });
+                        let drag = if angle {
+                            crate::library::num(v)
+                                .speed(0.1)
+                                .range(0.1..=180.0)
+                                .custom_formatter(|v, _| short(v))
+                                .custom_parser(parse_number)
+                                .suffix("°")
+                        } else {
+                            crate::library::small_field(v, 1.0..=10_000.0).max_decimals(3)
+                        };
                         ui.add(drag);
                         ui.end_row();
                     }
@@ -345,7 +350,7 @@ impl RailApp {
                             d.design.scale,
                             short(catalog::gauge_mm(&d.design.scale))
                         ))
-                        .show_ui(ui, |ui| {
+                        .show_named(ui, "Échelle", |ui| {
                             for s in &scales {
                                 ui.selectable_value(&mut d.design.scale, s.clone(), s);
                             }
@@ -462,9 +467,9 @@ enum Action {
 fn sizes_text(p: &PartDef) -> String {
     let size = p.bounds().size();
     let mut s = if size.y < 0.5 {
-        format!("Encombrement {} mm", short(size.x))
+        format!("Encombrement {}", model::units::small(size.x))
     } else {
-        format!("Encombrement {} × {} mm", short(size.x), short(size.y))
+        format!("Encombrement {} × {}", model::units::small(size.x), model::units::small(size.y))
     };
     let mut seen: Vec<&str> = Vec::new();
     for r in &p.routes {
@@ -474,10 +479,10 @@ fn sizes_text(p: &PartDef) -> String {
         }
         seen.push(name);
         let len: f64 = r.segments.iter().filter_map(|&i| p.segments.get(i)).map(|s| s.length()).sum();
-        s += &format!("  ·  {name} {} mm", short(len));
+        s += &format!("  ·  {name} {}", model::units::small(len));
     }
     if let Some(r) = p.min_radius() {
-        s += &format!("  ·  rayon mini {} mm", short(r));
+        s += &format!("  ·  rayon mini {}", model::units::small(r));
     }
     s
 }
@@ -505,6 +510,6 @@ fn preview(ui: &Ui, rect: Rect, p: &PartDef, pal: &crate::theme::Palette) {
     painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], s);
     painter.line_segment([egui::pos2(x0, y - 4.0), egui::pos2(x0, y + 1.0)], s);
     painter.line_segment([egui::pos2(x1, y - 4.0), egui::pos2(x1, y + 1.0)], s);
-    let label = if bar >= 10.0 && bar % 10.0 == 0.0 { format!("{} cm", bar / 10.0) } else { format!("{bar} mm") };
+    let label = if bar >= 10.0 { model::units::len(bar) } else { model::units::small(bar) };
     painter.text(egui::pos2(x1 + 6.0, y - 2.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), pal.text_weak);
 }

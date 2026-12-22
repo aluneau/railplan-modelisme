@@ -3,6 +3,7 @@
 
 use super::{RailApp, ToastKind, plural};
 use crate::fonts::bold;
+use crate::library::Named as _;
 use crate::library::fr;
 use egui::{Color32, RichText, Sense, Ui, Vec2 as UVec2};
 use model::sim::{Vehicle, VehicleKind};
@@ -48,9 +49,7 @@ fn swatch(ui: &mut Ui, c: [u8; 3]) {
 }
 
 /// Length in cm with a decimal comma.
-pub fn cm(mm: f64) -> String {
-    format!("{} cm", fr(mm / 10.0, 1))
-}
+pub use model::units::len as cm;
 
 impl RailApp {
     /// The vehicles of the composition, front first (items deleted meanwhile are skipped).
@@ -132,7 +131,7 @@ impl RailApp {
         egui::ComboBox::from_id_salt("compose_add")
             .selected_text(if items.is_empty() { "Choisir la locomotive…" } else { "+ Ajouter un véhicule…" })
             .width(ui.available_width() - 8.0)
-            .show_ui(ui, |ui| {
+            .show_named(ui, "Véhicule à ajouter", |ui| {
                 let mut last = None;
                 for id in ids {
                     let Some(it) = self.settings.stock.get(id) else { continue };
@@ -331,11 +330,15 @@ impl RailApp {
         };
         egui::Grid::new("stock_item").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
             ui.label("Type");
-            egui::ComboBox::from_id_salt("stock_kind").selected_text(it.kind.label_fr()).show_ui(ui, |ui| {
-                for k in VehicleKind::ALL {
-                    ui.selectable_value(&mut it.kind, k, k.label_fr());
-                }
-            });
+            egui::ComboBox::from_id_salt("stock_kind").selected_text(it.kind.label_fr()).show_named(
+                ui,
+                "Type de véhicule",
+                |ui| {
+                    for k in VehicleKind::ALL {
+                        ui.selectable_value(&mut it.kind, k, k.label_fr());
+                    }
+                },
+            );
             ui.label("Couleur");
             ui.color_edit_button_srgb(&mut it.color);
             ui.end_row();
@@ -347,15 +350,7 @@ impl RailApp {
             ui.label("Référence");
             ui.add(egui::TextEdit::singleline(&mut it.article).hint_text("n° d'article").desired_width(180.0));
             ui.label("Longueur");
-            ui.add(
-                crate::library::num(&mut it.length)
-                    .range(10.0..=1000.0)
-                    .speed(0.5)
-                    .custom_formatter(|v, _| fr(v, 1))
-                    .custom_parser(|s| s.replace(',', ".").trim().parse().ok())
-                    .suffix(" mm"),
-            )
-            .on_hover_text("Longueur hors tampons");
+            ui.add(crate::library::small_field(&mut it.length, 10.0..=1000.0)).on_hover_text("Longueur hors tampons");
             ui.end_row();
             ui.label("Prix");
             let mut price = it.price.unwrap_or(0.0);

@@ -9,7 +9,7 @@
 //! - `LABELS`: the article number of each part (`TEXT`), at its middle.
 
 use crate::Layout;
-use crate::decor::{Shape, dimension_text};
+use crate::decor::{Dash, Decor, EDGE_WIDTH, Shape, dimension_text};
 use geom::{Segment, Vec2};
 use std::fmt::Write;
 
@@ -92,7 +92,13 @@ impl Dxf {
         self.point(11, at);
     }
 
-    fn decor(&mut self, shape: &Shape) {
+    fn decor(&mut self, d: &Decor) {
+        let shape = &*d.drawn();
+        let path = |s: &mut Self, pts: &[Vec2], width| {
+            for l in d.style.dash.cut(pts, width) {
+                l.windows(2).for_each(|w| s.line(LAYER_DECOR, w[0], w[1]));
+            }
+        };
         match shape {
             Shape::Text { at, text, size, angle } => self.text(LAYER_NOTES, *at, *size, *angle, text),
             Shape::Dimension { a, b } => {
@@ -109,19 +115,14 @@ impl Dxf {
                 let above = Vec2::from_angle(angle).perp() * 10.0;
                 self.text(LAYER_NOTES, a.lerp(*b, 0.5) + above, 10.0, angle, &dimension_text(*a, *b));
             }
-            Shape::Circle { center, radius, .. } => {
+            Shape::Circle { center, radius, .. } if d.style.dash == Dash::Solid => {
                 self.pair(0, "CIRCLE");
                 self.pair(8, LAYER_DECOR);
                 self.point(10, *center);
                 self.num(40, *radius);
             }
-            Shape::Rect { .. } | Shape::Polygon { .. } => {
-                let pts = shape.outline();
-                for (i, p) in pts.iter().enumerate() {
-                    self.line(LAYER_DECOR, *p, pts[(i + 1) % pts.len()]);
-                }
-            }
-            Shape::Line { pts, .. } => pts.windows(2).for_each(|w| self.line(LAYER_DECOR, w[0], w[1])),
+            Shape::Line { pts, width, .. } => path(self, pts, *width),
+            _ => path(self, &d.edge(), EDGE_WIDTH),
         }
         if let Shape::Rect { label, .. } | Shape::Polygon { label, .. } | Shape::Circle { label, .. } = shape
             && !label.is_empty()
@@ -230,7 +231,7 @@ pub fn export_dxf(layout: &Layout) -> String {
             }
         }
         for item in layout.decor.iter().filter(|x| layout.layer_visible(x.layer)) {
-            d.decor(&item.shape);
+            d.decor(item);
         }
     });
 

@@ -432,7 +432,7 @@ impl Table {
     /// "180 × 90 cm" for one board, "3 planches · 300 × 200 cm" otherwise.
     pub fn describe_fr(&self) -> String {
         let s = self.size();
-        let dims = format!("{} × {} cm", cm(s.x), cm(s.y));
+        let dims = crate::units::size(s.x, s.y);
         match self.boards.len() {
             1 => dims,
             n => format!("{n} planches · {dims} hors tout"),
@@ -478,12 +478,6 @@ impl Table {
     pub fn batten_length(&self) -> f64 {
         self.cut_list().iter().filter(|c| c.panel_depth == 0.0).map(|c| c.length * c.count as f64).sum()
     }
-}
-
-/// cm with a French decimal comma when needed.
-fn cm(mm: f64) -> String {
-    let v = (mm / 10.0 * 10.0).round() / 10.0;
-    if (v - v.round()).abs() < 1e-9 { format!("{v:.0}") } else { format!("{v:.1}").replace('.', ",") }
 }
 
 /// Signed area (positive when CCW).

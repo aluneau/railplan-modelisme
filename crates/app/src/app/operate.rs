@@ -2,6 +2,7 @@
 
 use super::{RailApp, ToastKind, plural};
 use crate::fonts::bold;
+use crate::library::Named as _;
 use crate::render::{self, PartLook};
 use egui::{Align2, Color32, FontId, Pos2, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2 as UVec2};
 use geom::Vec2;
@@ -200,7 +201,7 @@ impl RailApp {
             egui::ComboBox::from_id_salt("time")
                 .width(60.0)
                 .selected_text(format!("×{}", self.time_factor))
-                .show_ui(ui, |ui| {
+                .show_named(ui, "Vitesse du temps", |ui| {
                     for f in [0.5, 1.0, 2.0, 4.0] {
                         ui.selectable_value(&mut self.time_factor, f, format!("×{f}"));
                     }

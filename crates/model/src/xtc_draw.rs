@@ -2,7 +2,7 @@
 //! records, whose body lists shapes in a local frame (inches, clockwise degrees).
 
 use crate::Layout;
-use crate::decor::{Preset, Rgba, Shape};
+use crate::decor::{Dash, Decor, Preset, Rgba, Shape, Style};
 use catalog::xtp_write::{inch, point, quoted};
 use catalog::{MM_PER_INCH, xtc_angle_to_rad};
 use geom::Vec2;
@@ -12,6 +12,26 @@ use std::fmt::Write;
 const POINT: f64 = MM_PER_INCH / 72.0;
 /// Line width of outlines and dimensions, in inches.
 const THIN: &str = "0.040000";
+
+/// XTrackCAD's `drawLineType_e`.
+fn line_type(d: Dash) -> u8 {
+    match d {
+        Dash::Solid => 0,
+        Dash::Dashed => 1,
+        Dash::Dotted => 2,
+        Dash::DashDot => 3,
+    }
+}
+
+fn dash_of(kind: Option<f64>) -> Dash {
+    match kind.map(|k| k as i64) {
+        Some(1) => Dash::Dashed,
+        Some(2) => Dash::Dotted,
+        // dash-dot, dash-dot-dot, centre and phantom lines
+        Some(3..=6) => Dash::DashDot,
+        _ => Dash::Solid,
+    }
+}
 
 fn color(c: Rgba) -> u32 {
     let [r, g, b, _] = c.0;
@@ -33,18 +53,33 @@ fn text_line(at: Vec2, text: &str, size: f64, angle: f64) -> String {
     )
 }
 
+fn edge_ink(d: &Decor) -> Rgba {
+    let [r, g, b] = d.edge_color();
+    Rgba([r, g, b, 255])
+}
+
 /// Write everything of the décor, numbered from `index`. Returns the next free number.
 pub(crate) fn write_decor(o: &mut String, layout: &Layout, mut index: usize) -> usize {
     for d in &layout.decor {
         let mut lines: Vec<String> = Vec::new();
-        match &d.shape {
+        let shape = &*d.drawn();
+        match shape {
             Shape::Text { at, text, size, angle } => lines.push(text_line(*at, text, *size, *angle)),
             Shape::Dimension { a, b } => lines.push(format!("M3 0 {THIN} {} 0 {} 0 2", point(*a), point(*b))),
+            Shape::Circle { center, radius, .. } if d.style.outline => {
+                let ink = color(edge_ink(d));
+                lines.push(format!("A3 {ink} {THIN} {} {} 0 0.000000 360.000000", inch(*radius), point(*center)));
+            }
+            Shape::Rect { .. } | Shape::Polygon { .. } if d.style.outline => {
+                let pts = shape.outline();
+                lines.push(format!("Y4 {} {THIN} {} 0 ", color(edge_ink(d)), pts.len()));
+                lines.extend(pts.iter().map(|p| format!("\t{} 0", point(*p))));
+            }
             Shape::Circle { center, radius, preset, .. } => {
                 lines.push(format!("G3 {} 0.000000 {} {} 0", color(preset.fill()), inch(*radius), point(*center)));
             }
             Shape::Rect { preset, .. } | Shape::Polygon { preset, .. } => {
-                let pts = d.shape.outline();
+                let pts = shape.outline();
                 lines.push(format!("F3 {} 0.000000 {}", color(preset.fill()), pts.len()));
                 lines.extend(pts.iter().map(|p| format!("\t{} 0", point(*p))));
             }
@@ -60,7 +95,7 @@ pub(crate) fn write_decor(o: &mut String, layout: &Layout, mut index: usize) -> 
         {
             lines.push(text_line(d.shape.bounds().center(), label, 12.0, 0.0));
         }
-        let _ = writeln!(o, "DRAW {index} {} 0 0 0 0.000000 0.000000 0 0.000000", d.layer);
+        let _ = writeln!(o, "DRAW {index} {} {} 0 0 0.000000 0.000000 0 0.000000", d.layer, line_type(d.style.dash));
         for l in lines {
             let _ = writeln!(o, "\t{l}");
         }
@@ -75,6 +110,7 @@ pub(crate) fn write_decor(o: &mut String, layout: &Layout, mut index: usize) -> 
 pub(crate) struct Drawing {
     pub edges: Vec<(Vec2, Vec2)>,
     pub shapes: Vec<Shape>,
+    pub style: Style,
 }
 
 /// The ready-made look closest to a colour.
@@ -98,6 +134,14 @@ fn area(pts: Vec<Vec2>, preset: Preset) -> Shape {
     Shape::Polygon { pts, preset, label: String::new() }
 }
 
+/// A drawing of one shape, with its name at most: a style applies to a whole item.
+fn only_shape(body: &[Vec<String>]) -> bool {
+    let is_shape = |t: &Vec<String>| {
+        t.first().is_some_and(|k| k.starts_with(|c: char| c.is_ascii_alphabetic()) && k != "Z" && !k.starts_with("END"))
+    };
+    body.iter().filter(|t| is_shape(t)).count() == 1
+}
+
 /// Read a `DRAW` record. Shapes of files older than XTrackCAD 3 are left out, except table edges.
 pub(crate) fn read_draw(header: &[String], body: &[Vec<String>]) -> Drawing {
     let num = |t: &[String], i: usize| -> Option<f64> { t.get(i)?.parse().ok() };
@@ -108,6 +152,9 @@ pub(crate) fn read_draw(header: &[String], body: &[Vec<String>]) -> Drawing {
     let pt = |t: &[String], i: usize| Some(place(Vec2::new(num(t, i)?, num(t, i + 1)?)));
 
     let mut out = Drawing::default();
+    out.style.dash = dash_of(num(header, 3));
+    // the ready-made look an outline was drawn from
+    let edge_like = |c: [u8; 3]| preset_like(c.map(|x| (f64::from(x) / 0.62).min(255.0) as u8));
     let mut i = 0;
     while i < body.len() {
         let t = &body[i][..];
@@ -166,6 +213,10 @@ pub(crate) fn read_draw(header: &[String], body: &[Vec<String>]) -> Drawing {
                 let start = xtc_angle_to_rad(a) + turn;
                 let n = (sweep.abs() / 7.5).ceil().max(2.0) as usize;
                 let at = |k: usize| c + Vec2::from_angle(start - (sweep * k as f64 / n as f64).to_radians()) * r;
+                if r > 0.0 && sweep.abs() >= 360.0 && only_shape(body) {
+                    out.style.outline = true;
+                    return Some(Shape::Circle { center: c, radius: r, preset: edge_like(rgb), label: String::new() });
+                }
                 (r > 0.0).then(|| stroke((0..=n).map(at).collect()))
             })(),
             // outline followed by its points, one per line
@@ -177,6 +228,9 @@ pub(crate) fn read_draw(header: &[String], body: &[Vec<String>]) -> Drawing {
                     None
                 } else if kind.starts_with('F') {
                     (pts.len() > 2).then(|| area(pts, preset_like(rgb)))
+                } else if pts.len() > 2 && t.get(4).is_none_or(|k| k != "2") && only_shape(body) {
+                    out.style.outline = true;
+                    Some(area(pts, edge_like(rgb)))
                 } else {
                     // type 2 is an open line
                     if t.get(4).is_none_or(|k| k != "2") {
@@ -229,12 +283,20 @@ mod tests {
             0,
         );
         l.add_decor(Shape::Line { pts, width: 3.0, color: Rgba([200, 30, 40, 255]) }, 0);
+        let ring = Shape::Circle { center: v(100.0, 700.0), radius: 40.0, preset: Preset::Grass, label: String::new() };
+        l.add_styled(ring, 0, Style { outline: true, dash: Dash::Dotted, ..Default::default() });
+        let plot = Shape::Polygon {
+            pts: vec![v(10.0, 500.0), v(90.0, 510.0), v(60.0, 590.0)],
+            preset: Preset::Water,
+            label: "Pré".into(),
+        };
+        l.add_styled(plot, 0, Style { outline: true, dash: Dash::Dashed, ..Default::default() });
         let (back, _) = import_xtc(&export_xtc(&l));
         assert_eq!(back.layers, l.layers);
         assert_eq!(back.table.boards.len(), 1, "the table is still told apart from the drawings");
         assert_eq!(back.decor.len(), l.decor.len());
         for (a, b) in l.decor.iter().zip(&back.decor) {
-            assert_eq!(a.layer, b.layer);
+            assert_eq!((a.layer, a.style), (b.layer, b.style));
             assert_eq!(a.shape.label_fr(), b.shape.label_fr());
             let (p, q) = (a.shape.bounds(), b.shape.bounds());
             assert!(p.min.distance(q.min) < 0.02 && p.max.distance(q.max) < 0.02, "{a:?} → {b:?}");

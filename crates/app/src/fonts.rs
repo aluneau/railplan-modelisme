@@ -23,6 +23,16 @@ const MONO: &[&str] = &[
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
 ];
 
+const SERIF: &[&str] = &[
+    "/System/Library/Fonts/Supplemental/Georgia.ttf",
+    "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSerif-Regular.ttf",
+    "/usr/share/fonts/google-noto/NotoSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+];
+
 const SYMBOLS: &[&str] = &[
     "/System/Library/Fonts/Apple Symbols.ttf",
     "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
@@ -54,11 +64,31 @@ pub fn install(ctx: &egui::Context) {
     if let Some((name, bytes)) = load_all(MONO).into_iter().next() {
         add(&name, bytes, FontFamily::Monospace, true);
     }
+    if let Some((name, bytes)) = load_all(SERIF).into_iter().next() {
+        add(&name, bytes, serif(), true);
+    }
     for (name, bytes) in load_all(SYMBOLS) {
         add(&name, bytes.clone(), FontFamily::Proportional, false);
         add(&name, bytes, FontFamily::Monospace, false);
     }
+    // letters missing from the serif font, or the whole font, come from the usual one
+    let usual = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    defs.families.entry(serif()).or_default().extend(usual);
     ctx.set_fonts(defs);
+}
+
+/// The family for labels with serifs.
+pub fn serif() -> FontFamily {
+    FontFamily::Name("serif".into())
+}
+
+pub fn family(f: model::decor::Typeface) -> FontFamily {
+    use model::decor::Typeface;
+    match f {
+        Typeface::Sans => FontFamily::Proportional,
+        Typeface::Serif => serif(),
+        Typeface::Mono => FontFamily::Monospace,
+    }
 }
 
 /// Semi-bold text (real weight on variable fonts, colour emphasis otherwise).

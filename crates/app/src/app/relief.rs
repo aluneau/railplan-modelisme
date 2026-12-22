@@ -13,7 +13,7 @@ use model::network::Step;
 #[derive(Debug, Clone, Copy)]
 pub struct HeightEdit {
     pub end: EndRef,
-    pub cm: f64,
+    pub mm: f64,
     pub at: Pos2,
 }
 
@@ -30,9 +30,7 @@ pub fn grade_color(grade: f64, max: f64) -> Color32 {
     }
 }
 
-fn cm(mm: f64) -> String {
-    format!("{:.1} cm", mm / 10.0).replace('.', ",")
-}
+use model::units::len as cm;
 
 fn pct(g: f64) -> String {
     format!("{:.1} %", g.abs()).replace('.', ",")
@@ -108,7 +106,9 @@ impl RailApp {
         if !self.layout.heights.is_empty() {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Tout déplacer").small());
-                for (label, by) in [("▲ 1 cm", 10.0), ("▼ 1 cm", -10.0)] {
+                // a centimetre, or half an inch
+                let step = if model::units::get() == model::units::Units::Metric { 10.0 } else { 12.7 };
+                for (label, by) in [(format!("▲ {}", cm(step)), step), (format!("▼ {}", cm(step)), -step)] {
                     let tip = "Monter ou descendre toutes les hauteurs fixées, sans passer sous la table";
                     if ui.small_button(label).on_hover_text(tip).clicked() {
                         self.edit(|l| l.shift_heights(by));
@@ -158,14 +158,14 @@ impl RailApp {
             self.cam.pan(self.cam.viewport.center() - px);
         }
         let gauge = self.layout.parts.first().map_or(16.5, |p| catalog::gauge_mm(&self.layout.def_of(p).scale));
-        let mut clear_cm = e.clearance / 10.0;
+        let mut clear = e.clearance;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Hauteur libre minimale").small());
             let r = ui
-                .add(crate::library::num(&mut clear_cm).range(2.0..=30.0).speed(0.1).fixed_decimals(1).suffix(" cm"))
+                .add(crate::library::len_field(&mut clear, 20.0..=300.0))
                 .on_hover_text("D'un rail à l'autre, tablier compris");
             if r.changed() {
-                self.layout.relief.min_clearance = Some(clear_cm * 10.0);
+                self.layout.relief.min_clearance = Some(clear);
                 self.rev += 1;
             }
         });
@@ -237,7 +237,7 @@ impl RailApp {
             if let Some(k) = node_under {
                 self.height_edit = Some(HeightEdit {
                     end: e.end_of[k],
-                    cm: e.height[k] / 10.0,
+                    mm: e.height[k],
                     at: self.cam.to_screen(e.pos[k]) + UVec2::new(14.0, -10.0),
                 });
             } else if let Some(id) = part_under {
@@ -357,23 +357,17 @@ impl RailApp {
                 egui::Frame::popup(ui.style()).fill(pal.card).show(ui, |ui| {
                     ui.label(bold("Hauteur du rail"));
                     ui.horizontal(|ui| {
-                        let r = ui.add(
-                            crate::library::num(&mut ed.cm)
-                                .range(-30.0..=200.0)
-                                .speed(0.1)
-                                .fixed_decimals(1)
-                                .suffix(" cm"),
-                        );
+                        let r = ui.add(crate::library::len_field(&mut ed.mm, -300.0..=2000.0));
                         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            commit = Some(ed.cm);
+                            commit = Some(ed.mm);
                         }
                         if ui.button("✔ Fixer").clicked() {
-                            commit = Some(ed.cm);
+                            commit = Some(ed.mm);
                         }
                     });
                     ui.horizontal(|ui| {
-                        for v in [0.0, 5.0, 8.0, 10.0, 15.0] {
-                            if ui.small_button(format!("{v:.0}")).on_hover_text(format!("{v:.0} cm")).clicked() {
+                        for v in [0.0, 50.0, 80.0, 100.0, 150.0] {
+                            if ui.small_button(model::units::bare(v)).on_hover_text(cm(v)).clicked() {
                                 commit = Some(v);
                             }
                         }
@@ -393,7 +387,7 @@ impl RailApp {
         );
         self.height_edit = Some(ed);
         if let Some(v) = commit {
-            self.edit(|l| l.set_height(ed.end.part, ed.end.end, v * 10.0, partner));
+            self.edit(|l| l.set_height(ed.end.part, ed.end.end, v, partner));
             self.height_edit = None;
         } else if clear {
             self.edit(|l| l.clear_height(ed.end.part, ed.end.end, partner));

@@ -177,6 +177,66 @@ pub fn num<N: egui::emath::Numeric>(v: &mut N) -> egui::DragValue<'_> {
         .custom_parser(parse_num)
 }
 
+/// Names for the lists that screen readers announce.
+pub trait Named {
+    fn show_named<R>(
+        self,
+        ui: &mut egui::Ui,
+        name: &str,
+        items: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::InnerResponse<Option<R>>;
+}
+
+impl Named for egui::ComboBox<'_> {
+    fn show_named<R>(
+        self,
+        ui: &mut egui::Ui,
+        name: &str,
+        items: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::InnerResponse<Option<R>> {
+        let r = self.show_ui(ui, items);
+        ui.ctx().accesskit_node_builder(r.response.id, |n| n.set_label(name));
+        r
+    }
+}
+
+/// A length field in the user's unit (cm or inches). The value and its range are in millimetres.
+pub fn len_field(mm: &mut f64, range: std::ops::RangeInclusive<f64>) -> egui::DragValue<'_> {
+    unit_field(mm, range, model::units::long(), 1)
+}
+
+/// The same for small sizes (mm or inches).
+pub fn small_field(mm: &mut f64, range: std::ops::RangeInclusive<f64>) -> egui::DragValue<'_> {
+    unit_field(mm, range, model::units::short(), 1)
+}
+
+fn unit_field<'a>(
+    mm: &'a mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    (k, unit): (f64, &'static str),
+    decimals: usize,
+) -> egui::DragValue<'a> {
+    let inches = unit == "po";
+    egui::DragValue::from_get_set(move |v| {
+        if let Some(v) = v {
+            *mm = v * k;
+        }
+        *mm / k
+    })
+    .range(range.start() / k..=range.end() / k)
+    .speed(if inches {
+        0.05
+    } else if k == 1.0 {
+        0.5
+    } else {
+        0.1
+    })
+    .max_decimals(if inches { 3 } else { decimals })
+    .custom_formatter(|v, d| egui::emath::format_with_decimals_in_range(v, d).replace('.', ","))
+    .custom_parser(parse_num)
+    .suffix(format!(" {unit}"))
+}
+
 fn parse_num(s: &str) -> Option<f64> {
     let s: String = s
         .chars()
@@ -190,18 +250,12 @@ fn parse_num(s: &str) -> Option<f64> {
     s.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.').parse().ok()
 }
 
-/// A length in mm shown in cm: "180", or "85,6" when not a whole number.
-pub fn cm(mm: f64) -> String {
-    let v = (mm.round() / 10.0 * 10.0).round() / 10.0;
-    if (v - v.round()).abs() < 1e-9 { format!("{v:.0}") } else { fr(v, 1) }
-}
-
 /// One line of the wood cutting list: "2×  Longeron 70 × 22 mm — 180 cm".
 pub fn cut_text(c: &model::table::CutLine) -> String {
     if c.panel_depth > 0.0 {
-        format!("{}×  {} — {} × {} cm", c.count, c.label, cm(c.length), cm(c.panel_depth))
+        format!("{}×  {} — {}", c.count, c.label, model::units::size(c.length, c.panel_depth))
     } else {
-        format!("{}×  {} — {} cm", c.count, c.label, cm(c.length))
+        format!("{}×  {} — {} {}", c.count, c.label, model::units::bare(c.length), model::units::long().1)
     }
 }
 

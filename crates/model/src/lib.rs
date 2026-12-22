@@ -13,6 +13,7 @@ pub mod network;
 pub mod shaping;
 pub mod sim;
 pub mod table;
+pub mod units;
 
 pub mod dcc;
 pub mod power;
