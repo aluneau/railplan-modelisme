@@ -2,7 +2,7 @@
 
 [English](guide.md)
 
-Les noms en **gras** sont ceux que vous voyez à l'écran. Sous Linux, lisez `Ctrl` au lieu de `⌘` et `Maj` au lieu de `⇧`.
+Les noms en **gras** sont ceux que vous voyez à l'écran. Sous Linux et Windows, lisez `Ctrl` au lieu de `⌘` et `Maj` au lieu de `⇧`.
 
 railplan parle français et anglais. Il démarre dans la langue de l'ordinateur ; **Fichier → Préférences…** (`⌘,`) en change.
 

@@ -4,7 +4,7 @@
 
 **Dessinez un réseau de trains miniatures, voyez-le en 3D et faites-y rouler vos trains.**
 
-Un logiciel libre de tracé de voies pour macOS et Linux, écrit en Rust. Un successeur plus accueillant de XTrackCAD :
+Un logiciel libre de tracé de voies pour macOS, Windows et Linux, écrit en Rust. Un successeur plus accueillant de XTrackCAD :
 il lit les mêmes 337 bibliothèques de voies et les mêmes fichiers.
 
 ![Deux trains sur une ligne de montagne qui passe au-dessus d'elle-même](docs/images/trains.gif)
@@ -42,11 +42,14 @@ cadres en bois avec leur liste de coupe, des calques, des textes et des cotes, l
 
 ## Installer
 
-**Sur un Mac, sans rien compiler :** ouvrez la dernière exécution réussie de la
-[fabrication macOS](https://github.com/aluneau/railplan-modelisme/actions/workflows/macos.yml), connectez-vous à GitHub et
-téléchargez `railplan-macos` en bas de la page. L'application marche sur Apple silicon et sur Intel. Elle n'est pas signée
-avec un compte Apple : la première fois, macOS refuse de l'ouvrir. Allez dans **Réglages Système → Confidentialité et
-sécurité** et cliquez **Ouvrir quand même**.
+Téléchargez-le depuis la [page des versions](https://github.com/aluneau/railplan-modelisme/releases/latest) :
+
+- **Mac** (Apple silicon et Intel) : `railplan-…-macos.zip`. Ouvrez-le et mettez `railplan` dans vos Applications. Il n'est
+  pas signé avec un compte Apple : la première fois, macOS refuse de l'ouvrir. Allez dans **Réglages Système →
+  Confidentialité et sécurité** et cliquez **Ouvrir quand même**.
+- **Windows** (64 bits) : `railplan-…-windows.zip`. Extrayez tout le dossier, puis ouvrez `railplan.exe`. Il n'est pas signé
+  non plus : si Windows affiche un avertissement, cliquez **Informations complémentaires**, puis **Exécuter quand même**.
+- **Linux :** compilez-le depuis les sources, ci-dessous.
 
 **Depuis les sources,** il faut [Rust](https://rustup.rs) 1.95 ou plus récent.
 
@@ -57,6 +60,7 @@ cargo run --release -p railplan
 ```
 
 - **Application macOS :** `tools/bundle-macos.sh` fabrique `dist/railplan.app`.
+- **Application Windows :** `tools/bundle-windows.sh`, dans Git Bash, fabrique le zip.
 - **Linux :** la compilation demande les paquets habituels ; sur Debian ou Ubuntu :
   `sudo apt install build-essential pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev`.
   `tools/install-linux.sh` l'installe ensuite pour vous, avec son icône et son entrée dans le menu des applications.
@@ -98,7 +102,7 @@ tools/pictures.sh             # refaire toutes les images de cette page (demande
 | `app` | l'application (egui) |
 | `mcp` | le serveur pour assistants IA |
 
-Chaque envoi est testé et compilé pour macOS, et testé et installé sur Linux. Envoyer une étiquette comme `v0.1.0`, égale à
+Chaque envoi est testé sur macOS, Linux et Windows, et compilé pour eux. Envoyer une étiquette comme `v0.1.0`, égale à
 la version de `Cargo.toml`, publie aussi l'application sur GitHub.
 
 ## Licence

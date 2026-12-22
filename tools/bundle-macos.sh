@@ -26,6 +26,7 @@ cp LICENSE "$APP/Contents/Resources/LICENSE"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 # a number of its own for each build: macOS keeps what it knew of an application whose number is the same
 BUILD=$(date +%Y%m%d.%H%M)
+# LSRequiresNativeExecution: on Apple silicon, never the Intel half, which macOS 28 will not run there
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -40,6 +41,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSRequiresNativeExecution</key><true/>
 </dict></plist>
 PLIST
 # signed without an Apple account: enough to run, not to skip the first-launch warning

@@ -1584,18 +1584,26 @@ impl RailApp {
             let seg_w = 128.0 * modes.len() as f32 + 8.0;
             let free = ui.available_width() - 90.0;
             ui.add_space(((free - seg_w) / 2.0).max(8.0));
+            // on a small screen the tabs get narrower, then lose their signs
+            let narrow = free < seg_w + 8.0;
+            let tab_w = if narrow { ((free - 24.0) / modes.len() as f32 - 2.0).max(40.0) } else { 124.0 };
+            let signs = free > 350.0;
             egui::Frame::new().fill(pal.bg).corner_radius(9).inner_margin(3).stroke(Stroke::new(1.0, pal.border)).show(
                 ui,
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
+                    if narrow {
+                        ui.spacing_mut().button_padding.x = 5.0;
+                    }
                     for (m, label, tip) in modes {
+                        let label = if signs { label } else { label.split_once(' ').map_or(label, |(_, l)| l) };
                         let on = self.mode == m;
                         let text = bold(label).color(if on { Color32::WHITE } else { pal.text });
                         let b = egui::Button::new(text)
                             .fill(if on { pal.accent } else { Color32::TRANSPARENT })
                             .stroke(Stroke::NONE)
                             .corner_radius(7)
-                            .min_size(UVec2::new(124.0, 26.0));
+                            .min_size(UVec2::new(tab_w, 26.0));
                         if ui.add(b).on_hover_text(tip).clicked() && !on {
                             self.set_mode(m);
                         }

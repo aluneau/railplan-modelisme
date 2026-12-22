@@ -2076,3 +2076,18 @@ fn owned_track_is_taken_off_the_order() {
     h.run_steps(3);
     assert_eq!(h.state().settings.owned.total(), all + 1);
 }
+
+#[test]
+fn every_mode_can_be_reached_on_a_small_screen() {
+    for width in [960.0, 1024.0, 1280.0] {
+        let mut h = Harness::builder().with_size(UVec2::new(width, 700.0)).build_eframe(|cc| RailApp::new(cc));
+        h.run_steps(3);
+        let help = h.get_by_label("?").rect();
+        let run = h.get_all_by_label_contains("Exploiter").next().unwrap();
+        assert!(run.rect().right() < help.left(), "{width}: {:?} {help:?}", run.rect());
+        run.click();
+        h.run_steps(3);
+        assert_eq!(h.state().mode, Mode::Operate);
+        screenshot(&mut h, &format!("small_{width}"));
+    }
+}

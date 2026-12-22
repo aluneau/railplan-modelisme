@@ -2,7 +2,7 @@
 
 [Français](guide.fr.md)
 
-Names in **bold** are what you see on screen. On Linux, read `Ctrl` for `⌘`.
+Names in **bold** are what you see on screen. On Linux and Windows, read `Ctrl` for `⌘`.
 
 railplan speaks English and French. It starts in the language of your computer; **File → Preferences…** (`⌘,`) changes it.
 

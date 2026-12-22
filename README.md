@@ -4,7 +4,7 @@
 
 **Design a model railway, see it in 3D, and run trains on it.**
 
-A free track planner for macOS and Linux, written in Rust. A friendlier successor to XTrackCAD:
+A free track planner for macOS, Windows and Linux, written in Rust. A friendlier successor to XTrackCAD:
 it reads the same 337 track libraries and the same files.
 
 ![Two trains on a mountain line that climbs over itself](docs/images/trains.gif)
@@ -40,11 +40,14 @@ SVG, DXF and PNG export, and XTrackCAD `.xtc` files both ways.
 
 ## Install
 
-**On a Mac, without building anything:** open the latest successful run of the
-[macOS build](https://github.com/aluneau/railplan-modelisme/actions/workflows/macos.yml), sign in to GitHub, and download
-`railplan-macos` at the bottom of the page. It runs on Apple silicon and Intel. The application is not signed with an
-Apple account: the first time, macOS refuses to open it. Go to **System Settings → Privacy & Security** and click
-**Open Anyway**.
+Download it from the [releases page](https://github.com/aluneau/railplan-modelisme/releases/latest):
+
+- **Mac** (Apple silicon and Intel): `railplan-…-macos.zip`. Unpack it and move `railplan` to your Applications. It is not
+  signed with an Apple account: the first time, macOS refuses to open it. Go to **System Settings → Privacy & Security**
+  and click **Open Anyway**.
+- **Windows** (64-bit): `railplan-…-windows.zip`. Unpack the whole folder, then open `railplan.exe` in it. It is not signed
+  either: if Windows shows a warning, click **More info**, then **Run anyway**.
+- **Linux:** build it from the source, below.
 
 **From the source,** you need [Rust](https://rustup.rs) 1.95 or later.
 
@@ -55,6 +58,7 @@ cargo run --release -p railplan
 ```
 
 - **macOS application:** `tools/bundle-macos.sh` makes `dist/railplan.app`.
+- **Windows application:** `tools/bundle-windows.sh`, in Git Bash, makes the zip.
 - **Linux:** building needs the usual desktop packages; on Debian or Ubuntu:
   `sudo apt install build-essential pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev`.
   `tools/install-linux.sh` then installs it for you, with its icon and its entry in the applications menu.
@@ -96,7 +100,7 @@ tools/pictures.sh             # take every picture of this page again (needs ffm
 | `app` | the application (egui) |
 | `mcp` | the server for AI assistants |
 
-Every push is tested and built for macOS, and tested and installed on Linux. Pushing a tag such as `v0.1.0`, equal to the version in `Cargo.toml`,
+Every push is tested on macOS, Linux and Windows, and built for them. Pushing a tag such as `v0.1.0`, equal to the version in `Cargo.toml`,
 also publishes the application as a GitHub release.
 
 ## Licence
