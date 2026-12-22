@@ -100,7 +100,7 @@ impl RailApp {
             return;
         }
         self.network();
-        if self.playing && !self.sim.trains.is_empty() {
+        if self.playing && !self.sim.trains.is_empty() && !self.filming() {
             let dt = (ctx.input(|i| i.stable_dt) as f64).min(0.1) * self.time_factor;
             let n = (dt / 0.02).ceil().max(1.0) as usize;
             for _ in 0..n {

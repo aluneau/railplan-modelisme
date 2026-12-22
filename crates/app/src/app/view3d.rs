@@ -54,6 +54,14 @@ pub struct View3d {
     gpu: Arc<Mutex<Option<Result<Gpu, String>>>>,
 }
 
+impl View3d {
+    /// Walk round the layout.
+    pub(super) fn turn(&mut self, by: f64) {
+        self.yaw += by;
+        self.moved = true;
+    }
+}
+
 impl Default for View3d {
     fn default() -> Self {
         View3d {

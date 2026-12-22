@@ -169,6 +169,7 @@ pub struct RailApp {
     ctl: control_ui::ControlUi,
     elec: power_ui::PowerUi,
     edit_ui: edit_ui::EditUi,
+    film: Option<showcase::Film>,
     /// Buildings of the libraries, read when first asked for.
     buildings: Option<Vec<catalog::structures::Building>>,
     building_query: String,
@@ -215,7 +216,10 @@ pub struct RailApp {
 
 impl RailApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
+        // a demonstration neither reads nor changes what the user has set
+        let demo = std::env::var_os("RAILPLAN_DEMO").is_some();
+        let stored = cc.storage.filter(|_| !demo).and_then(|s| eframe::get_value(s, "settings"));
+        let settings: Settings = stored.unwrap_or_default();
         let pal = theme::palette(settings.dark);
         crate::fonts::install(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, &pal);
@@ -254,7 +258,7 @@ impl RailApp {
             toast: None,
             leaving: None,
             quit_ok: false,
-            demo: false,
+            demo,
             draft_rev: 0,
             trains_touched: false,
             field_edit: None,
@@ -275,6 +279,7 @@ impl RailApp {
             ctl: Default::default(),
             elec: Default::default(),
             edit_ui: Default::default(),
+            film: None,
             buildings: None,
             building_query: String::new(),
             elev: Elevations::default(),
@@ -312,7 +317,6 @@ impl RailApp {
         {
             app.open_path(&path);
         }
-        app.demo = std::env::var_os("RAILPLAN_DEMO").is_some();
         if !app.demo
             && let Some(d) = cc.storage.and_then(|s| eframe::get_value::<Option<Draft>>(s, "draft")).flatten()
         {
@@ -343,6 +347,16 @@ impl RailApp {
                         }
                     }
                 }
+                "showcase" => self.demo_showcase(),
+                "mountain" => self.demo_mountain(),
+                "operate" => {
+                    self.set_mode(Mode::Operate);
+                    self.playing = true;
+                }
+                "near" => self.view3d.zoom(1.45),
+                "heights" => self.set_mode(Mode::Relief),
+                "drawing" => self.set_mode(Mode::Decor),
+                s if s.starts_with("film:") => self.start_film(&s[5..]),
                 "ruler" => {
                     self.edit_ui.ruler =
                         Some(vec![Vec2::new(500.0, 300.0), Vec2::new(1100.0, 300.0), Vec2::new(1300.0, 650.0)]);
@@ -2345,6 +2359,7 @@ impl eframe::App for RailApp {
             ctx.request_repaint_after(self.auto_save_interval());
         }
         self.shortcuts(&ctx);
+        self.film_step(&ctx);
         let pal = self.pal;
 
         let title = format!(
@@ -2435,7 +2450,7 @@ impl eframe::App for RailApp {
                 ctx.request_repaint();
             }
         }
-        let picture = self.edit_ui.picture.is_some();
+        let picture = self.edit_ui.picture.is_some() || self.bare_view();
         if (!self.layout.parts.is_empty() || self.view3d.on) && !picture {
             let canvas = self.cam.viewport;
             if self.view3d.on {
@@ -2464,8 +2479,8 @@ impl eframe::App for RailApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, "settings", &self.settings);
         if !self.demo {
+            eframe::set_value(storage, "settings", &self.settings);
             let draft = (self.dirty() && !self.quit_ok)
                 .then(|| Draft { json: self.document().to_json(), file: self.file.clone() });
             eframe::set_value(storage, "draft", &draft);
@@ -2484,6 +2499,7 @@ mod part_designer;
 mod power_ui;
 mod relief;
 mod shaping_tools;
+mod showcase;
 
 mod table_edit;
 mod view3d;

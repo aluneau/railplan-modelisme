@@ -1,4 +1,4 @@
-# railplan pour les agents IA (serveur MCP)
+# railplan pour les assistants IA (serveur MCP)
 
 `railplan-mcp` est un serveur [Model Context Protocol](https://modelcontextprotocol.io) :
 il permet à un assistant IA (Claude Desktop, Claude Code…) de dessiner un réseau avec les
