@@ -42,7 +42,7 @@ impl RailApp {
         (0..self.layout.def_of(p).ends.len()).filter(|e| !inside(*e)).collect()
     }
 
-    fn current_scale(&mut self) -> String {
+    pub(super) fn current_scale(&mut self) -> String {
         if let Some(p) = self.layout.parts.first() {
             return self.layout.def_of(p).scale.clone();
         }

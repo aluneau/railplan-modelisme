@@ -309,8 +309,77 @@ impl RailApp {
             }
         });
 
+        self.buildings_section(ui);
         self.layers_section(ui);
         self.background_section(ui);
+    }
+
+    /// Ready-made buildings of the libraries, at their real size.
+    fn buildings_section(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        Self::section(ui, &pal, "Bâtiments du commerce");
+        let field = egui::TextEdit::singleline(&mut self.building_query).hint_text("station, church, Walthers…");
+        let r = ui.add(field.desired_width(ui.available_width()));
+        if (r.gained_focus() || !self.building_query.is_empty()) && self.buildings.is_none() {
+            let dir = crate::library::params_dir();
+            self.buildings = Some(dir.map(|d| catalog::structures::load_dir(&d)).unwrap_or_default());
+        }
+        let words: Vec<String> = self.building_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        if words.is_empty() {
+            let hint = "Bâtiments des bibliothèques XTrackCAD, à leurs vraies dimensions. Surtout des marques américaines, \
+                        aux noms anglais ; pour les autres, dessinez un rectangle.";
+            ui.label(RichText::new(hint).small().color(pal.text_weak));
+            return;
+        }
+        let scale = self.current_scale();
+        let Some(all) = &self.buildings else { return };
+        let found: Vec<&catalog::structures::Building> = (all.iter())
+            .filter(|b| b.scale.eq_ignore_ascii_case(&scale))
+            .filter(|b| {
+                let t = b.search_text();
+                words.iter().all(|w| t.contains(w))
+            })
+            .collect();
+        let n = found.len();
+        let text = match n {
+            0 => format!("Aucun bâtiment à ce nom à l'échelle {scale}"),
+            _ => format!("{n} résultat{} à l'échelle {scale}", super::plural(n)),
+        };
+        ui.label(RichText::new(text).small().color(pal.text_weak));
+        let mut chosen = None;
+        for b in found.into_iter().take(30) {
+            let size = format!("{} · {} × {}", b.maker, cm(b.size.x), cm(b.size.y));
+            let text = super::two_tone(&format!("{}\n", b.name), &size, &pal);
+            let button = egui::Button::new(text).wrap_mode(egui::TextWrapMode::Truncate);
+            if ui.add(button.min_size(UVec2::new(ui.available_width(), 0.0))).clicked() {
+                chosen = Some(b.clone());
+            }
+        }
+        if n > 30 {
+            ui.label(RichText::new("Précisez la recherche pour voir la suite.").small().color(pal.text_weak));
+        }
+        if let Some(b) = chosen {
+            self.place_building(&b);
+        }
+    }
+
+    pub(super) fn place_building(&mut self, b: &catalog::structures::Building) {
+        if !self.layer_ready() {
+            return;
+        }
+        let shape = Shape::Rect {
+            center: self.cam.to_world(self.cam.viewport.center()),
+            w: b.size.x,
+            h: b.size.y,
+            angle: 0.0,
+            preset: Preset::for_structure(&b.name),
+            label: b.name.clone(),
+        };
+        let layer = self.layout.current_layer;
+        let id = self.edit(|l| l.add_decor(shape, layer));
+        self.decor_sel = Some(id);
+        self.set_decor_tool(DecorTool::Select);
+        self.notify("Bâtiment posé au milieu de la vue : glissez-le à sa place", ToastKind::Success);
     }
 
     fn layers_section(&mut self, ui: &mut Ui) {
@@ -576,6 +645,13 @@ impl RailApp {
                 self.decor_sel = None;
             }
         });
+        ui.horizontal(|ui| {
+            for (label, front) in [("Premier plan", true), ("Arrière-plan", false)] {
+                if ui.button(label).on_hover_text("Dessiner par-dessus ou par-dessous le reste du décor").clicked() {
+                    self.edit(|l| l.restack_decor(id, front));
+                }
+            }
+        });
     }
 
     fn duplicate_decor(&mut self) {
@@ -672,7 +748,7 @@ impl RailApp {
     }
 
     /// Snap to track ends when close (screen distance).
-    fn snap_point(&self, w: Vec2) -> Vec2 {
+    pub(super) fn snap_point(&self, w: Vec2) -> Vec2 {
         let mut best = (10.0_f32, w);
         for p in &self.layout.parts {
             for e in self.layout.world_ends(p) {

@@ -105,6 +105,18 @@ impl RailApp {
                 .color(pal.text_weak),
         );
 
+        if !self.layout.heights.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Tout déplacer").small());
+                for (label, by) in [("▲ 1 cm", 10.0), ("▼ 1 cm", -10.0)] {
+                    let tip = "Monter ou descendre toutes les hauteurs fixées, sans passer sous la table";
+                    if ui.small_button(label).on_hover_text(tip).clicked() {
+                        self.edit(|l| l.shift_heights(by));
+                    }
+                }
+            });
+        }
+
         Self::section(ui, &pal, "Pentes");
         for (label, g) in
             [("à plat", 0.0), ("douce", max * 0.5), ("forte, à la limite", max * 0.9), ("trop forte", max * 1.5)]

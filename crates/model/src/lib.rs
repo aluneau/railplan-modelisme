@@ -5,6 +5,7 @@ mod analysis;
 pub mod control;
 pub mod decor;
 pub mod dxf;
+pub mod edit;
 pub mod elevation;
 pub mod flex;
 mod history;
@@ -56,6 +57,9 @@ pub struct PlacedPart {
     pub layer: usize,
     #[serde(default, skip_serializing_if = "Structure::is_ground")]
     pub structure: Structure,
+    /// Parts with the same number are picked together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
 }
 
 /// What the track runs on: drawn differently, so hidden track stays readable.
@@ -124,6 +128,9 @@ pub struct Layout {
     /// Electrical side, when the user wants it.
     #[serde(default, skip_serializing_if = "power::PowerSettings::is_default")]
     pub power: power::PowerSettings,
+    /// Free notes about the project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
     next_id: PartId,
 }
 
@@ -145,6 +152,7 @@ impl Default for Layout {
             background: None,
             control: control::Control::default(),
             power: Default::default(),
+            notes: String::new(),
             next_id: 1,
         }
     }
@@ -303,6 +311,7 @@ impl Layout {
             transform,
             layer: self.current_layer,
             structure: Structure::Ground,
+            group: None,
         });
         id
     }

@@ -65,6 +65,10 @@ struct Settings {
     /// The user's rolling stock, kept across layouts.
     #[serde(default)]
     stock: model::stock::Inventory,
+
+    /// Unit prices typed by the user, by article.
+    #[serde(default)]
+    prices: std::collections::BTreeMap<String, f64>,
 }
 
 /// The joint the last placed part hangs from, so Tab can flip it.
@@ -164,6 +168,10 @@ pub struct RailApp {
     stock: stock_ui::StockUi,
     ctl: control_ui::ControlUi,
     elec: power_ui::PowerUi,
+    edit_ui: edit_ui::EditUi,
+    /// Buildings of the libraries, read when first asked for.
+    buildings: Option<Vec<catalog::structures::Building>>,
+    building_query: String,
 
     // heights mode
     elev: Elevations,
@@ -266,6 +274,9 @@ impl RailApp {
             stock: Default::default(),
             ctl: Default::default(),
             elec: Default::default(),
+            edit_ui: Default::default(),
+            buildings: None,
+            building_query: String::new(),
             elev: Elevations::default(),
             elev_rev: u64::MAX,
             height_edit: None,
@@ -332,6 +343,12 @@ impl RailApp {
                         }
                     }
                 }
+                "ruler" => {
+                    self.edit_ui.ruler =
+                        Some(vec![Vec2::new(500.0, 300.0), Vec2::new(1100.0, 300.0), Vec2::new(1300.0, 650.0)]);
+                }
+                s if s.starts_with("png:") => self.edit_ui.picture = Some((s[4..].into(), 0)),
+                "order" => self.show_order = true,
                 "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
                 "help" => self.show_help = true,
                 "trains" => self.demo_trains(),
@@ -776,15 +793,18 @@ impl RailApp {
         self.open_path(&path);
     }
 
-    /// Open a native `.json` layout, or import an XTrackCAD `.xtc` one.
-    fn open_path(&mut self, path: &std::path::Path) {
-        let is_xtc = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xtc"));
-        let loaded = if is_xtc {
+    fn read_layout(path: &std::path::Path) -> Result<(Layout, model::xtc::XtcReport), String> {
+        if is_xtc(path) {
             std::fs::read(path).map_err(|e| e.to_string()).map(|b| model::xtc::import_xtc(&catalog::decode(&b)))
         } else {
             Layout::load(path).map(|l| (l, Default::default())).map_err(|e| e.to_string())
-        };
-        let (layout, report) = match loaded {
+        }
+    }
+
+    /// Open a native `.json` layout, or import an XTrackCAD `.xtc` one.
+    fn open_path(&mut self, path: &std::path::Path) {
+        let is_xtc = is_xtc(path);
+        let (layout, report) = match Self::read_layout(path) {
             Ok(x) => x,
             Err(e) => {
                 self.notify(format!("Ouverture impossible : {e}"), ToastKind::Error);
@@ -807,6 +827,9 @@ impl RailApp {
             // an import is a new document: saving writes railplan's own format
             self.file = None;
             let mut msg = format!("Importé : {} pièces, {} tronçons de voie flexible", report.parts, report.flex);
+            if report.buildings > 0 {
+                msg += &format!(", {} bâtiment{}", report.buildings, plural(report.buildings));
+            }
             if report.approximated > 0 {
                 msg += &format!(" ({} transitions approchées)", report.approximated);
             }
@@ -923,7 +946,12 @@ impl RailApp {
     // ------------------------------------------------------------------ keyboard
 
     fn window_open(&self) -> bool {
-        self.show_help || self.show_order || self.designer.open || self.stock.open || self.elec.sheets
+        self.show_help
+            || self.edit_ui.notes
+            || self.show_order
+            || self.designer.open
+            || self.stock.open
+            || self.elec.sheets
     }
 
     /// Close one window, the last drawn first.
@@ -933,6 +961,7 @@ impl RailApp {
             &mut self.stock.open,
             &mut self.designer.open,
             &mut self.show_order,
+            &mut self.edit_ui.notes,
             &mut self.show_help,
         ];
         if let Some(w) = open.into_iter().find(|w| **w) {
@@ -1027,6 +1056,7 @@ impl RailApp {
             }
             return;
         }
+        self.edit_shortcuts(ctx);
         if take(none, Key::Tab) {
             self.cycle_orientation();
         }
@@ -1034,7 +1064,10 @@ impl RailApp {
             self.delete_selection();
         }
         if take(none, Key::Escape) {
-            if self.helix_form.is_some() || self.table_form.open.is_some() {
+            if self.edit_ui.ruler.is_some() || self.edit_ui.bring {
+                self.edit_ui.ruler = None;
+                self.edit_ui.bring = false;
+            } else if self.helix_form.is_some() || self.table_form.open.is_some() {
                 self.helix_form = None;
                 self.table_form.open = None;
             } else if self.flex_from.is_some() {
@@ -1092,6 +1125,10 @@ impl RailApp {
                     self.leave(ui.ctx(), Leave::Open);
                     ui.close();
                 }
+                if item(ui, "Insérer un réseau…", "") {
+                    self.insert_file();
+                    ui.close();
+                }
                 if item(ui, "Enregistrer", "⌘S") {
                     self.save(false);
                     ui.close();
@@ -1101,6 +1138,10 @@ impl RailApp {
                     ui.close();
                 }
                 ui.separator();
+                if item(ui, "Notes du projet…", "") {
+                    self.edit_ui.notes = true;
+                    ui.close();
+                }
                 if item(ui, "Matériel roulant…", "") {
                     self.stock.open = true;
                     ui.close();
@@ -1111,6 +1152,11 @@ impl RailApp {
                 }
                 ui.menu_button("Exporter", |ui| {
                     ui.set_min_width(260.0);
+                    let text = two_tone("Image PNG\n", "La vue actuelle, plan ou 3D", &pal);
+                    if ui.add(egui::Button::new(text)).clicked() {
+                        self.picture_dialog();
+                        ui.close();
+                    }
                     for (fmt, title, sub) in [
                         (ExportFormat::Svg, "Plan SVG 1:1", "Image vectorielle avec la liste des pièces (⌘E)"),
                         (ExportFormat::Dxf, "Dessin DXF", "Pour un logiciel de CAO ou une découpe laser"),
@@ -1132,6 +1178,7 @@ impl RailApp {
                     ui.close();
                 }
             });
+            ui.menu_button("Édition ▾", |ui| self.edit_menu(ui));
             ui.menu_button("Modèles ▾", |ui| {
                 ui.set_min_width(300.0);
                 for t in Template::ALL {
@@ -1144,14 +1191,17 @@ impl RailApp {
                 }
             });
             ui.separator();
-            if ui.add_enabled(self.history.can_undo(), egui::Button::new("Annuler")).on_hover_text(keys("⌘Z")).clicked()
+            if ui
+                .add_enabled(self.history.can_undo(), egui::Button::new("↶"))
+                .on_hover_text(keys("Annuler (⌘Z)"))
+                .clicked()
                 && self.history.undo(&mut self.layout)
             {
                 self.rev += 1;
             }
             if ui
-                .add_enabled(self.history.can_redo(), egui::Button::new("Rétablir"))
-                .on_hover_text(keys("⇧⌘Z"))
+                .add_enabled(self.history.can_redo(), egui::Button::new("↷"))
+                .on_hover_text(keys("Rétablir (⇧⌘Z)"))
                 .clicked()
                 && self.history.redo(&mut self.layout)
             {
@@ -1261,6 +1311,10 @@ impl RailApp {
             };
             let hint = if let Some(h) = &operate_hint {
                 h.as_str()
+            } else if self.edit_ui.ruler.is_some() {
+                "Règle : cliquez deux points pour la distance, un troisième pour l'angle · Échap : ranger la règle"
+            } else if self.edit_ui.bring {
+                "Cliquez le point orange de la voie à amener ici · Échap : annuler"
             } else if self.active_end.is_some() {
                 "Cliquez une pièce du catalogue — ou S droite · C courbe · G/D aiguillage · Tab : changer le sens · ⌫ : retirer"
             } else if empty {
@@ -1652,6 +1706,7 @@ impl RailApp {
                         self.delete_selection();
                     }
                 });
+                self.angle_field(ui);
                 if let Some(&id) = self.selection.first() {
                     self.shaping_buttons(ui, id);
                 }
@@ -1711,6 +1766,14 @@ impl RailApp {
             self.table_input(&resp, &ctx);
         } else if resp.clicked() && self.flex_tool {
             self.flex_click(hovered_end, world, shift_now);
+        } else if resp.clicked() && self.edit_ui.ruler.is_some() {
+            if let Some(w) = world {
+                self.ruler_click(w);
+            }
+        } else if resp.clicked() && self.edit_ui.bring {
+            if let Some(e) = hovered_end {
+                self.bring_here(e);
+            }
         } else if resp.clicked() {
             let shift = shift_now;
             if let Some(e) = hovered_end {
@@ -1718,13 +1781,14 @@ impl RailApp {
                 self.last_attach = None;
             } else if let Some(id) = hovered_part {
                 if shift {
-                    if let Some(i) = self.selection.iter().position(|s| *s == id) {
-                        self.selection.remove(i);
+                    let mates = self.layout.with_groups(&[id]);
+                    if self.selection.contains(&id) {
+                        self.selection.retain(|s| !mates.contains(s));
                     } else {
-                        self.selection.push(id);
+                        self.selection.extend(mates);
                     }
                 } else {
-                    self.selection = vec![id];
+                    self.selection = self.layout.with_groups(&[id]);
                 }
             } else {
                 self.selection.clear();
@@ -1732,11 +1796,12 @@ impl RailApp {
         }
         if !edit_table && resp.secondary_clicked() {
             self.context_part = hovered_part;
+            self.edit_ui.context_end = hovered_end;
             self.context_world = world;
             if let Some(id) = hovered_part
                 && !self.selection.contains(&id)
             {
-                self.selection = vec![id];
+                self.selection = self.layout.with_groups(&[id]);
             }
         }
 
@@ -1749,7 +1814,7 @@ impl RailApp {
                 Drag::Box { start: press.unwrap_or_default() }
             } else if let Some(id) = on_part {
                 if !self.selection.contains(&id) {
-                    self.selection = vec![id];
+                    self.selection = self.layout.with_groups(&[id]);
                 }
                 Drag::Move { moved: false, snap: None }
             } else {
@@ -1788,7 +1853,7 @@ impl RailApp {
                         let mut b = Bounds::EMPTY;
                         b.include(self.cam.to_world(start));
                         b.include(self.cam.to_world(end));
-                        self.selection = self.layout.parts_in(b);
+                        self.selection = self.layout.with_groups(&self.layout.parts_in(b));
                     }
                 }
                 _ => {}
@@ -1825,6 +1890,7 @@ impl RailApp {
         self.shaping_preview(&painter);
 
         self.draw_table_overlay(&painter);
+        self.draw_ruler(&painter, world);
 
         // ghost preview of the catalogue card under the mouse
         if let (Some(def), Some(e)) = (&self.hovered_card, self.active_end)
@@ -1921,6 +1987,19 @@ impl RailApp {
         let ctx_part = self.context_part;
         resp.context_menu(|ui| {
             if ctx_part.is_none() {
+                if let Some(e) = self.edit_ui.context_end {
+                    let other = self.active_end.is_some_and(|a| a != e);
+                    let b = egui::Button::new("Amener cette voie à l'extrémité active");
+                    if ui
+                        .add_enabled(other, b)
+                        .on_disabled_hover_text("Cliquez d'abord l'extrémité d'arrivée")
+                        .clicked()
+                    {
+                        self.bring_here(e);
+                        ui.close();
+                    }
+                    return;
+                }
                 ui.label(RichText::new("Aucune pièce ici").color(pal.text_weak));
                 if ui.button("Ajuster la vue").clicked() {
                     self.fit_pending = true;
@@ -1963,6 +2042,10 @@ impl RailApp {
                 });
             }
             self.shaping_menu(ui, ctx_part);
+            if ui.button("Toute la voie raccordée").on_hover_text("Sélectionner ce qui y est joint").clicked() {
+                self.selection = self.layout.connected(&self.selection);
+                ui.close();
+            }
             ui.separator();
             if ui.button(RichText::new("Supprimer").color(pal.error)).clicked() {
                 self.delete_selection();
@@ -2103,6 +2186,11 @@ impl RailApp {
                     ("R / ⇧R", "Pivoter de 15°"),
                     ("Suppr / ⌫", "Supprimer (et reprendre à l'extrémité)"),
                     ("⌘A", "Tout sélectionner"),
+                    ("⌘X / ⌘C / ⌘V", "Couper, copier, coller (aussi d'une fenêtre à l'autre)"),
+                    ("⌘D", "Dupliquer"),
+                    ("⌘G / ⇧⌘G", "Grouper, dégrouper"),
+                    ("Flèches", "Décaler de 1 mm (⇧ : 10 mm)"),
+                    ("J", "Règle : distances et angles"),
                     ("Clic droit", "Tunnel, pont, voie parallèle, miroir…"),
                     ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
                     ("⇧ + glisser", "Sélection rectangle"),
@@ -2231,6 +2319,10 @@ fn two_tone(main: &str, weak: &str, pal: &Palette) -> egui::text::LayoutJob {
     job
 }
 
+fn is_xtc(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xtc"))
+}
+
 fn plural(n: usize) -> &'static str {
     if n > 1 { "s" } else { "" }
 }
@@ -2343,7 +2435,8 @@ impl eframe::App for RailApp {
                 ctx.request_repaint();
             }
         }
-        if !self.layout.parts.is_empty() || self.view3d.on {
+        let picture = self.edit_ui.picture.is_some();
+        if (!self.layout.parts.is_empty() || self.view3d.on) && !picture {
             let canvas = self.cam.viewport;
             if self.view3d.on {
                 self.camera_overlay(&ctx, canvas);
@@ -2358,7 +2451,12 @@ impl eframe::App for RailApp {
         self.stock_window(&ctx);
         self.sheets_window(&ctx);
         self.leave_window(&ctx);
-        self.toast_area(&ctx, self.cam.viewport);
+        self.notes_window(&ctx);
+        if picture {
+            self.picture_step(&ctx, self.cam.viewport);
+        } else {
+            self.toast_area(&ctx, self.cam.viewport);
+        }
     }
 
     fn auto_save_interval(&self) -> std::time::Duration {
@@ -2378,6 +2476,7 @@ impl eframe::App for RailApp {
 
 mod control_ui;
 mod decor_mode;
+mod edit_ui;
 mod flex_tool;
 mod operate;
 mod order;

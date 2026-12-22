@@ -102,10 +102,11 @@ impl RailApp {
                 ));
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                    egui::Grid::new("order").num_columns(4).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
+                    egui::Grid::new("order").num_columns(5).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
                         ui.label(bold("Qté"));
                         ui.label(bold("Référence"));
                         ui.label(bold("Désignation"));
+                        ui.label(bold("Prix"));
                         ui.label(bold("Rechercher"));
                         ui.end_row();
                         for b in &a.bom {
@@ -117,6 +118,7 @@ impl RailApp {
                             } else {
                                 describe_fr(&b.description)
                             });
+                            self.price_field(ui, &b.def);
                             ui.horizontal(|ui| {
                                 for (label, url) in search_links(&query(b)) {
                                     ui.hyperlink_to(label, url);
@@ -126,7 +128,10 @@ impl RailApp {
                         }
                     });
                 });
-                ui.add_space(10.0);
+                ui.add_space(6.0);
+                let lines: Vec<(String, usize)> = a.bom.iter().map(|b| (b.def.clone(), quantity(b).0)).collect();
+                self.total_label(ui, &lines);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if ui.button("Copier la liste").clicked() {
                         let mut t = String::from("Quantité\tRéférence\tDésignation\n");

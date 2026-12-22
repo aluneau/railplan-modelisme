@@ -286,6 +286,14 @@ impl Layout {
         self.decor.iter_mut().find(|d| d.id == id)
     }
 
+    /// Draw an item over all the others, or under them.
+    pub fn restack_decor(&mut self, id: DecorId, front: bool) {
+        if let Some(i) = self.decor.iter().position(|d| d.id == id) {
+            let d = self.decor.remove(i);
+            self.decor.insert(if front { self.decor.len() } else { 0 }, d);
+        }
+    }
+
     pub fn remove_decor(&mut self, ids: &[DecorId]) {
         self.decor.retain(|d| !ids.contains(&d.id));
     }

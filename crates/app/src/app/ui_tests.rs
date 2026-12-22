@@ -1421,3 +1421,124 @@ fn sensors_are_placed_and_removed_in_3d() {
     click_canvas(&mut h, lamp);
     assert!(h.state().layout.control.sensors.is_empty());
 }
+
+fn command(h: &mut Harness<'_, RailApp>, key: Key) {
+    h.key_press_modifiers(Modifiers::COMMAND, key);
+    h.run_steps(2);
+}
+
+#[test]
+fn track_is_copied_pasted_duplicated_and_grouped() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(3);
+    let ids: Vec<_> = h.state().layout.parts.iter().take(3).map(|p| p.id).collect();
+    h.state_mut().selection = ids.clone();
+    let text = h.state().layout.extract(&ids).to_json();
+    h.event(egui::Event::Copy);
+    h.run_steps(2);
+    h.event(egui::Event::Paste(text));
+    h.run_steps(2);
+    assert_eq!(h.state().layout.parts.len(), 23);
+    assert_eq!(h.state().selection.len(), 3, "what was pasted is selected");
+    assert!(ids.iter().all(|id| !h.state().selection.contains(id)));
+    h.event(egui::Event::Paste("une phrase quelconque".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().layout.parts.len(), 23, "other text is ignored");
+    command(&mut h, Key::D);
+    assert_eq!(h.state().layout.parts.len(), 26);
+    command(&mut h, Key::G);
+    let one = h.state().selection[0];
+    assert_eq!(h.state().layout.with_groups(&[one]).len(), 3);
+    h.event(egui::Event::Cut);
+    h.run_steps(2);
+    assert_eq!(h.state().layout.parts.len(), 23);
+    command(&mut h, Key::Z);
+    assert_eq!(h.state().layout.parts.len(), 26, "one undo brings the cut parts back");
+}
+
+#[test]
+fn arrows_nudge_the_selection_in_one_undo_step() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(3);
+    let id = h.state().layout.parts[0].id;
+    let x = h.state().layout.parts[0].transform.pos.x;
+    h.state_mut().selection = vec![id];
+    for _ in 0..3 {
+        press(&mut h, Key::ArrowRight);
+    }
+    assert!((h.state().layout.parts[0].transform.pos.x - x - 3.0).abs() < 1e-6);
+    command(&mut h, Key::Z);
+    assert!((h.state().layout.parts[0].transform.pos.x - x).abs() < 1e-6);
+}
+
+#[test]
+fn a_track_is_brought_to_the_active_end() {
+    let mut h = harness();
+    press(&mut h, Key::S);
+    let first = h.state().layout.parts[0].id;
+    let clip = h.state().layout.extract(&[first]);
+    let new = h.state_mut().edit(|l| l.insert(&clip, Vec2::new(300.0, 200.0)))[0];
+    h.state_mut().active_end = Some(EndRef { part: first, end: 1 });
+    h.state_mut().bring_here(EndRef { part: new, end: 0 });
+    h.run_steps(2);
+    assert_eq!(h.state_mut().analysis().joints.len(), 1);
+    // refused, and nothing to undo, when both ends are on the same track
+    let rev = h.state().rev;
+    h.state_mut().active_end = Some(EndRef { part: first, end: 0 });
+    h.state_mut().bring_here(EndRef { part: new, end: 1 });
+    assert_eq!(h.state().rev, rev);
+}
+
+#[test]
+fn the_ruler_takes_clicks_and_escape_puts_it_away() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(3);
+    press(&mut h, Key::J);
+    let c = h.state().cam.viewport.center();
+    click_canvas(&mut h, c);
+    click_canvas(&mut h, c + UVec2::new(80.0, 0.0));
+    assert_eq!(h.state().edit_ui.ruler.as_ref().unwrap().len(), 2);
+    assert!(h.state().selection.is_empty(), "measuring selects nothing");
+    press(&mut h, Key::Escape);
+    assert!(h.state().edit_ui.ruler.is_none());
+}
+
+#[test]
+fn library_buildings_are_found_and_placed_at_their_size() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.state_mut().set_mode(Mode::Decor);
+    h.state_mut().building_query = "walthers".into();
+    h.run_steps(3);
+    // read when the search is used
+    h.get_by_label_contains("résultat");
+    let b = {
+        let dir = crate::library::params_dir().unwrap();
+        catalog::structures::load_dir(&dir).into_iter().find(|b| b.scale == "HO").unwrap()
+    };
+    h.state_mut().place_building(&b);
+    let shape = h.state().layout.decor.last().unwrap().shape.clone();
+    let model::decor::Shape::Rect { w, h: depth, label, .. } = shape else { panic!("a rectangle") };
+    assert_eq!((w, depth, label), (b.size.x, b.size.y, b.name));
+}
+
+#[test]
+fn notes_and_an_inserted_layout() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(3);
+    let other = h.state().layout.clone();
+    h.state_mut().insert_layout(&other);
+    h.run_steps(3);
+    let s = h.state();
+    assert_eq!((s.layout.parts.len(), s.selection.len()), (40, 20));
+    assert!(s.layout.analyze().gaps.is_empty(), "set beside, not over");
+    h.state_mut().edit_ui.notes = true;
+    h.run_steps(3);
+    h.get_by_label_contains("Notes du projet");
+    press(&mut h, Key::Escape);
+    assert!(!h.state().edit_ui.notes);
+}

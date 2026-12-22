@@ -1,0 +1,451 @@
+//! The « Édition » menu and what it starts: copy and paste, selection by what is joined,
+//! groups, bringing two tracks together, the ruler, notes and pictures of the view.
+
+use super::{Mode, RailApp, ToastKind, bold, keys, plural};
+use crate::library::fr;
+use egui::{Align2, Color32, FontId, Rect, RichText, Stroke, Ui, Vec2 as UVec2};
+use geom::Vec2;
+use model::{EndRef, Layout, PartId};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+pub struct EditUi {
+    /// What was copied last, for the menu (the shortcuts go through the system's clipboard).
+    clip: Option<Layout>,
+    /// Points clicked with the ruler: a distance, then an angle.
+    pub ruler: Option<Vec<Vec2>>,
+    /// Waiting for a click on the end of the track to bring to the active end.
+    pub bring: bool,
+    /// Free end under the last right click.
+    pub context_end: Option<EndRef>,
+    pub notes: bool,
+    angle: f64,
+    /// Picture being taken: where it goes, and frames drawn without the buttons over the view.
+    pub picture: Option<(PathBuf, u8)>,
+    /// Where the window's image arrives.
+    shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
+}
+
+impl RailApp {
+    pub(super) fn edit_menu(&mut self, ui: &mut Ui) {
+        let build = self.mode == Mode::Build;
+        let some = build && !self.selection.is_empty();
+        let track = build && !self.layout.parts.is_empty();
+        let item = |ui: &mut Ui, on: bool, title: &str, key: &str| {
+            let b = egui::Button::new(title).shortcut_text(keys(key)).min_size(UVec2::new(270.0, 0.0));
+            let r = ui.add_enabled(on, b);
+            if r.clicked() {
+                ui.close();
+            }
+            r.clicked()
+        };
+        if !build {
+            ui.label(
+                RichText::new("Pour modifier la voie, passez en mode Construire.").small().color(self.pal.text_weak),
+            );
+        }
+        if item(ui, some, "Couper", "⌘X") {
+            self.copy_selection(ui.ctx());
+            self.delete_selection();
+        }
+        if item(ui, some, "Copier", "⌘C") {
+            self.copy_selection(ui.ctx());
+        }
+        if item(ui, build && self.edit_ui.clip.is_some(), "Coller", "⌘V")
+            && let Some(c) = self.edit_ui.clip.clone()
+        {
+            self.paste(&c);
+        }
+        if item(ui, some, "Dupliquer", "⌘D") {
+            self.duplicate_selection();
+        }
+        ui.separator();
+        let mut select = None;
+        if item(ui, track, "Tout sélectionner", "⌘A") {
+            select = Some(self.layout.parts.iter().map(|p| p.id).collect());
+        }
+        if item(ui, some, "Toute la voie raccordée", "") {
+            select = Some(self.layout.connected(&self.selection));
+        }
+        if item(ui, track, "Inverser la sélection", "") {
+            let sel = &self.selection;
+            select = Some(self.layout.parts.iter().map(|p| p.id).filter(|id| !sel.contains(id)).collect());
+        }
+        if item(ui, track, "Pièces isolées", "") {
+            select = Some(self.layout.isolated());
+        }
+        if self.layout.layers.len() > 1 && item(ui, track, "Pièces du calque actif", "") {
+            let layer = self.layout.current_layer;
+            select = Some(self.layout.parts.iter().filter(|p| p.layer == layer).map(|p| p.id).collect());
+        }
+        if let Some(ids) = select {
+            let n = ids.len();
+            self.selection = ids;
+            self.notify(format!("{n} pièce{0} sélectionnée{0}", plural(n)), ToastKind::Info);
+        }
+        ui.separator();
+        if item(ui, build && self.selection.len() > 1, "Grouper", "⌘G") {
+            self.group_selection();
+        }
+        let grouped = self.layout.parts.iter().any(|p| p.group.is_some() && self.selection.contains(&p.id));
+        if item(ui, some && grouped, "Dégrouper", "⇧⌘G") {
+            self.ungroup_selection();
+        }
+        if item(ui, track, "Amener une voie à l'extrémité active…", "") {
+            self.start_bring();
+        }
+        if item(ui, build, "Mesurer une distance ou un angle", "J") {
+            self.toggle_ruler();
+        }
+    }
+
+    // ------------------------------------------------------------------ copy, paste, groups
+
+    pub(super) fn copy_selection(&mut self, ctx: &egui::Context) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let clip = self.layout.extract(&self.selection);
+        // as text, so that it can be pasted in another railplan window
+        ctx.copy_text(clip.to_json());
+        let n = clip.parts.len();
+        self.edit_ui.clip = Some(clip);
+        self.notify(format!("{n} pièce{0} copiée{0}", plural(n)), ToastKind::Info);
+    }
+
+    /// Paste under the pointer, or a little beside the original.
+    pub(super) fn paste(&mut self, clip: &Layout) {
+        let b = clip.bounds();
+        let by = match self.pointer_world.filter(|_| !self.view3d.on) {
+            Some(p) => p - b.center(),
+            None => Vec2::new(60.0, -60.0),
+        };
+        self.selection = self.edit(|l| l.insert(clip, by));
+        self.active_end = None;
+        self.last_attach = None;
+    }
+
+    pub(super) fn duplicate_selection(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let clip = self.layout.extract(&self.selection);
+        self.selection = self.edit(|l| l.insert(&clip, Vec2::new(60.0, -60.0)));
+    }
+
+    pub(super) fn group_selection(&mut self) {
+        if self.selection.len() > 1 {
+            let ids = self.selection.clone();
+            self.edit(|l| l.group(&ids));
+            self.notify(format!("{} pièces groupées : un clic les prend toutes", ids.len()), ToastKind::Info);
+        }
+    }
+
+    pub(super) fn ungroup_selection(&mut self) {
+        let ids = self.selection.clone();
+        self.edit(|l| l.ungroup(&ids));
+    }
+
+    /// Build-mode keys of this file. The system sends copy, cut and paste as events of their own.
+    pub(super) fn edit_shortcuts(&mut self, ctx: &egui::Context) {
+        let (mut copy, mut cut, mut paste) = (false, false, None);
+        ctx.input(|i| {
+            for e in &i.events {
+                match e {
+                    egui::Event::Copy => copy = true,
+                    egui::Event::Cut => cut = true,
+                    egui::Event::Paste(t) => paste = Some(t.clone()),
+                    _ => {}
+                }
+            }
+        });
+        if copy || cut {
+            self.copy_selection(ctx);
+        }
+        if cut {
+            self.delete_selection();
+        }
+        if let Some(clip) = paste.and_then(|t| Layout::from_json(&t).ok()).filter(|l| !l.parts.is_empty()) {
+            self.paste(&clip);
+        }
+        let (cmd, none) = (egui::Modifiers::COMMAND, egui::Modifiers::NONE);
+        let take = |m: egui::Modifiers, k: egui::Key| ctx.input_mut(|i| i.consume_key(m, k));
+        if take(cmd | egui::Modifiers::SHIFT, egui::Key::G) {
+            self.ungroup_selection();
+        }
+        if take(cmd, egui::Key::G) {
+            self.group_selection();
+        }
+        if take(cmd, egui::Key::D) {
+            self.duplicate_selection();
+        }
+        if take(none, egui::Key::J) {
+            self.toggle_ruler();
+        }
+        // nudge
+        if !self.selection.is_empty() {
+            let step = if ctx.input(|i| i.modifiers.shift) { 10.0 } else { 1.0 };
+            let mut d = Vec2::ZERO;
+            ctx.input_mut(|i| {
+                for (k, v) in [
+                    (egui::Key::ArrowLeft, Vec2::new(-1.0, 0.0)),
+                    (egui::Key::ArrowRight, Vec2::new(1.0, 0.0)),
+                    (egui::Key::ArrowUp, Vec2::new(0.0, 1.0)),
+                    (egui::Key::ArrowDown, Vec2::new(0.0, -1.0)),
+                ] {
+                    if i.consume_key(i.modifiers, k) {
+                        d = d + v * step;
+                    }
+                }
+            });
+            if d.length() > 0.0 {
+                let ids = self.selection.clone();
+                self.edit_field(ctx, "nudge", |l| l.translate(&ids, d));
+                self.last_attach = None;
+            }
+        }
+    }
+
+    /// Turn the selection by a typed angle.
+    pub(super) fn angle_field(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.add(crate::library::num(&mut self.edit_ui.angle).range(-360.0..=360.0).speed(0.5).suffix("°"));
+            if ui.button("Pivoter").on_hover_text("Positif : vers la gauche").clicked() && self.edit_ui.angle != 0.0 {
+                self.rotate_selection(self.edit_ui.angle.to_radians());
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ bring two tracks together
+
+    fn start_bring(&mut self) {
+        self.view3d.on = false;
+        if self.active_end.is_none() {
+            self.notify("Cliquez d'abord le point orange où la voie doit arriver", ToastKind::Info);
+            return;
+        }
+        self.edit_ui.bring = true;
+    }
+
+    /// Move the track of this free end to the active end.
+    pub(super) fn bring_here(&mut self, end: EndRef) {
+        self.edit_ui.bring = false;
+        let Some(to) = self.active_end else { return };
+        // tried on a copy first: a refusal must leave no undo step
+        match self.layout.clone().bring(end, to) {
+            Ok(_) => {
+                self.edit(|l| l.bring(end, to)).ok();
+                self.active_end = None;
+                self.last_attach = None;
+                self.notify("Raccordé ✔", ToastKind::Success);
+            }
+            Err(e) => self.notify(e, ToastKind::Info),
+        }
+    }
+
+    // ------------------------------------------------------------------ ruler
+
+    pub(super) fn toggle_ruler(&mut self) {
+        self.edit_ui.ruler = if self.edit_ui.ruler.is_some() { None } else { Some(Vec::new()) };
+        if self.edit_ui.ruler.is_some() {
+            self.flex_tool = false;
+            self.flex_from = None;
+            self.view3d.on = false;
+        }
+    }
+
+    pub(super) fn ruler_click(&mut self, at: Vec2) {
+        let at = self.snap_point(at);
+        if let Some(pts) = &mut self.edit_ui.ruler {
+            if pts.len() == 3 {
+                pts.clear();
+            }
+            pts.push(at);
+        }
+    }
+
+    pub(super) fn draw_ruler(&self, painter: &egui::Painter, pointer: Option<Vec2>) {
+        let Some(pts) = &self.edit_ui.ruler else { return };
+        let pal = self.pal;
+        let mut line = pts.clone();
+        if line.len() < 3
+            && let Some(p) = pointer
+        {
+            line.push(self.snap_point(p));
+        }
+        let on: Vec<_> = line.iter().map(|p| self.cam.to_screen(*p)).collect();
+        painter.add(egui::Shape::line(on.clone(), Stroke::new(2.0, pal.accent)));
+        for p in &on {
+            painter.circle(*p, 4.0, pal.card, Stroke::new(2.0, pal.accent));
+        }
+        let tag = |at: egui::Pos2, text: String| {
+            let g = painter.layout_no_wrap(text, FontId::proportional(13.0), Color32::WHITE);
+            let r = Align2::CENTER_CENTER.anchor_size(at, g.size()).expand2(UVec2::new(7.0, 4.0));
+            painter.rect_filled(r, 6.0, pal.accent);
+            painter.galley(r.min + UVec2::new(7.0, 4.0), g, Color32::WHITE);
+        };
+        for (w, s) in line.windows(2).zip(on.windows(2)) {
+            let d = w[0].distance(w[1]);
+            if d > 0.5 {
+                tag(s[0].lerp(s[1], 0.5) + UVec2::new(0.0, -14.0), format!("{} cm", fr(d / 10.0, 1)));
+            }
+        }
+        if let (Some(a), [p, q, ..]) = (ruler_angle(&line), &on[..]) {
+            // the angle at the corner, or from the horizontal while there is a single line
+            let at = if line.len() == 3 { *q } else { *p };
+            tag(at + UVec2::new(0.0, 20.0), format!("{}°", fr(a, 1)));
+        }
+    }
+
+    // ------------------------------------------------------------------ insert, notes, pictures
+
+    pub(super) fn insert_file(&mut self) {
+        let mut d = rfd::FileDialog::new().add_filter("Réseaux (railplan, XTrackCAD)", &["json", "xtc"]);
+        if let Some(dir) = &self.settings.last_dir {
+            d = d.set_directory(dir);
+        }
+        let Some(path) = d.pick_file() else { return };
+        match Self::read_layout(&path) {
+            Ok((l, _)) if l.parts.is_empty() && l.decor.is_empty() => {
+                self.notify("Ce fichier ne contient rien à insérer", ToastKind::Info);
+            }
+            Ok((l, _)) => self.insert_layout(&l),
+            Err(e) => self.notify(format!("Ouverture impossible : {e}"), ToastKind::Error),
+        }
+    }
+
+    /// Add another layout beside this one, selected and ready to be dragged into place.
+    pub(super) fn insert_layout(&mut self, other: &Layout) {
+        self.set_mode(Mode::Build);
+        self.view3d.on = false;
+        let (mine, theirs) = (self.layout.bounds(), other.bounds());
+        let by = if self.layout.parts.is_empty() || theirs.is_empty() {
+            Vec2::ZERO
+        } else {
+            Vec2::new(mine.max.x + 100.0 - theirs.min.x, mine.min.y - theirs.min.y)
+        };
+        let new: Vec<PartId> = self.edit(|l| l.insert(other, by));
+        self.selection = new;
+        self.fit_pending = true;
+        self.notify("Réseau inséré à côté du vôtre : glissez-le pour le raccorder", ToastKind::Success);
+    }
+
+    pub(super) fn notes_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.edit_ui.notes;
+        if !open {
+            return;
+        }
+        egui::Window::new("Notes du projet").open(&mut open).collapsible(false).default_size([460.0, 300.0]).show(
+            ctx,
+            |ui| {
+                let mut text = self.layout.notes.clone();
+                let field = egui::TextEdit::multiline(&mut text)
+                    .hint_text("Idées, choses à acheter, câblage… Les notes sont enregistrées avec le réseau.")
+                    .desired_rows(14)
+                    .desired_width(f32::INFINITY);
+                if egui::ScrollArea::vertical().show(ui, |ui| ui.add(field)).inner.changed() {
+                    self.edit_field(ui.ctx(), "notes", |l| l.notes = text);
+                }
+            },
+        );
+        self.edit_ui.notes &= open;
+    }
+
+    pub(super) fn picture_dialog(&mut self) {
+        let mut d =
+            rfd::FileDialog::new().set_file_name(format!("{}.png", self.layout.name)).add_filter("Image PNG", &["png"]);
+        if let Some(dir) = &self.settings.last_dir {
+            d = d.set_directory(dir);
+        }
+        if let Some(path) = d.save_file() {
+            self.edit_ui.picture = Some((path, 0));
+        }
+    }
+
+    /// Take the picture asked for: a frame without buttons, then the window's image cut to the view.
+    pub(super) fn picture_step(&mut self, ctx: &egui::Context, view: Rect) {
+        let Some((path, frames)) = &mut self.edit_ui.picture else { return };
+        ctx.request_repaint();
+        *frames = frames.saturating_add(1);
+        if *frames == 2 {
+            let slot = self.edit_ui.shot.clone();
+            slot.lock().unwrap().take();
+            let done = egui::ScreenshotCallback::new(move |image| *slot.lock().unwrap() = Some(image));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(done));
+        }
+        let shot = self.edit_ui.shot.lock().unwrap().take();
+        let result = match shot {
+            Some(image) => {
+                let cut = image.region(&view, Some(ctx.pixels_per_point()));
+                let [w, h] = cut.resolution();
+                image::save_buffer(&*path, cut.as_raw(), w as u32, h as u32, image::ColorType::Rgba8)
+                    .map_err(|e| e.to_string())
+            }
+            None if *frames > 120 => Err("le système n'a pas fourni l'image".to_owned()),
+            None => return,
+        };
+        self.edit_ui.picture = None;
+        match result {
+            Ok(()) => self.notify("Image enregistrée", ToastKind::Success),
+            Err(e) => self.notify(format!("Image impossible : {e}"), ToastKind::Error),
+        }
+    }
+
+    // ------------------------------------------------------------------ prices
+
+    /// Unit price of an article, kept for every layout.
+    pub(super) fn price_field(&mut self, ui: &mut Ui, article: &str) {
+        let mut v = self.settings.prices.get(article).copied().unwrap_or(0.0);
+        let field = crate::library::num(&mut v)
+            .range(0.0..=100_000.0)
+            .speed(0.05)
+            .custom_formatter(|v, _| if v == 0.0 { "—".into() } else { format!("{} €", fr(v, 2)) });
+        if ui.add(field).on_hover_text("Prix à l'unité, à saisir une fois : il est retenu").changed() {
+            if v > 0.0 {
+                self.settings.prices.insert(article.to_owned(), v);
+            } else {
+                self.settings.prices.remove(article);
+            }
+        }
+    }
+
+    /// Total of what is priced, and how many lines have no price yet.
+    pub(super) fn total_label(&self, ui: &mut Ui, lines: &[(String, usize)]) {
+        let price = |a: &String| self.settings.prices.get(a).copied();
+        let total: f64 = lines.iter().filter_map(|(a, n)| Some(price(a)? * *n as f64)).sum();
+        let missing = lines.iter().filter(|(a, _)| price(a).is_none()).count();
+        if total > 0.0 {
+            ui.label(bold(format!("Total : {} €", fr(total, 2))));
+            if missing > 0 {
+                let t = format!("sans {missing} référence{0} dont le prix manque", plural(missing));
+                ui.label(RichText::new(t).small().color(self.pal.warn));
+            }
+        }
+    }
+}
+
+/// Degrees: between the two legs of three points, or of one line from the horizontal.
+fn ruler_angle(p: &[Vec2]) -> Option<f64> {
+    let far = |a: Vec2, b: Vec2| a.distance(b) > 0.5;
+    match p {
+        [a, b] if far(*a, *b) => Some((*b - *a).angle().to_degrees()),
+        [a, b, c] if far(*a, *b) && far(*b, *c) => {
+            Some(geom::angle_diff((*a - *b).angle(), (*c - *b).angle()).to_degrees())
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ruler_measures_angles() {
+        let v = Vec2::new;
+        assert!((ruler_angle(&[v(0.0, 0.0), v(10.0, 10.0)]).unwrap() - 45.0).abs() < 1e-9);
+        assert!((ruler_angle(&[v(10.0, 0.0), v(0.0, 0.0), v(0.0, 5.0)]).unwrap() - 90.0).abs() < 1e-9);
+        assert_eq!(ruler_angle(&[v(1.0, 1.0)]), None);
+    }
+}
