@@ -7,9 +7,10 @@
 //! their ends. Layout control objects come along: blocks (`BLOCK`), switch
 //! motors (`SWITCHMOTOR`, the address taken from the first number of their
 //! « normal » field or name) and sensors (`SENSOR`, put on the nearest track).
-//! Turntables become railplan turntables; structures and drawings are counted
-//! and left out.
+//! Turntables become railplan turntables. Drawings (`DRAW`: texts, dimensions,
+//! zones, lines) become décor, on their layers; structures are left out.
 
+use crate::decor::{Layer, Shape};
 use crate::network::Network;
 use crate::{Layout, PartId, Table};
 use catalog::{MM_PER_INCH, PartDef, PartKind, Route, segment_from_tokens, tokenize, xtc_angle_to_rad};
@@ -52,6 +53,9 @@ impl XtcReport {
         self.skipped.values().sum()
     }
 }
+
+/// XTrackCAD numbers its layers from 0 to 98.
+const MAX_LAYERS: usize = 99;
 
 fn num(t: &[String], i: usize) -> Option<f64> {
     t.get(i)?.parse().ok()
@@ -334,6 +338,9 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     let mut blocks: Vec<(String, Vec<u32>)> = Vec::new();
     let mut motors: Vec<(u32, String, String)> = Vec::new();
     let mut sensors: Vec<(Vec2, String)> = Vec::new();
+    let mut drawn: Vec<(Shape, usize)> = Vec::new();
+    let mut layers: BTreeMap<usize, Layer> = BTreeMap::new();
+    let layer_of = |h: &[String]| h.get(2).and_then(|s| s.parse().ok()).filter(|l| *l < MAX_LAYERS).unwrap_or(0);
     while i < lines.len() {
         let line = lines[i];
         i += 1;
@@ -345,7 +352,7 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
         while i < lines.len() && lines[i].starts_with([' ', '\t']) {
             let t = lines[i].trim();
             i += 1;
-            if t == "END" {
+            if t == "END" || t == "END$SEGS" {
                 break;
             }
             body.push(tokenize(t));
@@ -377,6 +384,8 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                 if ok.is_none() {
                     *imp.report.skipped.entry("pièces illisibles".into()).or_default() += 1;
                 }
+                let layer = layer_of(&header);
+                imp.layout.parts[before..].iter_mut().for_each(|p| p.layer = layer);
                 if let Some(idx) = header.get(1).and_then(|s| s.parse::<u32>().ok()) {
                     by_index.entry(idx).or_default().extend(imp.layout.parts[before..].iter().map(|p| p.id));
                 }
@@ -411,12 +420,16 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                 }
             }
             "DRAW" => {
-                // Q3 color width x1 y1 elev x2 y2 elev (older: Q color width x1 y1 x2 y2)
-                for t in body.iter().filter(|t| t.first().is_some_and(|k| k == "Q3" || k == "Q")) {
-                    let (i, j) = if t.len() >= 9 { (3, 6) } else { (3, 5) };
-                    if let (Some(a), Some(b)) = (pt(t, i, i + 1), pt(t, j, j + 1)) {
-                        edges.push((a, b));
-                    }
+                let d = crate::xtc_draw::read_draw(&header, &body);
+                edges.extend(d.edges);
+                let layer = layer_of(&header);
+                drawn.extend(d.shapes.into_iter().map(|s| (s, layer)));
+            }
+            // LAYERS index visible frozen onMap colour … "name"
+            "LAYERS" if header.len() > 5 => {
+                if let Some(i) = header[1].parse::<usize>().ok().filter(|i| *i < MAX_LAYERS) {
+                    let name = header.last().cloned().unwrap_or_default();
+                    layers.insert(i, Layer { name, visible: header[2] != "0", locked: header[3] == "1" });
                 }
             }
             "TURNTABLE" if imp.turntable(&header, &body).is_none() => {
@@ -431,6 +444,22 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
     }
 
     let mut layout = imp.layout;
+    for (shape, layer) in drawn {
+        layout.add_decor(shape, layer);
+    }
+    let used = layout.parts.iter().map(|p| p.layer).chain(layout.decor.iter().map(|d| d.layer));
+    let count = used.chain(layers.keys().copied()).max().unwrap_or(0) + 1;
+    if !layers.is_empty() || count > 1 {
+        layout.layers = (0..count)
+            .map(|i| {
+                let mut l = layers.remove(&i).unwrap_or_else(|| Layer::new(""));
+                if l.name.trim().is_empty() {
+                    l.name = format!("Calque {}", i + 1);
+                }
+                l
+            })
+            .collect();
+    }
     let parts_of = |i: &u32| by_index.get(i).cloned().unwrap_or_default();
     for (name, tracks) in blocks {
         let id = layout.control.add_block();

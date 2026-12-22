@@ -71,6 +71,20 @@ impl Page {
         let font = if bold { "F2" } else { "F1" };
         let _ = writeln!(self.ops, "BT /{font} {size:.2} Tf {x:.2} {y:.2} Td ({}) Tj ET", pdf_string(s));
     }
+    /// Text centred on a point, turned by `angle` radians.
+    fn text_turned(&mut self, at: Vec2, size: f64, angle: f64, bold: bool, s: &str) {
+        let p = at + Vec2::new(-text_width(s, size) / 2.0, -size * 0.35).rotate(angle);
+        let (sin, cos) = angle.sin_cos();
+        let font = if bold { "F2" } else { "F1" };
+        let _ = writeln!(
+            self.ops,
+            "BT /{font} {size:.2} Tf {cos:.4} {sin:.4} {:.4} {cos:.4} {:.2} {:.2} Tm ({}) Tj ET",
+            -sin,
+            p.x,
+            p.y,
+            pdf_string(s)
+        );
+    }
 }
 
 /// Approximate Helvetica advance width (average glyph ≈ 0.52 em).
@@ -262,6 +276,11 @@ fn draw_plan(
             Shape::Circle { center, radius, .. } => {
                 (0..48).map(|k| *center + Vec2::from_angle(k as f64 / 48.0 * std::f64::consts::TAU) * *radius).collect()
             }
+            Shape::Line { pts, width, .. } => {
+                page.stroke_gray(0.45, (width * scale).max(0.2));
+                page.polyline(&pts.iter().map(|p| to_page(*p)).collect::<Vec<_>>());
+                continue;
+            }
             s if s.is_area() => s.outline(),
             _ => continue,
         };
@@ -328,15 +347,16 @@ fn draw_plan(
         page.stroke_gray(0.0, 0.25);
         for d in layout.decor.iter().filter(|d| layout.layer_visible(d.layer)) {
             match &d.shape {
-                Shape::Text { at, text, size, .. } => {
-                    let p = to_page(*at);
-                    page.text(p.x, p.y - size * scale * 0.35, size * scale, 0.5, true, text);
+                Shape::Text { at, text, size, angle } => {
+                    // the sheet may be laid sideways
+                    let ahead = to_page(*at + Vec2::from_angle(*angle)) - to_page(*at);
+                    page.text_turned(to_page(*at), size * scale, ahead.y.atan2(ahead.x), true, text);
                 }
                 Shape::Dimension { a, b } => {
                     let (pa, pb) = (to_page(*a), to_page(*b));
                     page.line(pa, pb);
                     let m = pa.lerp(pb, 0.5);
-                    let label = format!("{:.1} cm", a.distance(*b) / 10.0).replace('.', ",");
+                    let label = model::decor::dimension_text(*a, *b);
                     page.text(m.x, m.y + 1.2, 3.0, 0.5, false, &label);
                 }
                 Shape::Rect { label, .. } | Shape::Polygon { label, .. } | Shape::Circle { label, .. }

@@ -5,9 +5,11 @@
 //! - `TABLE`: the table outline (`LINE`s);
 //! - `CENTERLINE`: the track centrelines, one `LINE` or `ARC` per segment;
 //! - `RAILS`: both rails, offset by half the gauge on each side;
+//! - `DECOR`: buildings, zones and drawn lines; `NOTES`: texts and dimensions;
 //! - `LABELS`: the article number of each part (`TEXT`), at its middle.
 
 use crate::Layout;
+use crate::decor::{Shape, dimension_text};
 use geom::{Segment, Vec2};
 use std::fmt::Write;
 
@@ -18,9 +20,21 @@ pub const LAYER_LABELS: &str = "LABELS";
 /// Pits of turntables and traversers.
 pub const LAYER_PITS: &str = "PITS";
 
+/// Buildings, zones and lines.
+pub const LAYER_DECOR: &str = "DECOR";
+/// Texts and dimensions.
+pub const LAYER_NOTES: &str = "NOTES";
+
 /// Layers with their AutoCAD colour index.
-const LAYERS: [(&str, u8); 5] =
-    [(LAYER_TABLE, 8), (LAYER_CENTERLINE, 1), (LAYER_RAILS, 7), (LAYER_LABELS, 3), (LAYER_PITS, 5)];
+const LAYERS: [(&str, u8); 7] = [
+    (LAYER_TABLE, 8),
+    (LAYER_CENTERLINE, 1),
+    (LAYER_RAILS, 7),
+    (LAYER_LABELS, 3),
+    (LAYER_PITS, 5),
+    (LAYER_DECOR, 4),
+    (LAYER_NOTES, 2),
+];
 
 /// DXF text, written as `group code` / `value` line pairs.
 struct Dxf(String);
@@ -66,15 +80,54 @@ impl Dxf {
         }
     }
 
-    /// Centred text.
-    fn text(&mut self, layer: &str, at: Vec2, height: f64, text: &str) {
+    /// Centred text, turned by `angle` radians.
+    fn text(&mut self, layer: &str, at: Vec2, height: f64, angle: f64, text: &str) {
         self.pair(0, "TEXT");
         self.pair(8, layer);
         self.point(10, at);
         self.num(40, height);
         self.pair(1, ascii(text));
+        self.num(50, angle.to_degrees());
         self.pair(72, 4); // "middle": centred both ways on the alignment point
         self.point(11, at);
+    }
+
+    fn decor(&mut self, shape: &Shape) {
+        match shape {
+            Shape::Text { at, text, size, angle } => self.text(LAYER_NOTES, *at, *size, *angle, text),
+            Shape::Dimension { a, b } => {
+                let along = (*b - *a).normalized();
+                let tick = along.perp() * 5.0;
+                self.line(LAYER_NOTES, *a, *b);
+                for p in [*a, *b] {
+                    self.line(LAYER_NOTES, p - tick, p + tick);
+                }
+                let mut angle = along.y.atan2(along.x);
+                if angle.abs() > std::f64::consts::FRAC_PI_2 + 1e-9 {
+                    angle += std::f64::consts::PI; // never upside down
+                }
+                let above = Vec2::from_angle(angle).perp() * 10.0;
+                self.text(LAYER_NOTES, a.lerp(*b, 0.5) + above, 10.0, angle, &dimension_text(*a, *b));
+            }
+            Shape::Circle { center, radius, .. } => {
+                self.pair(0, "CIRCLE");
+                self.pair(8, LAYER_DECOR);
+                self.point(10, *center);
+                self.num(40, *radius);
+            }
+            Shape::Rect { .. } | Shape::Polygon { .. } => {
+                let pts = shape.outline();
+                for (i, p) in pts.iter().enumerate() {
+                    self.line(LAYER_DECOR, *p, pts[(i + 1) % pts.len()]);
+                }
+            }
+            Shape::Line { pts, .. } => pts.windows(2).for_each(|w| self.line(LAYER_DECOR, w[0], w[1])),
+        }
+        if let Shape::Rect { label, .. } | Shape::Polygon { label, .. } | Shape::Circle { label, .. } = shape
+            && !label.is_empty()
+        {
+            self.text(LAYER_NOTES, shape.bounds().center(), 12.0, 0.0, label);
+        }
     }
 
     fn section(&mut self, name: &str, body: impl FnOnce(&mut Self)) {
@@ -173,8 +226,11 @@ pub fn export_dxf(layout: &Layout) -> String {
             }
             let label = if def.article.is_empty() { &def.description } else { &def.article };
             if !label.is_empty() && !segments.is_empty() {
-                d.text(LAYER_LABELS, layout.part_bounds(p).center(), half_gauge, label);
+                d.text(LAYER_LABELS, layout.part_bounds(p).center(), half_gauge, 0.0, label);
             }
+        }
+        for item in layout.decor.iter().filter(|x| layout.layer_visible(x.layer)) {
+            d.decor(&item.shape);
         }
     });
 

@@ -3,6 +3,7 @@
 
 use crate::library::describe_fr;
 use geom::{Segment, Vec2};
+use model::decor::{Shape, dimension_text};
 use model::{Analysis, Layout};
 use std::fmt::Write;
 
@@ -73,6 +74,65 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         layout.table.describe_fr()
     );
 
+    // buildings and zones under the track, names, texts and dimensions over it
+    let mut notes = String::new();
+    for d in layout.decor.iter().filter(|d| layout.layer_visible(d.layer)) {
+        let mut note = |at: Vec2, size: f64, angle: f64, text: &str| {
+            let (x, y) = p(at);
+            let turn = -angle.to_degrees();
+            let _ = writeln!(
+                notes,
+                r#"<text transform="translate({x:.1} {y:.1}) rotate({turn:.1})" font-size="{size:.1}">{}</text>"#,
+                esc(text)
+            );
+        };
+        match &d.shape {
+            Shape::Text { at, text, size, angle } => note(*at, *size, *angle, text),
+            Shape::Dimension { a, b } => {
+                let along = (*b - *a).normalized();
+                let mut angle = along.y.atan2(along.x);
+                if angle.abs() > std::f64::consts::FRAC_PI_2 + 1e-9 {
+                    angle += std::f64::consts::PI; // never upside down
+                }
+                note(a.lerp(*b, 0.5) + Vec2::from_angle(angle).perp() * 9.0, 10.0, angle, &dimension_text(*a, *b));
+                let tick = along.perp() * 5.0;
+                let mut d = String::new();
+                for (u, v) in [(*a, *b), (*a - tick, *a + tick), (*b - tick, *b + tick)] {
+                    let ((x0, y0), (x1, y1)) = (p(u), p(v));
+                    let _ = write!(d, "M{x0:.1} {y0:.1} L{x1:.1} {y1:.1} ");
+                }
+                let _ = writeln!(notes, r##"<path d="{d}" fill="none" stroke="#1f4e99" stroke-width="1"/>"##);
+            }
+            Shape::Line { pts, width, color } => {
+                let [r, g, b, a] = color.0;
+                let _ = writeln!(
+                    s,
+                    r##"<polyline points="{}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-opacity="{:.2}" stroke-width="{width:.1}" stroke-linejoin="round"/>"##,
+                    poly(pts),
+                    f64::from(a) / 255.0
+                );
+            }
+            Shape::Rect { preset, label, .. }
+            | Shape::Polygon { preset, label, .. }
+            | Shape::Circle { preset, label, .. } => {
+                let [r, g, b, a] = preset.fill().0;
+                let look = format!(
+                    r##"fill="#{r:02x}{g:02x}{b:02x}" fill-opacity="{:.2}" stroke="#555555" stroke-width="0.8""##,
+                    f64::from(a) / 255.0
+                );
+                let _ = if let Shape::Circle { center, radius, .. } = &d.shape {
+                    let (cx, cy) = p(*center);
+                    writeln!(s, r#"<circle cx="{cx:.1}" cy="{cy:.1}" r="{radius:.1}" {look}/>"#)
+                } else {
+                    writeln!(s, r#"<polygon points="{}" {look}/>"#, poly(&d.shape.outline()))
+                };
+                if !label.is_empty() {
+                    note(d.shape.bounds().center(), 12.0, 0.0, label);
+                }
+            }
+        }
+    }
+
     // track
     let mut beds = String::new();
     let mut rails = String::new();
@@ -105,6 +165,9 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         s,
         r##"<g font-size="7" text-anchor="middle" dominant-baseline="central" fill="#1f2328" stroke="#ffffff" stroke-width="2" paint-order="stroke">{labels}</g>"##
     );
+    if !notes.is_empty() {
+        let _ = writeln!(s, r##"<g text-anchor="middle" dominant-baseline="central" fill="#1f2328">{notes}</g>"##);
+    }
     for g in &analysis.gaps {
         let (cx, cy) = p(g.at);
         let _ = writeln!(
@@ -173,5 +236,33 @@ mod tests {
         assert_eq!(svg.matches("<text x=").count() - 2 - l.analyze().bom.len(), l.parts.len());
         assert!(svg.contains("62611"));
         assert!(svg.trim_end().ends_with("</svg>"));
+        assert!(!svg.contains("<polyline"));
+    }
+
+    #[test]
+    fn annotations_are_in_every_export() {
+        use model::decor::{Layer, Preset, Rgba};
+        let v = Vec2::new;
+        let mut l = Layout::default();
+        l.layers.push(Layer { name: "Caché".into(), visible: false, locked: false });
+        l.add_decor(Shape::Text { at: v(300.0, 200.0), text: "Vers <Lyon>".into(), size: 20.0, angle: 0.5 }, 0);
+        l.add_decor(Shape::Text { at: v(300.0, 200.0), text: "invisible".into(), size: 20.0, angle: 0.0 }, 1);
+        l.add_decor(Shape::Dimension { a: v(10.0, 20.0), b: v(510.0, 20.0) }, 0);
+        let pts = vec![v(0.0, 0.0), v(100.0, 0.0), v(130.0, 80.0)];
+        l.add_decor(Shape::Line { pts: pts.clone(), width: 3.0, color: Rgba([200, 30, 40, 255]) }, 0);
+        l.add_decor(Shape::Polygon { pts, preset: Preset::Water, label: "Lac".into() }, 0);
+        l.add_decor(
+            Shape::Circle { center: v(700.0, 300.0), radius: 45.0, preset: Preset::Rock, label: String::new() },
+            0,
+        );
+        let svg = layout_svg(&l, &l.analyze());
+        for x in ["Vers &lt;Lyon&gt;", "rotate(-28.6)", "50,0 cm", "#c81e28", ">Lac<", r#"r="45.0""#] {
+            assert!(svg.contains(x), "SVG: {x}");
+        }
+        let dxf = model::dxf::export_dxf(&l);
+        for x in ["Vers <Lyon>", "50,0 cm", "Lac", "CIRCLE", "28.647890"] {
+            assert!(dxf.contains(x), "DXF: {x}");
+        }
+        assert!(!svg.contains("invisible") && !dxf.contains("invisible"), "hidden layers stay out");
     }
 }

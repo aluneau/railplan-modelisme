@@ -56,7 +56,9 @@ cargo run --release -p railplan
 - **Fichier → Commander les pièces…**: search links per article and a ready-made request for an AI
   assistant to compare shops and fill a basket (it stops before payment).
 - `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,
-  flex track, Cornu/Bézier track; easements are approximated. Turntables and scenery are skipped.
+  flex track, Cornu/Bézier track; easements are approximated; texts, dimensions, zones
+  and lines come along with their layers. Structures are skipped.
+- Every export (PDF, SVG, DXF, `.xtc`) includes the annotations.
 
 ## Develop
 

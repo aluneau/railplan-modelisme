@@ -48,7 +48,8 @@ fn main_scale(layout: &Layout) -> String {
 /// Joints are those found by [`Layout::analyze`]: joined ends are written as
 /// connected (`T4`), every other end as free (`E4`). Blocks, switch motors and
 /// sensors follow as `BLOCK`, `SWITCHMOTOR` and `SENSOR` records (the motor's
-/// address goes in its « normal » field). Signals are not exported.
+/// address goes in its « normal » field). Labels, dimensions, zones and lines
+/// become `DRAW` records, and layers are kept. Signals are not exported.
 pub fn export_xtc(layout: &Layout) -> String {
     // XTrackCAD record index of each part, in layout order.
     let index: HashMap<PartId, usize> = layout.parts.iter().enumerate().map(|(i, p)| (p.id, i + 1)).collect();
@@ -70,7 +71,11 @@ pub fn export_xtc(layout: &Layout) -> String {
     let room = if room.is_empty() { geom::Vec2::ZERO } else { room.max };
     let _ = writeln!(o, "ROOMSIZE {} x {}", inch(room.x), inch(room.y));
     let _ = writeln!(o, "SCALE {}", main_scale(layout));
-    let _ = writeln!(o, "LAYERS 0 1 0 1 0 0 0 1 0 \"Main\"");
+    for (i, l) in layout.layers.iter().enumerate() {
+        // LAYERS index visible frozen onMap colour … "name"
+        let (shown, frozen) = (u8::from(l.visible), u8::from(l.locked));
+        let _ = writeln!(o, "LAYERS {i} {shown} {frozen} 1 0 0 0 1 0 {}", quoted(&l.name));
+    }
     let _ = writeln!(o, "LAYERS CURRENT 0");
 
     for p in &layout.parts {
@@ -93,8 +98,9 @@ pub fn export_xtc(layout: &Layout) -> String {
             // TURNTABLE index layer 0 0 0 scale visible x y elev radius currentEnd
             let _ = writeln!(
                 o,
-                "TURNTABLE {} 0 0 0 0 {} 2 {} 0 {} 0",
+                "TURNTABLE {} {} 0 0 0 {} 2 {} 0 {} 0",
                 index[&p.id],
+                p.layer,
                 def.scale,
                 point(t.pos),
                 inch(diameter / 2.0)
@@ -106,8 +112,9 @@ pub fn export_xtc(layout: &Layout) -> String {
         // TURNOUT index layer options position lineType scale visible x y elev angle "title"
         let _ = writeln!(
             o,
-            "TURNOUT {} 0 0 0 0 {} 2 {} 0 {:.6} {}",
+            "TURNOUT {} {} 0 0 0 {} 2 {} 0 {:.6} {}",
             index[&p.id],
+            p.layer,
             def.scale,
             point(t.pos),
             rotation(t.heading),
@@ -126,6 +133,7 @@ pub fn export_xtc(layout: &Layout) -> String {
     }
     // every record needs its own number: parts, then controls, then the table
     let next = write_control(o, layout, &analysis, &index);
+    let next = crate::xtc_draw::write_decor(o, layout, next);
     write_table(o, layout, next);
     let _ = writeln!(o, "END$TRACKS");
     out
@@ -142,7 +150,7 @@ fn write_table(o: &mut String, layout: &Layout, first_index: usize) {
     let mut draw = |o: &mut String, line: String| {
         let _ = writeln!(o, "DRAW {index} 0 0 0 0 0.000000 0.000000 0 0.000000");
         let _ = writeln!(o, "\t{line}");
-        let _ = writeln!(o, "\tEND");
+        let _ = writeln!(o, "\tEND$SEGS");
         index += 1;
     };
     for b in &layout.table.boards {
@@ -348,7 +356,11 @@ mod tests {
         assert!(lines.contains(&"SCALE HO"));
         assert!(lines.iter().any(|l| l.starts_with("ROOMSIZE 70.866142 x 35.433071")), "180 × 90 cm");
         assert_eq!(lines.iter().filter(|l| l.starts_with("TURNOUT ")).count(), l.parts.len());
-        assert_eq!(lines.iter().filter(|l| l.starts_with("\tEND$SEGS")).count(), l.parts.len());
+        // every record is closed, the four table edges too, the way version 12 wants it
+        let edges = lines.iter().filter(|l| l.starts_with("DRAW ")).count();
+        assert_eq!(edges, 4);
+        assert_eq!(lines.iter().filter(|l| l.starts_with("\tEND$SEGS")).count(), l.parts.len() + edges);
+        assert!(!lines.contains(&"\tEND"));
         assert_eq!(lines.last(), Some(&"END$TRACKS"));
         // a closed circuit: every end is connected
         assert!(!lines.iter().any(|l| l.starts_with("\tE4 ")));

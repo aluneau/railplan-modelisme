@@ -16,6 +16,7 @@ pub mod table;
 pub mod stock;
 pub mod templates;
 pub mod xtc;
+mod xtc_draw;
 pub mod xtc_export;
 
 pub use analysis::{Analysis, BomLine, EndRef, Gap};

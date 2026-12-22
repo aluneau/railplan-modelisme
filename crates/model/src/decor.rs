@@ -243,6 +243,11 @@ impl Shape {
     }
 }
 
+/// The figure written on a dimension line.
+pub fn dimension_text(a: Vec2, b: Vec2) -> String {
+    format!("{:.1} cm", a.distance(b) / 10.0).replace('.', ",")
+}
+
 /// Point in polygon (even-odd rule).
 pub fn inside(poly: &[Vec2], p: Vec2) -> bool {
     let mut c = false;
