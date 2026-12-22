@@ -1764,3 +1764,29 @@ fn lines_are_cut_trimmed_and_joined_with_the_mouse() {
     h.run_steps(3);
     assert_eq!(h.state().layout.decor.len(), 4);
 }
+
+#[test]
+fn the_order_window_copies_and_links_outside_the_app() {
+    // without these, eframe keeps copies to itself and ignores links, and says nothing
+    let deps = include_str!("../../Cargo.toml").lines().find(|l| l.starts_with("eframe")).unwrap();
+    for f in ["clipboard", "links", "accesskit"] {
+        assert!(deps.contains(&format!("\"{f}\"")), "{f}");
+    }
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.state_mut().show_order = true;
+    h.run_steps(4);
+    for (button, expected) in [("Copier la liste", "Quantité"), ("Copier une demande pour un assistant IA", "62")] {
+        // the parts list has the first button too: the window's comes last
+        h.get_all_by_label(button).last().unwrap().click();
+        let mut copied = None;
+        for _ in 0..4 {
+            h.step();
+            copied = copied.or(h.output().platform_output.commands.iter().find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            }));
+        }
+        assert!(copied.is_some_and(|t| t.contains(expected)), "{button}");
+    }
+}

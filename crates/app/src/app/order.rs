@@ -1,6 +1,7 @@
 //! "Commander" window: the parts list as a shopping list, with search links
 //! and a ready-made request for an AI shopping assistant.
 
+use super::ToastKind;
 use super::{RailApp, plural};
 use crate::fonts::bold;
 use crate::library::describe_fr;
@@ -148,6 +149,7 @@ impl RailApp {
                             t += &format!("{q}\t{}\t{}\n", b.article, describe_fr(&b.description));
                         }
                         ui.ctx().copy_text(t);
+                        self.notify("Liste copiée : collez-la où vous voulez", ToastKind::Success);
                     }
                     if ui
                         .button("Copier une demande pour un assistant IA")
@@ -155,6 +157,7 @@ impl RailApp {
                         .clicked()
                     {
                         ui.ctx().copy_text(assistant_prompt(&a.bom, &name));
+                        self.notify("Demande copiée : collez-la dans votre assistant", ToastKind::Success);
                     }
                 });
                 ui.add_space(6.0);
