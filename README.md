@@ -31,6 +31,11 @@ cargo run --release -p railplan
   pieces too), and a background image scaled by clicking two points of known distance.
 - **〰 Voie flexible** (V): draw flex track from an open end, or click another open end to join the two
   with a smooth curve; right-click a flex piece to cut it.
+  Joins use transition curves (gradually tightening) when there is room.
+- **Hélicoïde**: a spiral ramp from an open end, with its grade, rise and headroom checked as you type.
+- Right-click a piece: **Voie parallèle** (uses the matching catalogue piece when there is one),
+  **Redresser**, **Retourner (miroir)** (left and right turnouts are swapped), and
+  **La voie passe…** au sol / en tunnel / sur un pont.
 - **Fichier → Commander les pièces…**: search links per article and a ready-made request for an AI
   assistant to compare shops and fill a basket (it stops before payment).
 - `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,

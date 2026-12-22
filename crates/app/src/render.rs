@@ -25,6 +25,50 @@ fn fade(c: Color32, a: f32) -> Color32 {
 }
 
 /// Draw one part with world transform `t`.
+/// Bridge parapets or tunnel walls and portals, drawn over a part.
+pub fn draw_structure(
+    painter: &Painter,
+    cam: &Camera,
+    def: &PartDef,
+    t: &Pose,
+    s: model::Structure,
+    mouths: &[usize],
+    pal: &Palette,
+) {
+    let gauge = catalog::gauge_mm(&def.scale);
+    let segs: Vec<Segment> = def.segments.iter().map(|s| s.transformed(t)).collect();
+    let side = gauge * 1.9;
+    match s {
+        model::Structure::Ground => {}
+        model::Structure::Bridge => {
+            let stroke = Stroke::new(cam.len(gauge * 0.32).max(1.5), pal.text.gamma_multiply(0.75));
+            for seg in &segs {
+                for d in [side, -side] {
+                    painter.line(polyline(cam, &seg.offset(d)), stroke);
+                }
+            }
+        }
+        model::Structure::Tunnel => {
+            let stroke = Stroke::new(1.4, pal.text.gamma_multiply(0.55));
+            for seg in &segs {
+                for d in [side, -side] {
+                    let pts = polyline(cam, &seg.offset(d));
+                    painter.extend(egui::Shape::dashed_line(&pts, stroke, 7.0, 5.0));
+                }
+            }
+            // portals where the track comes out
+            for e in mouths.iter().filter_map(|i| def.ends.get(*i)) {
+                let w = t.apply_pose(*e);
+                let n = geom::Vec2::from_angle(w.heading).perp() * (side * 1.25);
+                painter.line_segment(
+                    [cam.to_screen(w.pos + n), cam.to_screen(w.pos - n)],
+                    Stroke::new(cam.len(gauge * 0.45).max(2.0), pal.text.gamma_multiply(0.7)),
+                );
+            }
+        }
+    }
+}
+
 pub fn draw_part(painter: &Painter, cam: &Camera, def: &PartDef, t: &Pose, look: &PartLook, pal: &Palette) {
     let gauge = catalog::gauge_mm(&def.scale);
     let bed = gauge * 2.45;

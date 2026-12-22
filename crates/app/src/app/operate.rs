@@ -2,7 +2,7 @@
 
 use super::{RailApp, ToastKind, plural};
 use crate::fonts::bold;
-use crate::render::{self, PartLook};
+use crate::render::PartLook;
 use egui::{Align2, Color32, FontId, Pos2, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2 as UVec2};
 use geom::Vec2;
 use model::network::Network;
@@ -427,7 +427,7 @@ impl RailApp {
             } else {
                 PartLook::NORMAL
             };
-            render::draw_part(&painter, &self.cam, self.layout.def_of(p), &p.transform, &look, &pal);
+            self.draw_track(&painter, p, &look);
         }
         // the way each turnout is set
         let route_w = (self.cam.scale as f32 * 3.0).clamp(1.5, 4.0);

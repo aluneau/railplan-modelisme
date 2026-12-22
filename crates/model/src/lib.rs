@@ -8,6 +8,7 @@ pub mod elevation;
 pub mod flex;
 mod history;
 pub mod network;
+pub mod shaping;
 pub mod sim;
 pub mod templates;
 pub mod xtc;
@@ -44,6 +45,30 @@ pub struct PlacedPart {
     pub transform: Pose,
     #[serde(default)]
     pub layer: usize,
+    #[serde(default, skip_serializing_if = "Structure::is_ground")]
+    pub structure: Structure,
+}
+
+/// What the track runs on: drawn differently, so hidden track stays readable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Structure {
+    #[default]
+    Ground,
+    Tunnel,
+    Bridge,
+}
+
+impl Structure {
+    pub fn is_ground(&self) -> bool {
+        *self == Structure::Ground
+    }
+    pub fn label_fr(self) -> &'static str {
+        match self {
+            Structure::Ground => "Au sol",
+            Structure::Tunnel => "En tunnel",
+            Structure::Bridge => "Sur un pont",
+        }
+    }
 }
 
 /// The baseboard, in mm, with its lower-left corner at the origin.
@@ -237,15 +262,27 @@ impl Layout {
 
     // ---------- editing ----------
 
-    fn register(&mut self, def: &Arc<PartDef>) {
+    pub(crate) fn register(&mut self, def: &Arc<PartDef>) {
         self.defs.entry(def.id.clone()).or_insert_with(|| def.clone());
+    }
+
+    pub fn set_structure(&mut self, ids: &[PartId], s: Structure) {
+        for p in self.parts.iter_mut().filter(|p| ids.contains(&p.id)) {
+            p.structure = s;
+        }
     }
 
     pub fn add_part(&mut self, def: &Arc<PartDef>, transform: Pose) -> PartId {
         self.register(def);
         let id = self.next_id;
         self.next_id += 1;
-        self.parts.push(PlacedPart { id, def: def.id.clone(), transform, layer: self.current_layer });
+        self.parts.push(PlacedPart {
+            id,
+            def: def.id.clone(),
+            transform,
+            layer: self.current_layer,
+            structure: Structure::Ground,
+        });
         id
     }
 
@@ -310,7 +347,7 @@ impl Layout {
         self.trains.clear();
     }
 
-    fn prune_defs(&mut self) {
+    pub(crate) fn prune_defs(&mut self) {
         let used: std::collections::HashSet<&String> = self.parts.iter().map(|p| &p.def).collect();
         self.defs.retain(|k, _| used.contains(k));
     }

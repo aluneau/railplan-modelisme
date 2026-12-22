@@ -671,3 +671,59 @@ fn hidden_layers_hide_track_from_picking() {
     assert_eq!(h.state().layout.pick(at, 5.0), None);
     assert_eq!(h.state_mut().draw_order().len(), 19, "the hidden piece is not drawn");
 }
+
+// ---------------------------------------------------------------- helix, parallel, mirror, tunnels
+
+#[test]
+fn helix_is_laid_from_the_active_end_with_its_heights() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(2);
+    let last = h.state().layout.parts.last().unwrap().id;
+    h.state_mut().edit(|l| l.remove(&[last]));
+    h.state_mut().active_end = None;
+    let e = h.state_mut().analysis().open[0].0;
+    h.state_mut().active_end = Some(e);
+    h.get_by_label("Hélicoïde").click();
+    h.run_steps(3);
+    h.get_by_label("Poser l'hélicoïde").click();
+    h.run_steps(3);
+    let app = h.state_mut();
+    let id = app.layout.parts.last().unwrap().id;
+    assert!(app.helix_form.is_none(), "the form closes");
+    assert!(app.analysis().joints.iter().any(|j| j.0.part == id || j.1.part == id), "joined to the track");
+    let top = app.layout.heights.iter().find(|m| m.part == id && m.end == 1).unwrap().height;
+    assert!(top > 150.0, "{top}");
+}
+
+#[test]
+fn parallel_mirror_and_tunnel_are_undoable() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::OvalWithPassingLoop);
+    h.run_steps(2);
+    let app = h.state_mut();
+    let n = app.layout.parts.len();
+    let id = app.layout.parts[0].id;
+    app.lay_parallel(id, 77.5);
+    assert_eq!(app.layout.parts.len(), n + 1);
+    assert!(app.history.undo(&mut app.layout));
+    app.rev += 1;
+    assert_eq!(app.layout.parts.len(), n);
+    // the whole layout mirrored stays fully joined, also after a crooked turn put straight again
+    let joints = app.analysis().joints.len();
+    app.selection = app.layout.parts.iter().map(|p| p.id).collect();
+    app.rotate_selection(0.2);
+    app.straighten_selection(id);
+    let heading = app.layout.world_end(id, 0).unwrap().heading;
+    assert!((heading / std::f64::consts::FRAC_PI_2).fract().abs() < 1e-6, "{heading}");
+    assert_eq!(app.analysis().joints.len(), joints);
+    app.mirror_selection();
+    assert_eq!(app.analysis().joints.len(), joints);
+    let ids = app.selection.clone();
+    app.edit(|l| l.set_structure(&ids, model::Structure::Tunnel));
+    h.run_steps(2);
+    let app = h.state_mut();
+    assert!(app.layout.parts.iter().all(|p| p.structure == model::Structure::Tunnel));
+    assert!(app.history.undo(&mut app.layout));
+    assert!(app.layout.parts.iter().all(|p| p.structure == model::Structure::Ground));
+}

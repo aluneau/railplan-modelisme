@@ -139,6 +139,11 @@ pub struct RailApp {
     /// Trains saved in the layout have been put on the track.
     trains_restored: bool,
 
+    // helix, parallel track
+    helix_form: Option<model::shaping::Helix>,
+    parallel_gap: Option<f64>,
+    parallel_preview: Option<Vec<geom::Segment>>,
+
     // décor mode
     decor_tool: decor_mode::DecorTool,
     decor_preset: model::decor::Preset,
@@ -208,6 +213,9 @@ impl RailApp {
             context_world: None,
             show_order: false,
             trains_restored: false,
+            helix_form: None,
+            parallel_gap: None,
+            parallel_preview: None,
             decor_tool: decor_mode::DecorTool::Select,
             decor_preset: model::decor::Preset::Building,
             decor_sel: None,
@@ -254,6 +262,17 @@ impl RailApp {
                 "select" => self.selection = self.layout.parts.iter().take(3).map(|p| p.id).collect(),
                 "help" => self.show_help = true,
                 "trains" => self.demo_trains(),
+                "shaping" => {
+                    use model::Structure;
+                    let ids: Vec<PartId> = self.layout.parts.iter().map(|p| p.id).collect();
+                    self.layout.set_structure(&ids[1..4], Structure::Tunnel);
+                    self.layout.set_structure(&ids[10..13], Structure::Bridge);
+                    self.rev += 1;
+                    self.lay_parallel(ids[6], -77.5);
+                    self.active_end = None;
+                    self.helix_form =
+                        Some(model::shaping::Helix { radius: 250.0, turns: 2.25, rise: 90.0, left: true });
+                }
                 "decor" => {
                     use model::decor::{Preset, Shape};
                     let l = &mut self.layout;
@@ -1058,7 +1077,9 @@ impl RailApp {
             {
                 self.toggle_flex();
             }
+            self.helix_button(ui);
         });
+        self.helix_panel(ui);
         if self.flex_tool {
             ui.label(
                 RichText::new(if self.flex_from.is_none() {
@@ -1493,7 +1514,6 @@ impl RailApp {
         let hl_part = if self.drag.is_none() { hovered_part } else { None };
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
-            let def = self.layout.def_of(p);
             let look = if self.selection.contains(&p.id) {
                 PartLook { halo: Some(pal.accent.gamma_multiply(0.45)), alpha: 1.0 }
             } else if hl_part == Some(p.id) {
@@ -1501,7 +1521,7 @@ impl RailApp {
             } else {
                 PartLook::NORMAL
             };
-            render::draw_part(&painter, &self.cam, def, &p.transform, &look, &pal);
+            self.draw_track(&painter, p, &look);
         }
 
         for s in &self.layout.signals {
@@ -1512,6 +1532,7 @@ impl RailApp {
         }
 
         self.draw_decor_over(&painter);
+        self.shaping_preview(&painter);
 
         // ghost preview of the catalogue card under the mouse
         if let (Some(def), Some(e)) = (&self.hovered_card, self.active_end)
@@ -1649,6 +1670,7 @@ impl RailApp {
                     }
                 });
             }
+            self.shaping_menu(ui, ctx_part);
             ui.separator();
             if ui.button(RichText::new("Supprimer").color(pal.error)).clicked() {
                 self.delete_selection();
@@ -1937,5 +1959,6 @@ mod flex_tool;
 mod operate;
 mod order;
 mod relief;
+mod shaping_tools;
 #[cfg(test)]
 mod ui_tests;

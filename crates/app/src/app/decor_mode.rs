@@ -5,7 +5,7 @@ use super::operate::Mode;
 use super::{RailApp, ToastKind};
 use crate::fonts::bold;
 use crate::library::fr;
-use crate::render::{self, PartLook};
+use crate::render::PartLook;
 use egui::epaint::{Mesh, TextShape, Vertex};
 use egui::{
     Align2, Color32, FontId, Key, Pos2, Rect, RichText, Sense, Shape as EShape, Stroke, StrokeKind, Ui, Vec2 as UVec2,
@@ -786,14 +786,7 @@ impl RailApp {
             if !self.layout.layer_visible(p.layer) {
                 continue;
             }
-            render::draw_part(
-                &painter,
-                &self.cam,
-                self.layout.def_of(p),
-                &p.transform,
-                &PartLook { halo: None, alpha: 0.55 },
-                &pal,
-            );
+            self.draw_track(&painter, p, &PartLook { halo: None, alpha: 0.55 });
         }
         self.draw_decor_over(&painter);
         // selection and hover outlines

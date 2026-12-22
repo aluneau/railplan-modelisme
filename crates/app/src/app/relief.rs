@@ -3,7 +3,7 @@
 use super::operate::Mode;
 use super::{RailApp, ToastKind, plural};
 use crate::fonts::bold;
-use crate::render::{self, PartLook};
+use crate::render::PartLook;
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2 as UVec2};
 use model::EndRef;
 use model::elevation::{Elevations, default_clearance};
@@ -247,7 +247,7 @@ impl RailApp {
             } else {
                 PartLook::NORMAL
             };
-            render::draw_part(&painter, &self.cam, self.layout.def_of(p), &p.transform, &look, &pal);
+            self.draw_track(&painter, p, &look);
         }
         // grade along each piece, with an arrow uphill
         let width = (self.cam.scale as f32 * 4.0).clamp(2.0, 5.0);

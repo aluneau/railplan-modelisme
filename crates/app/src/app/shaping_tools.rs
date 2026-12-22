@@ -1,0 +1,249 @@
+//! Helix, parallel track, mirror, and what the track runs on (ground, tunnel, bridge).
+
+use super::{RailApp, ToastKind};
+use crate::library::fr;
+use crate::render::{self, PartLook};
+use egui::{Color32, RichText, Shape as EShape, Stroke, Ui};
+use geom::{Pose, Segment};
+use model::shaping::{self, Helix};
+use model::{EndRef, PartId, PlacedPart, Structure};
+
+/// Room taken by the board carrying the turn above (mm).
+const DECK: f64 = 10.0;
+
+impl RailApp {
+    /// A placed part, drawn according to what it runs on.
+    pub(super) fn draw_track(&self, painter: &egui::Painter, p: &PlacedPart, look: &PartLook) {
+        let def = self.layout.def_of(p);
+        let alpha = if p.structure == Structure::Tunnel { look.alpha * 0.35 } else { look.alpha };
+        render::draw_part(painter, &self.cam, def, &p.transform, &PartLook { halo: look.halo, alpha }, &self.pal);
+        if p.structure == Structure::Ground {
+            return;
+        }
+        // a tunnel's mouths: ends that do not continue into another tunnel piece
+        let inside = |end: usize| {
+            let me = EndRef { part: p.id, end };
+            self.analysis.joints.iter().any(|(a, b, _)| {
+                let other = if *a == me {
+                    b
+                } else if *b == me {
+                    a
+                } else {
+                    return false;
+                };
+                self.layout.part(other.part).is_some_and(|q| q.structure == p.structure)
+            })
+        };
+        let mouths: Vec<usize> = (0..def.ends.len()).filter(|e| !inside(*e)).collect();
+        render::draw_structure(painter, &self.cam, def, &p.transform, p.structure, &mouths, &self.pal);
+    }
+
+    fn current_scale(&mut self) -> String {
+        if let Some(p) = self.layout.parts.first() {
+            return self.layout.def_of(p).scale.clone();
+        }
+        self.catalog_parts().first().map_or_else(|| "HO".to_owned(), |p| p.scale.clone())
+    }
+
+    // ------------------------------------------------------------------ context menu
+
+    pub(super) fn shaping_menu(&mut self, ui: &mut Ui, part: Option<PartId>) {
+        self.parallel_preview = None;
+        let Some(id) = part else { return };
+        let Some(p) = self.layout.part(id) else { return };
+        let structure = p.structure;
+        let gauge = catalog::gauge_mm(&self.layout.def_of(p).scale);
+        if self.layout.def_of(p).ends.len() == 2 {
+            ui.menu_button("Voie parallèle", |ui| {
+                let mut gap = self.parallel_gap.unwrap_or_else(|| shaping::track_spacing(gauge));
+                ui.horizontal(|ui| {
+                    ui.label("Entraxe");
+                    let field = egui::DragValue::new(&mut gap).range(gauge..=500.0).speed(0.5).suffix(" mm");
+                    if ui.add(field).changed() {
+                        self.parallel_gap = Some(gap);
+                    }
+                });
+                // hovering shows where the track would go
+                for (label, d) in [("D'un côté", gap), ("De l'autre côté", -gap)] {
+                    let r = ui.button(label);
+                    if r.hovered() {
+                        self.parallel_preview = shaping::parallel(&self.layout, id, d).map(|x| x.0);
+                    }
+                    if r.clicked() {
+                        self.lay_parallel(id, d);
+                        ui.close();
+                    }
+                }
+            });
+        }
+        if ui.button("Redresser").on_hover_text("Aligne la voie sur les bords de la table").clicked() {
+            self.straighten_selection(id);
+            ui.close();
+        }
+        if ui.button("Retourner (miroir)").on_hover_text("Échange gauche et droite, aiguillages compris").clicked() {
+            self.mirror_selection();
+            ui.close();
+        }
+        ui.menu_button("La voie passe…", |ui| {
+            for s in [Structure::Ground, Structure::Tunnel, Structure::Bridge] {
+                if ui.selectable_label(structure == s, s.label_fr()).clicked() {
+                    let ids = self.selection.clone();
+                    self.edit(|l| l.set_structure(&ids, s));
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    pub(super) fn lay_parallel(&mut self, id: PartId, distance: f64) {
+        // checked first, so that a refusal leaves no empty undo step
+        if shaping::parallel(&self.layout, id, distance).is_none() {
+            self.notify("Courbe trop serrée pour une voie parallèle à l'intérieur", ToastKind::Error);
+            return;
+        }
+        let cat = self.catalog_parts();
+        if let Some(new) = self.edit(|l| shaping::add_parallel(l, id, distance, &cat)) {
+            self.selection = vec![new];
+        }
+        self.parallel_preview = None;
+    }
+
+    /// Turn the selection by the smallest angle that sets `id` square with the table.
+    pub(super) fn straighten_selection(&mut self, id: PartId) {
+        let Some(e) = self.layout.world_end(id, 0) else { return };
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let off = (e.heading / quarter).round() * quarter - e.heading;
+        if off.abs() > 1e-9 {
+            self.rotate_selection(off);
+        }
+    }
+
+    pub(super) fn mirror_selection(&mut self) {
+        let ids = self.selection.clone();
+        let cat = self.catalog_parts();
+        let failed = self.edit(|l| shaping::mirror(l, &ids, &cat));
+        if failed > 0 {
+            self.notify(format!("{failed} pièce(s) sans équivalent symétrique, laissée(s) en place"), ToastKind::Info);
+        }
+    }
+
+    // ------------------------------------------------------------------ helix
+
+    pub(super) fn helix_button(&mut self, ui: &mut Ui) {
+        let on = self.helix_form.is_some();
+        let b = egui::Button::selectable(on, "Hélicoïde").min_size(egui::Vec2::new(0.0, 26.0));
+        if ui.add(b).on_hover_text("Une rampe en spirale pour changer de niveau").clicked() {
+            self.helix_form = if on {
+                None
+            } else {
+                let gauge = catalog::gauge_mm(&self.current_scale());
+                Some(Helix {
+                    radius: (gauge * 26.5 / 10.0).round() * 10.0,
+                    turns: 2.25,
+                    rise: (model::elevation::default_clearance(gauge) + DECK).ceil(),
+                    left: true,
+                })
+            };
+        }
+    }
+
+    pub(super) fn helix_panel(&mut self, ui: &mut Ui) {
+        let Some(mut h) = self.helix_form else { return };
+        let pal = self.pal;
+        let gauge = catalog::gauge_mm(&self.current_scale());
+        let need =
+            self.layout.relief.min_clearance.unwrap_or_else(|| model::elevation::default_clearance(gauge)) + DECK;
+        egui::Grid::new("helix_form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+            let length = |ui: &mut Ui, name: &str, v: &mut f64, min: f64, max: f64| {
+                ui.label(name);
+                let mut c = *v / 10.0;
+                if ui.add(egui::DragValue::new(&mut c).range(min..=max).speed(0.1).suffix(" cm")).changed() {
+                    *v = c * 10.0;
+                }
+                ui.end_row();
+            };
+            length(ui, "Rayon", &mut h.radius, 5.0, 300.0);
+            length(ui, "Montée par tour", &mut h.rise, 0.5, 50.0);
+            ui.label("Tours");
+            ui.add(egui::DragValue::new(&mut h.turns).range(0.25..=20.0).speed(0.05));
+            ui.end_row();
+            ui.label("Sens");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut h.left, true, "à gauche");
+                ui.selectable_value(&mut h.left, false, "à droite");
+            });
+            ui.end_row();
+        });
+        let steep = h.grade() > self.layout.relief.max_grade;
+        ui.label(
+            RichText::new(format!(
+                "Pente {} % · monte de {} cm · {} m de voie",
+                fr(h.grade(), 1),
+                fr(h.total_rise() / 10.0, 1),
+                fr(h.length() / 1000.0, 2)
+            ))
+            .small()
+            .color(if steep { pal.warn } else { pal.text_weak }),
+        );
+        if steep {
+            let max = fr(self.layout.relief.max_grade, 1);
+            ui.label(RichText::new(format!("Plus de {max} % : agrandissez le rayon.")).small().color(pal.warn));
+        }
+        if h.turns > 1.0 && h.rise < need {
+            let text = format!(
+                "Les trains ne passent pas sous le tour du dessus : il faut {} cm par tour.",
+                fr(need / 10.0, 1)
+            );
+            ui.label(RichText::new(text).small().color(pal.error));
+        }
+        self.helix_form = Some(h);
+        let from_end = self.active_end.is_some();
+        ui.label(
+            RichText::new(if from_end { "Part de l'extrémité active." } else { "Se pose au milieu de la vue." })
+                .small()
+                .color(pal.text_weak),
+        );
+        if ui.button("Poser l'hélicoïde").clicked() {
+            self.place_helix();
+        }
+        ui.add_space(4.0);
+    }
+
+    /// Where the helix starts: the active end, or centred in the view.
+    fn helix_start(&self, h: &Helix) -> (Pose, Option<EndRef>) {
+        if let Some(e) = self.active_end
+            && let Some(p) = self.layout.world_end(e.part, e.end)
+        {
+            return (p, Some(e));
+        }
+        let c = self.cam.to_world(self.cam.viewport.center());
+        let down = if h.left { -h.radius } else { h.radius };
+        (Pose::new(geom::Vec2::new(c.x, c.y + down), 0.0), None)
+    }
+
+    pub(super) fn place_helix(&mut self) {
+        let Some(h) = self.helix_form.take() else { return };
+        let (from, end) = self.helix_start(&h);
+        let scale = self.current_scale();
+        let id = self.edit(|l| shaping::add_helix(l, &scale, &h, from, end));
+        self.selection = vec![id];
+        self.active_end = Some(EndRef { part: id, end: 1 });
+        self.notify("Hélicoïde posé : ses hauteurs sont dans le mode Altitudes", ToastKind::Success);
+    }
+
+    // ------------------------------------------------------------------ previews
+
+    pub(super) fn shaping_preview(&self, painter: &egui::Painter) {
+        let helix = self.helix_form.map(|h| h.segments(self.helix_start(&h).0).0);
+        for segs in [&helix, &self.parallel_preview].into_iter().flatten() {
+            self.preview_segments(painter, segs, self.pal.accent);
+        }
+    }
+
+    fn preview_segments(&self, painter: &egui::Painter, segs: &[Segment], color: Color32) {
+        for s in segs {
+            let pts = s.points(0.35 / self.cam.scale).into_iter().map(|p| self.cam.to_screen(p)).collect();
+            painter.add(EShape::line(pts, Stroke::new(4.0, color.gamma_multiply(0.7))));
+        }
+    }
+}

@@ -131,7 +131,13 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
         }
     }
     // distance first; the angle (radians, scaled to ~mm) breaks ties
-    candidates.sort_by(|x, y| (x.2 + x.3 * 10.0).total_cmp(&(y.2 + y.3 * 10.0)));
+    // Then ends with a height go first: above a helix entry stands its exit, and the two
+    // approach tracks must join the helix, not each other (compared in 0.01 mm steps).
+    let marked = |i: usize| layout.heights.iter().any(|m| m.part == ends[i].0.part && m.end == ends[i].0.end);
+    candidates.sort_by_cached_key(|&(i, j, d, ang)| {
+        let score = d + ang * 10.0;
+        ((score * 100.0).round() as i64, !(marked(i) || marked(j)), (score * 1e6) as i64)
+    });
     let mut joined = vec![false; ends.len()];
     for &(i, j, d, ang) in &candidates {
         if d <= JOIN_DISTANCE && ang <= JOIN_ANGLE && !joined[i] && !joined[j] {
