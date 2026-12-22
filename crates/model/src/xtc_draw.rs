@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(back.decor.len(), l.decor.len());
         for (a, b) in l.decor.iter().zip(&back.decor) {
             assert_eq!((a.layer, a.style), (b.layer, b.style));
-            assert_eq!(a.shape.label_fr(), b.shape.label_fr());
+            assert_eq!(a.shape.label(), b.shape.label());
             let (p, q) = (a.shape.bounds(), b.shape.bounds());
             assert!(p.min.distance(q.min) < 0.02 && p.max.distance(q.max) < 0.02, "{a:?} → {b:?}");
             assert_eq!(std::mem::discriminant(&a.shape), std::mem::discriminant(&b.shape));

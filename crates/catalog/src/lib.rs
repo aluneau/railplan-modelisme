@@ -30,14 +30,14 @@ pub enum PartKind {
 }
 
 impl PartKind {
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            PartKind::Straight => "Droites",
-            PartKind::Curve => "Courbes",
-            PartKind::Turnout => "Aiguillages",
-            PartKind::Crossing => "Croisements",
-            PartKind::Bumper => "Heurtoirs",
-            PartKind::Other => "Divers",
+            PartKind::Straight => lang::tr!("Droites", "Straights"),
+            PartKind::Curve => lang::tr!("Courbes", "Curves"),
+            PartKind::Turnout => lang::tr!("Aiguillages", "Turnouts"),
+            PartKind::Crossing => lang::tr!("Croisements", "Crossings"),
+            PartKind::Bumper => lang::tr!("Heurtoirs", "Buffer stops"),
+            PartKind::Other => lang::tr!("Divers", "Others"),
         }
     }
     pub const ALL: [PartKind; 6] =

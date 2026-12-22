@@ -160,11 +160,14 @@ impl Wiring {
                 None => {
                     let (id, name) = match b {
                         Some(&b) => (ZoneId::Block(b), layout.control.block(b).unwrap().name.clone()),
-                        None if bridge(parts[0]) => (ZoneId::Rest(parts[0]), "Pont".to_owned()),
+                        None if bridge(parts[0]) => (ZoneId::Rest(parts[0]), lang::tr!("Pont", "Bridge").to_owned()),
                         None => {
                             rest += 1;
-                            let name =
-                                if rest == 1 { "Voie principale".into() } else { format!("Voie principale {rest}") };
+                            let name = if rest == 1 {
+                                lang::tr!("Voie principale", "Main line").into()
+                            } else {
+                                lang::trf!("Voie principale {rest}", "Main line {rest}")
+                            };
                             (ZoneId::Rest(parts[0]), name)
                         }
                     };
@@ -468,21 +471,26 @@ impl Power {
             }
             if self.on {
                 let d = t.decoder;
-                let way = if d.forward { "avant" } else { "arrière" };
+                let way = if d.forward { lang::tr!("avant", "forward") } else { lang::tr!("arrière", "reverse") };
                 if old.is_none_or(|(o, s)| (o.address, o.steps, o.forward, s) != (d.address, d.steps, d.forward, step))
                 {
                     let what = if step == 0 {
-                        format!("Loco {} : arrêt", d.address)
+                        lang::trf!("Loco {} : arrêt", "Loco {}: stop", d.address)
                     } else {
-                        format!("Loco {} : cran {step}/{}, marche {way}", d.address, d.steps.count())
+                        lang::trf!(
+                            "Loco {} : cran {step}/{}, marche {way}",
+                            "Loco {}: step {step}/{}, {way}",
+                            d.address,
+                            d.steps.count()
+                        )
                     };
                     self.send(what, Packet::speed(d.address, d.steps, step, d.forward, d.functions[0]));
                 }
                 if old.is_none_or(|(o, _)| o.functions != d.functions) {
                     let on: Vec<String> = (0..5).filter(|&i| d.functions[i]).map(|i| format!("F{i}")).collect();
-                    let on = if on.is_empty() { "aucune".into() } else { on.join(" ") };
+                    let on = if on.is_empty() { lang::tr!("aucune", "none").into() } else { on.join(" ") };
                     self.send(
-                        format!("Loco {} : fonctions {on}", d.address),
+                        lang::trf!("Loco {} : fonctions {on}", "Loco {}: functions {on}", d.address),
                         Packet::functions(d.address, d.functions),
                     );
                 }
@@ -515,9 +523,11 @@ pub fn advice(layout: &Layout, w: &Wiring, net: &Network, sim: &Sim) -> Vec<Advi
     for z in w.zones.iter().filter(|z| z.shorted) {
         add(
             true,
-            format!(
+            lang::trf!(
                 "Court-circuit dans « {} » : la voie revient sur elle-même en sens inverse. \
                  Mettez la boucle dans un canton à part, isolé à ses deux bouts.",
+                "Short circuit in “{}”: the track comes back on itself the other way round. Put the loop in a \
+block of its own, insulated at both ends.",
                 z.name
             ),
         );
@@ -530,15 +540,24 @@ pub fn advice(layout: &Layout, w: &Wiring, net: &Network, sim: &Sim) -> Vec<Advi
         let names: Vec<String> = blocks.iter().map(|z| format!("« {} »", z.name)).collect();
         add(
             true,
-            format!(
+            lang::trf!(
                 "Les rails se croisent à l'entrée de {} : cochez « module de boucle » pour la boucle.",
+                "The rails cross at the way into {}: tick “loop module” for the loop.",
                 names.join(", ")
             ),
         );
     }
     for z in blocks.iter().filter(|z| set.system == System::Analog || handled(z)) {
         if longest > z.length {
-            add(true, format!("« {} » doit être plus long que le plus long train ({:.0} cm).", z.name, longest / 10.0));
+            add(
+                true,
+                lang::trf!(
+                    "« {} » doit être plus long que le plus long train ({:.0} cm).",
+                    "“{}” must be longer than the longest train ({:.0} cm).",
+                    z.name,
+                    longest / 10.0
+                ),
+            );
         }
     }
     if set.system == System::Dcc {
@@ -547,7 +566,14 @@ pub fn advice(layout: &Layout, w: &Wiring, net: &Network, sim: &Sim) -> Vec<Advi
             seen.entry(t.decoder.address).or_default().push(&t.name);
         }
         for (a, names) in seen.iter().filter(|(_, n)| n.len() > 1) {
-            add(false, format!("{} ont la même adresse {a} : ils obéissent ensemble.", names.join(" et ")));
+            add(
+                false,
+                lang::trf!(
+                    "{} ont la même adresse {a} : ils obéissent ensemble.",
+                    "{} have the same address {a}: they obey together.",
+                    names.join(" et ")
+                ),
+            );
         }
         let bare = net
             .nodes
@@ -558,21 +584,39 @@ pub fn advice(layout: &Layout, w: &Wiring, net: &Network, sim: &Sim) -> Vec<Advi
             add(
                 false,
                 if bare == 1 {
-                    "Un aiguillage sans adresse : la centrale ne peut pas le commander.".into()
+                    lang::tr!(
+                        "Un aiguillage sans adresse : la centrale ne peut pas le commander.",
+                        "One turnout without an address: the command station cannot throw it."
+                    )
+                    .into()
                 } else {
-                    format!("{bare} aiguillages sans adresse : la centrale ne peut pas les commander.")
+                    lang::trf!(
+                        "{bare} aiguillages sans adresse : la centrale ne peut pas les commander.",
+                        "{bare} turnouts without an address: the command station cannot throw them."
+                    )
                 },
             );
         }
         if !layout.control.duplicate_addresses().is_empty() {
-            add(false, "Des aiguillages ont la même adresse : ils basculeront ensemble.".into());
+            add(
+                false,
+                lang::tr!(
+                    "Des aiguillages ont la même adresse : ils basculeront ensemble.",
+                    "Some turnouts have the same address: they will be thrown together."
+                )
+                .into(),
+            );
         }
     } else if w.zones.len() == 1 && sim.trains.len() > 1 {
         add(
             false,
-            "Un seul circuit : tous les trains roulent ensemble, dans le même sens. \
-             Créez des cantons pour les commander séparément."
-                .into(),
+            lang::tr!(
+                "Un seul circuit : tous les trains roulent ensemble, dans le même sens. \
+             Créez des cantons pour les commander séparément.",
+                "A single circuit: all trains run together, in the same direction. Create blocks to control \
+them separately."
+            )
+            .into(),
         );
     }
     out

@@ -143,7 +143,7 @@ impl RailApp {
             painter.text(
                 cam.to_screen(Vec2::new(bounds.min.x, bounds.max.y)) + UVec2::new(2.0, -6.0),
                 Align2::LEFT_BOTTOM,
-                format!("Table {}", self.layout.table.describe_fr()),
+                lang::trf!("Table {}", "Table {}", self.layout.table.describe()),
                 FontId::proportional(12.0),
                 pal.text_weak,
             );
@@ -352,12 +352,21 @@ impl RailApp {
 
     pub(super) fn table_status(&self) -> &'static str {
         match self.table_ui.drag.as_ref().map(|d| d.kind) {
-            Some(BoardDragKind::Move) => "Déplacement : la planche s'aligne au centimètre et sur les bords des autres",
+            Some(BoardDragKind::Move) => lang::tr!(
+                "Déplacement : la planche s'aligne au centimètre et sur les bords des autres",
+                "Moving: the board lines up to the centimetre and with the edges of the others"
+            ),
             Some(BoardDragKind::Corner(_)) => {
-                "Redimensionnement : au centimètre, aligné sur les bords des autres planches"
+                lang::tr!(
+                    "Redimensionnement : au centimètre, aligné sur les bords des autres planches",
+                    "Resizing: to the centimetre, lined up with the edges of the other boards"
+                )
             }
             _ => {
-                "Glissez une planche pour la déplacer · tirez un coin pour la redimensionner · ⌫ : retirer · Échap : désélectionner, puis terminer"
+                lang::tr!(
+                    "Glissez une planche pour la déplacer · tirez un coin pour la redimensionner · ⌫ : retirer · Échap : désélectionner, puis terminer",
+                    "Drag a board to move it · pull a corner to resize it · ⌫: remove · Esc: deselect, then finish"
+                )
             }
         }
     }
@@ -429,7 +438,10 @@ impl RailApp {
 
     fn remove_board(&mut self, i: usize) {
         if self.layout.table.boards.len() <= 1 {
-            self.notify("La table garde au moins une planche", ToastKind::Info);
+            self.notify(
+                lang::tr!("La table garde au moins une planche", "The table keeps at least one board"),
+                ToastKind::Info,
+            );
             return;
         }
         self.edit(|l| {
@@ -468,7 +480,7 @@ impl RailApp {
         Self::section(ui, &pal, "Table");
         let t = self.layout.table.clone();
         let area = t.area() / 1e6;
-        ui.label(format!("{} · {} m²", t.describe_fr(), fr(area, 2)));
+        ui.label(format!("{} · {} m²", t.describe(), fr(area, 2)));
 
         // ready-made shapes
         let current = t.shape.map(|s| s.kind);
@@ -476,9 +488,9 @@ impl RailApp {
         ui.horizontal_wrapped(|ui| {
             for kind in ShapeKind::ALL {
                 let label = if kind == ShapeKind::Modules {
-                    format!("Modules de {}", model::units::size(1200.0, 600.0))
+                    lang::trf!("Modules de {}", "Modules of {}", model::units::size(1200.0, 600.0))
                 } else {
-                    kind.label_fr().to_owned()
+                    kind.label().to_owned()
                 };
                 let r = ui.add(egui::Button::selectable(current == Some(kind), label));
                 if r.hovered() {
@@ -504,9 +516,12 @@ impl RailApp {
             };
             egui::Grid::new("table_dims").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 let (w, d) = if s.kind == ShapeKind::Modules {
-                    ("Largeur d'un module", "Profondeur d'un module")
+                    (
+                        lang::tr!("Largeur d'un module", "Width of a module"),
+                        lang::tr!("Profondeur d'un module", "Depth of a module"),
+                    )
                 } else {
-                    ("Largeur", "Profondeur")
+                    (lang::tr!("Largeur", "Width"), lang::tr!("Profondeur", "Depth"))
                 };
                 if let Some(r) = field(ui, w, &mut s.width, 2000.0) {
                     resp = Some(r);
@@ -517,13 +532,15 @@ impl RailApp {
                 }
                 ui.end_row();
                 if matches!(s.kind, ShapeKind::L | ShapeKind::U | ShapeKind::Walls) {
-                    if let Some(r) = field(ui, "Profondeur des étagères", &mut s.shelf, 200.0) {
+                    if let Some(r) =
+                        field(ui, lang::tr!("Profondeur des étagères", "Depth of the shelves"), &mut s.shelf, 200.0)
+                    {
                         resp = Some(r);
                     }
                     ui.end_row();
                 }
                 if s.kind == ShapeKind::Modules {
-                    ui.label("Nombre de modules");
+                    ui.label(lang::tr!("Nombre de modules", "Number of modules"));
                     let r = ui.add(crate::library::num(&mut s.count).range(1..=20).speed(0.1));
                     if r.changed() {
                         resp = Some(r);
@@ -538,9 +555,12 @@ impl RailApp {
             }
         } else {
             ui.label(
-                RichText::new("Forme sur mesure : choisissez une forme ci-dessus pour repartir d'un modèle.")
-                    .small()
-                    .color(pal.text_weak),
+                RichText::new(lang::tr!(
+                    "Forme sur mesure : choisissez une forme ci-dessus pour repartir d'un modèle.",
+                    "Made to measure: choose a shape above to start again from a template."
+                ))
+                .small()
+                .color(pal.text_weak),
             );
         }
 
@@ -555,17 +575,27 @@ impl RailApp {
                     rect,
                     &p,
                     &pal,
-                    &format!("Aperçu : {} · cliquer pour l'appliquer", p.describe_fr()),
+                    &lang::trf!(
+                        "Aperçu : {} · cliquer pour l'appliquer",
+                        "Preview: {} · click to use it",
+                        p.describe()
+                    ),
                 );
             }
-            None => thumbnail(&painter, rect, &self.layout.table, &pal, "Vue d'ensemble"),
+            None => thumbnail(&painter, rect, &self.layout.table, &pal, lang::tr!("Vue d'ensemble", "Overview")),
         }
 
         // edit on the plan
         let editing = self.table_ui.edit;
         let r = ui
-            .add(egui::Button::selectable(editing, "Modifier la table sur le plan"))
-            .on_hover_text("Glisser une planche, tirer ses coins, ajouter ou retirer des planches");
+            .add(egui::Button::selectable(
+                editing,
+                lang::tr!("Modifier la table sur le plan", "Change the table on the plan"),
+            ))
+            .on_hover_text(lang::tr!(
+                "Glisser une planche, tirer ses coins, ajouter ou retirer des planches",
+                "Drag a board, pull its corners, add or remove boards"
+            ));
         if r.clicked() {
             self.table_ui.edit = !editing;
             self.table_ui.sel = None;
@@ -577,7 +607,7 @@ impl RailApp {
         }
         if self.table_ui.edit {
             ui.horizontal(|ui| {
-                if ui.button("+ Ajouter une planche").clicked() {
+                if ui.button(lang::tr!("+ Ajouter une planche", "+ Add a board")).clicked() {
                     self.add_board();
                 }
             });
@@ -588,22 +618,35 @@ impl RailApp {
         let frames: Vec<Frame> = self.layout.table.boards.iter().map(|b| b.frame).collect();
         let all = frames.first().copied().filter(|f| frames.iter().all(|g| g == f));
         ui.horizontal(|ui| {
-            ui.label("Cadre de toutes les planches");
-            let text = all.map_or("Mixte", Frame::label_fr);
-            egui::ComboBox::from_id_salt("table_frame").selected_text(text).show_named(ui, "Cadre de la table", |ui| {
-                for f in Frame::ALL {
-                    if ui.selectable_label(all == Some(f), f.label_fr()).clicked() {
-                        self.edit(|l| l.table.boards.iter_mut().for_each(|b| b.frame = f));
+            ui.label(lang::tr!("Cadre de toutes les planches", "Frame of all the boards"));
+            let text = all.map_or(lang::tr!("Mixte", "Mixed"), Frame::label);
+            egui::ComboBox::from_id_salt("table_frame").selected_text(text).show_named(
+                ui,
+                lang::tr!("Cadre de la table", "Frame of the table"),
+                |ui| {
+                    for f in Frame::ALL {
+                        if ui.selectable_label(all == Some(f), f.label()).clicked() {
+                            self.edit(|l| l.table.boards.iter_mut().for_each(|b| b.frame = f));
+                        }
                     }
-                }
-            });
+                },
+            );
         });
         if frames.iter().any(|f| *f != Frame::None) {
             self.wood_fields(ui);
-            ui.label(RichText::new("Le bois à couper est dans la liste des pièces.").small().color(pal.text_weak));
+            ui.label(
+                RichText::new(lang::tr!(
+                    "Le bois à couper est dans la liste des pièces.",
+                    "The wood to cut is in the parts list."
+                ))
+                .small()
+                .color(pal.text_weak),
+            );
         }
 
-        if !self.layout.parts.is_empty() && ui.small_button("Centrer le réseau sur la table").clicked() {
+        if !self.layout.parts.is_empty()
+            && ui.small_button(lang::tr!("Centrer le réseau sur la table", "Centre the layout on the table")).clicked()
+        {
             self.edit(|l| l.center_on_table());
         }
     }
@@ -612,13 +655,20 @@ impl RailApp {
     fn board_fields(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let Some(i) = self.table_ui.sel.filter(|&i| i < self.layout.table.boards.len()) else {
-            ui.label(RichText::new("Cliquez une planche sur le plan pour la régler.").small().color(pal.text_weak));
+            ui.label(
+                RichText::new(lang::tr!(
+                    "Cliquez une planche sur le plan pour la régler.",
+                    "Click a board on the plan to change it."
+                ))
+                .small()
+                .color(pal.text_weak),
+            );
             return;
         };
         let mut b = self.layout.table.boards[i].clone();
         let before = b.clone();
         let mut resp: Option<egui::Response> = None;
-        ui.label(RichText::new(format!("Planche {}", i + 1)).strong());
+        ui.label(RichText::new(lang::trf!("Planche {}", "Board {}", i + 1)).strong());
         egui::Grid::new("board_fields").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
             let cm_field = |ui: &mut Ui, label: &str, mm: &mut f64, range: std::ops::RangeInclusive<f64>| {
                 ui.label(label);
@@ -629,13 +679,13 @@ impl RailApp {
             changed.push(cm_field(ui, "X", &mut b.pos.x, -5000.0..=5000.0));
             changed.push(cm_field(ui, "Y", &mut b.pos.y, -5000.0..=5000.0));
             ui.end_row();
-            changed.push(cm_field(ui, "Largeur", &mut b.width, 10.0..=2000.0));
-            changed.push(cm_field(ui, "Profondeur", &mut b.depth, 10.0..=2000.0));
+            changed.push(cm_field(ui, lang::tr!("Largeur", "Width"), &mut b.width, 10.0..=2000.0));
+            changed.push(cm_field(ui, lang::tr!("Profondeur", "Depth"), &mut b.depth, 10.0..=2000.0));
             ui.end_row();
             if let Some(r) = changed.into_iter().flatten().next() {
                 resp = Some(r);
             }
-            ui.label("Angle");
+            ui.label(lang::tr!("Angle", "Angle"));
             let mut deg = b.angle.to_degrees();
             let r = ui.add(crate::library::num(&mut deg).range(-180.0..=180.0).suffix(" °").speed(1.0));
             if r.changed() {
@@ -657,14 +707,14 @@ impl RailApp {
             });
         }
         ui.horizontal(|ui| {
-            ui.label("Cadre de cette planche");
+            ui.label(lang::tr!("Cadre de cette planche", "Frame of this board"));
             let cur = self.layout.table.boards[i].frame;
-            egui::ComboBox::from_id_salt("board_frame").selected_text(cur.label_fr()).show_named(
+            egui::ComboBox::from_id_salt("board_frame").selected_text(cur.label()).show_named(
                 ui,
-                "Cadre du plateau",
+                lang::tr!("Cadre du plateau", "Frame of the top"),
                 |ui| {
                     for f in Frame::ALL {
-                        if ui.selectable_label(cur == f, f.label_fr()).clicked() {
+                        if ui.selectable_label(cur == f, f.label()).clicked() {
                             self.edit(|l| l.table.boards[i].frame = f);
                         }
                     }
@@ -677,8 +727,13 @@ impl RailApp {
             }
             let removable = self.layout.table.boards.len() > 1;
             if ui
-                .add_enabled(removable, egui::Button::new(RichText::new("Retirer la planche").color(pal.error)))
-                .on_hover_text("Suppr")
+                .add_enabled(
+                    removable,
+                    egui::Button::new(
+                        RichText::new(lang::tr!("Retirer la planche", "Remove the board")).color(pal.error),
+                    ),
+                )
+                .on_hover_text(lang::tr!("Suppr", "Del"))
                 .clicked()
             {
                 self.remove_board(i);
@@ -690,7 +745,7 @@ impl RailApp {
         let mut w = self.layout.table.wood;
         let mut resp = None;
         ui.horizontal(|ui| {
-            ui.label("Tasseaux");
+            ui.label(lang::tr!("Tasseaux", "Battens"));
             let mut h = w.height;
             let r = ui.add(crate::library::small_field(&mut h, 10.0..=300.0).suffix(""));
             if r.changed() {
@@ -706,7 +761,7 @@ impl RailApp {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Traverses tous les");
+            ui.label(lang::tr!("Traverses tous les", "Cross members every"));
             let mut s = w.spacing;
             let r = ui.add(crate::library::len_field(&mut s, 100.0..=1500.0).speed(1.0));
             if r.changed() {
@@ -728,14 +783,18 @@ impl RailApp {
             return;
         }
         let pal = self.pal;
-        ui.label(RichText::new("Bois à couper").strong());
+        ui.label(RichText::new(lang::tr!("Bois à couper", "Wood to cut")).strong());
         for c in &cuts {
             ui.label(RichText::new(cut_text(c)).small());
         }
         ui.label(
-            RichText::new(format!("{} m de tasseaux au total", fr(self.layout.table.batten_length() / 1000.0, 2)))
-                .small()
-                .color(pal.text_weak),
+            RichText::new(lang::trf!(
+                "{} m de tasseaux au total",
+                "{} m of battens in all",
+                fr(self.layout.table.batten_length() / 1000.0, 2)
+            ))
+            .small()
+            .color(pal.text_weak),
         );
     }
 

@@ -13,6 +13,7 @@ name = "railplan-mcp"
 path = "src/main.rs"
 
 [dependencies]
+lang.workspace = true
 geom.workspace = true
 catalog.workspace = true
 model.workspace = true

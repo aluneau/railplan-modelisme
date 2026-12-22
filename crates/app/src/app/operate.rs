@@ -74,9 +74,16 @@ impl RailApp {
                 if lost > 0 {
                     self.notify(
                         if lost == 1 {
-                            "Un train n'a pas pu être replacé sur la voie".to_owned()
+                            lang::tr!(
+                                "Un train n'a pas pu être replacé sur la voie",
+                                "One train could not be put back on the track"
+                            )
+                            .to_owned()
                         } else {
-                            format!("{lost} trains n'ont pas pu être replacés sur la voie")
+                            lang::trf!(
+                                "{lost} trains n'ont pas pu être replacés sur la voie",
+                                "{lost} trains could not be put back on the track"
+                            )
                         },
                         super::ToastKind::Info,
                     );
@@ -192,13 +199,16 @@ impl RailApp {
     pub(super) fn operate_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         ui.add_space(4.0);
-        ui.label(bold("Exploitation").size(18.0));
+        ui.label(bold(lang::tr!("Exploitation", "Operation")).size(18.0));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let (label, tip) = if self.playing {
-                ("⏸  Pause", "Figer les trains (Espace)")
+                ("⏸  Pause", lang::tr!("Figer les trains (Espace)", "Freeze the trains (Space)"))
             } else {
-                ("▶  Démarrer", "Faire rouler les trains (Espace)")
+                (
+                    lang::tr!("▶  Démarrer", "▶  Start"),
+                    lang::tr!("Faire rouler les trains (Espace)", "Run the trains (Space)"),
+                )
             };
             let b =
                 egui::Button::new(bold(label).color(Color32::WHITE)).fill(pal.accent).min_size(UVec2::new(120.0, 30.0));
@@ -208,27 +218,33 @@ impl RailApp {
             egui::ComboBox::from_id_salt("time")
                 .width(60.0)
                 .selected_text(format!("×{}", self.time_factor))
-                .show_named(ui, "Vitesse du temps", |ui| {
+                .show_named(ui, lang::tr!("Vitesse du temps", "Speed of time"), |ui| {
                     for f in [0.5, 1.0, 2.0, 4.0] {
                         ui.selectable_value(&mut self.time_factor, f, format!("×{f}"));
                     }
                 })
                 .response
-                .on_hover_text("Vitesse de la simulation");
+                .on_hover_text(lang::tr!("Vitesse de la simulation", "Speed of the simulation"));
         });
         if self.playing && !self.sim.trains.is_empty() && self.no_volts() {
             ui.label(
-                RichText::new("Montez un régulateur, à droite, pour faire avancer les trains.")
-                    .small()
-                    .color(pal.accent),
+                RichText::new(lang::tr!(
+                    "Montez un régulateur, à droite, pour faire avancer les trains.",
+                    "Turn up a throttle, on the right, to move the trains."
+                ))
+                .small()
+                .color(pal.accent),
             );
         }
 
         if self.layout.parts.is_empty() {
             ui.add_space(12.0);
             ui.label(
-                RichText::new("Construisez d'abord un réseau : les trains roulent sur la voie posée.")
-                    .color(pal.text_weak),
+                RichText::new(lang::tr!(
+                    "Construisez d'abord un réseau : les trains roulent sur la voie posée.",
+                    "Build a layout first: trains run on the track you lay."
+                ))
+                .color(pal.text_weak),
             );
             return;
         }
@@ -281,21 +297,34 @@ impl RailApp {
                             }
                         }
                         if selected {
-                            let tip = "Le prendre et le reposer au même endroit, dans l'autre sens";
-                            if ui.button("Retourner le train").on_hover_text(tip).clicked() {
+                            let tip = lang::tr!(
+                                "Le prendre et le reposer au même endroit, dans l'autre sens",
+                                "Lift it and put it back in the same place, the other way round"
+                            );
+                            if ui
+                                .button(lang::tr!("Retourner le train", "Turn the train round"))
+                                .on_hover_text(tip)
+                                .clicked()
+                            {
                                 flip = Some((t.id, None));
                             }
                         }
                         if let Some((_, other)) = partner.filter(|p| p.0 == t.id && t.speed == 0.0) {
-                            let tip = "Un autre train est juste à côté : n'en faire qu'un";
-                            if ui.button("Atteler").on_hover_text(tip).clicked() {
+                            let tip = lang::tr!(
+                                "Un autre train est juste à côté : n'en faire qu'un",
+                                "Another train is right next to it: make one of both"
+                            );
+                            if ui.button(lang::tr!("Atteler", "Couple")).on_hover_text(tip).clicked() {
                                 join = Some((t.id, other));
                             }
                         }
                         if !t.has_engine() {
-                            let text = "Sans locomotive : approchez-en une, puis attelez.";
+                            let text = lang::tr!(
+                                "Sans locomotive : approchez-en une, puis attelez.",
+                                "No locomotive: bring one near, then couple."
+                            );
                             ui.label(RichText::new(text).small().color(pal.text_weak));
-                            if ui.button("Retirer").clicked() {
+                            if ui.button(lang::tr!("Retirer", "Remove")).clicked() {
                                 remove = Some(t.id);
                             }
                             return;
@@ -307,9 +336,10 @@ impl RailApp {
                             Status::AtBuffer | Status::NoPower => pal.error,
                         };
                         ui.label(
-                            RichText::new(format!(
+                            RichText::new(lang::trf!(
                                 "{} · vitesse actuelle {:.0} km/h",
-                                t.status.label_fr(),
+                                "{} · current speed {:.0} km/h",
+                                t.status.label(),
                                 t.speed_kmh()
                             ))
                             .small()
@@ -318,11 +348,14 @@ impl RailApp {
                         if system == System::Analog {
                             // the track decides, not the driver
                             ui.label(
-                                RichText::new("Vitesse et sens : au régulateur du circuit (à droite).")
-                                    .small()
-                                    .color(pal.text_weak),
+                                RichText::new(lang::tr!(
+                                    "Vitesse et sens : au régulateur du circuit (à droite).",
+                                    "Speed and direction: on the circuit's throttle (on the right)."
+                                ))
+                                .small()
+                                .color(pal.text_weak),
                             );
-                            if ui.button("Retirer").clicked() {
+                            if ui.button(lang::tr!("Retirer", "Remove")).clicked() {
                                 remove = Some(t.id);
                             }
                             return;
@@ -338,18 +371,25 @@ impl RailApp {
                                     .fixed_decimals(0)
                                     .suffix(" km/h"),
                             )
-                            .on_hover_text("Vitesse demandée, à l'échelle (↑/↓)");
+                            .on_hover_text(lang::tr!(
+                                "Vitesse demandée, à l'échelle (↑/↓)",
+                                "Speed wanted, to scale (↑/↓)"
+                            ));
                         if s.changed() {
                             t.set_speed = t.mm_s(kmh);
                         }
                         ui.horizontal(|ui| {
-                            if ui.button("⇄ Inverser").on_hover_text("Changer de sens (R)").clicked() {
+                            if ui
+                                .button(lang::tr!("⇄ Inverser", "⇄ Reverse"))
+                                .on_hover_text(lang::tr!("Changer de sens (R)", "Change direction (R)"))
+                                .clicked()
+                            {
                                 turn = Some(t.id);
                             }
-                            if ui.button("■ Arrêt").clicked() {
+                            if ui.button(lang::tr!("■ Arrêt", "■ Stop")).clicked() {
                                 t.set_speed = 0.0;
                             }
-                            if ui.button("Retirer").clicked() {
+                            if ui.button(lang::tr!("Retirer", "Remove")).clicked() {
                                 remove = Some(t.id);
                             }
                         });
@@ -378,8 +418,12 @@ impl RailApp {
             }
         }
         let done = match (cut, join) {
-            (Some((id, k)), _) => Some(self.sim.uncouple(&net, id, k).map(|_| (id, "Train dételé"))),
-            (_, Some((id, other))) => Some(self.sim.couple(&net, id, other).map(|id| (id, "Trains attelés"))),
+            (Some((id, k)), _) => {
+                Some(self.sim.uncouple(&net, id, k).map(|_| (id, lang::tr!("Train dételé", "Train uncoupled"))))
+            }
+            (_, Some((id, other))) => {
+                Some(self.sim.couple(&net, id, other).map(|id| (id, lang::tr!("Trains attelés", "Trains coupled"))))
+            }
             _ => None,
         };
         match done {
@@ -393,26 +437,37 @@ impl RailApp {
         }
         if let Some(name) = self.removed_train.as_ref().map(|t| t.name.clone()) {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{name} retiré")).small().color(pal.text_weak));
-                if ui.small_button("Remettre").on_hover_text("Le remettre où il était").clicked() {
+                ui.label(RichText::new(lang::trf!("{name} retiré", "{name} taken away")).small().color(pal.text_weak));
+                if ui
+                    .small_button(lang::tr!("Remettre", "Put back"))
+                    .on_hover_text(lang::tr!("Le remettre où il était", "Put it back where it was"))
+                    .clicked()
+                {
                     self.put_train_back();
                 }
             });
         }
         self.compose_ui(ui);
         if self.tool == Tool::PlaceTrain {
-            ui.label(RichText::new("Cliquez sur la voie pour y poser le train.").small().color(pal.accent));
+            ui.label(
+                RichText::new(lang::tr!(
+                    "Cliquez sur la voie pour y poser le train.",
+                    "Click the track to put the train on it."
+                ))
+                .small()
+                .color(pal.accent),
+            );
         }
 
         // ---- signals
-        super::RailApp::section(ui, &pal, "Signaux");
+        super::RailApp::section(ui, &pal, lang::tr!("Signaux", "Signals"));
         let n = self.layout.signals.len();
         ui.label(
             RichText::new(if n == 0 {
-                "Aucun signal : les trains ne s'arrêtent qu'en bout de voie ou derrière un autre train.".to_owned()
+                lang::tr!("Aucun signal : les trains ne s'arrêtent qu'en bout de voie ou derrière un autre train.", "No signal: trains only stop at the end of the track or behind another train.").to_owned()
             } else {
-                format!(
-                    "{n} {} automatique{}. Rouge : un train avant le signal suivant · jaune : le signal suivant est rouge.",
+                lang::trf!(
+                    "{n} {} automatique{}. Rouge : un train avant le signal suivant · jaune : le signal suivant est rouge.", "{n} automatic {0}{1:.0}. Red: a train before the next signal · yellow: the next signal is red.",
                     if n > 1 { "signaux" } else { "signal" },
                     plural(n)
                 )
@@ -421,48 +476,59 @@ impl RailApp {
             .color(pal.text_weak),
         );
         let editing = self.tool == Tool::Signals;
-        if ui.add(egui::Button::selectable(editing, "Poser / retirer des signaux")).clicked() {
+        if ui
+            .add(egui::Button::selectable(editing, lang::tr!("Poser / retirer des signaux", "Place / remove signals")))
+            .clicked()
+        {
             self.tool = if editing { Tool::Drive } else { Tool::Signals };
         }
         if editing {
             ui.label(
-                RichText::new("Cliquez sur un raccord entre deux rails, du côté d'où arrivent les trains.")
-                    .small()
-                    .color(pal.accent),
+                RichText::new(lang::tr!(
+                    "Cliquez sur un raccord entre deux rails, du côté d'où arrivent les trains.",
+                    "Click a joint between two rails, on the side the trains come from."
+                ))
+                .small()
+                .color(pal.accent),
             );
         }
-        if self.layout.signals.iter().any(|s| s.closed) && ui.small_button("Ouvrir tous les signaux").clicked() {
+        if self.layout.signals.iter().any(|s| s.closed)
+            && ui.small_button(lang::tr!("Ouvrir tous les signaux", "Open all signals")).clicked()
+        {
             self.layout.signals.iter_mut().for_each(|s| s.closed = false);
             self.rev += 1;
         }
 
         // ---- turnouts
-        super::RailApp::section(ui, &pal, "Aiguillages");
+        super::RailApp::section(ui, &pal, lang::tr!("Aiguillages", "Turnouts"));
         let turnouts = net.nodes.values().filter(|n| n.positions > 1 && !n.bridge).count();
         let bridges = net.nodes.values().filter(|n| n.bridge).count();
         ui.label(
             RichText::new(if turnouts == 0 {
-                "Aucun aiguillage sur ce réseau.".to_owned()
+                lang::tr!("Aucun aiguillage sur ce réseau.", "No turnout on this layout.").to_owned()
             } else {
-                format!(
+                lang::trf!(
                     "{turnouts} aiguillage{}. Cliquez dessus pour le basculer ; l'itinéraire actif est surligné.",
+                    "{turnouts} turnout{}. Click one to throw it; the active route is highlighted.",
                     plural(turnouts)
                 )
             })
             .small()
             .color(pal.text_weak),
         );
-        if turnouts > 0 && ui.button("Tout en voie directe").clicked() {
+        if turnouts > 0 && ui.button(lang::tr!("Tout en voie directe", "All set straight")).clicked() {
             let busy: Vec<PartId> = self.sim.trains.iter().flat_map(|t| t.parts().collect::<Vec<_>>()).collect();
             self.sim.positions.retain(|p, _| busy.contains(p) || net.nodes.get(p).is_some_and(|n| n.bridge));
         }
         if bridges > 0 {
-            super::RailApp::section(ui, &pal, "Plaques et ponts");
+            super::RailApp::section(ui, &pal, lang::tr!("Plaques et ponts", "Turntables and traversers"));
             ui.label(
                 RichText::new(
-                    "Cliquez près d'une voie de la fosse pour y amener le pont, ou au milieu pour passer à la suivante. \
+                    lang::tr!("Cliquez près d'une voie de la fosse pour y amener le pont, ou au milieu pour passer à la suivante. \
                      Une locomotive entièrement sur le pont tourne avec lui ; cliquez la voie où pointe déjà le pont \
-                     pour lui faire faire demi-tour.",
+                     pour lui faire faire demi-tour.", "Click near a track of the pit to bring the bridge there, or in the middle to go to the next \
+one. A locomotive wholly on the bridge turns with it; click the track the bridge already \
+points to and it turns right round."),
                 )
                 .small()
                 .color(pal.text_weak),
@@ -483,24 +549,32 @@ impl RailApp {
                     ui.allocate_exact_size(UVec2::new(if engine { 30.0 } else { 24.0 }, 14.0), Sense::click());
                 let round = if engine { 6.0 } else { 2.0 };
                 ui.painter().rect_filled(chip, round, Color32::from_rgb(r, g, b));
-                let name = if v.name.is_empty() { v.kind.label_fr() } else { &v.name };
+                let name = if v.name.is_empty() { v.kind.label() } else { &v.name };
                 // which way it faces: the front of the train is on the left
                 let (c, s) = (chip.center(), if v.turned { -1.0 } else { 1.0 });
                 let tip = [UVec2::new(-4.0 * s, 0.0), UVec2::new(2.5 * s, -3.5), UVec2::new(2.5 * s, 3.5)];
                 let ink = Color32::from_white_alpha(200);
                 ui.painter().add(egui::Shape::convex_polygon(tip.map(|d| c + d).to_vec(), ink, Stroke::NONE));
                 resp.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Retourner {name} {}", k + 1))
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Button,
+                        true,
+                        lang::trf!("Retourner {name} {}", "Turn {name} round {}", k + 1),
+                    )
                 });
-                if resp.on_hover_text(format!("{name} · clic : retourner")).clicked() {
+                if resp.on_hover_text(lang::trf!("{name} · clic : retourner", "{name} · click: turn round")).clicked()
+                {
                     done = Some(Chip::Turn(k));
                 }
                 if k + 1 < t.consist.len() {
                     let b = egui::Button::new(RichText::new("✂").color(pal.text_weak)).min_size(UVec2::splat(22.0));
                     let r = ui
                         .add_enabled(t.speed == 0.0, b)
-                        .on_hover_text("Dételer ici")
-                        .on_disabled_hover_text("Arrêtez d'abord le train pour le dételer");
+                        .on_hover_text(lang::tr!("Dételer ici", "Uncouple here"))
+                        .on_disabled_hover_text(lang::tr!(
+                            "Arrêtez d'abord le train pour le dételer",
+                            "Stop the train first to uncouple it"
+                        ));
                     if r.clicked() {
                         done = Some(Chip::Cut(k));
                     }
@@ -571,7 +645,13 @@ impl RailApp {
                     self.selected_train = Some(id);
                     self.rev += 1;
                     self.tool = Tool::Drive;
-                    self.notify("Train posé — réglez sa vitesse à gauche, puis ▶ Démarrer", ToastKind::Success);
+                    self.notify(
+                        lang::tr!(
+                            "Train posé — réglez sa vitesse à gauche, puis ▶ Démarrer",
+                            "Train placed — set its speed on the left, then ▶ Start"
+                        ),
+                        ToastKind::Success,
+                    );
                 }
                 Err(e) => self.notify(e, ToastKind::Error),
             },
@@ -579,12 +659,15 @@ impl RailApp {
                 if let Some(i) = signal_under {
                     let s = self.layout.signals[i].clone();
                     self.edit(|l| l.toggle_signal(s.part, s.end));
-                    self.notify("Signal retiré", ToastKind::Info);
+                    self.notify(lang::tr!("Signal retiré", "Signal removed"), ToastKind::Info);
                 } else if let Some(e) = self.joint_under(w) {
                     self.edit(|l| l.toggle_signal(e.part, e.end));
-                    self.notify("Signal posé", ToastKind::Success);
+                    self.notify(lang::tr!("Signal posé", "Signal placed"), ToastKind::Success);
                 } else {
-                    self.notify("Cliquez près d'un raccord entre deux rails", ToastKind::Info);
+                    self.notify(
+                        lang::tr!("Cliquez près d'un raccord entre deux rails", "Click near a joint between two rails"),
+                        ToastKind::Info,
+                    );
                 }
             }
             Tool::Drive => {
@@ -593,7 +676,11 @@ impl RailApp {
                 } else if let Some(i) = signal_under {
                     let s = &mut self.layout.signals[i];
                     s.closed = !s.closed;
-                    let msg = if s.closed { "Signal fermé (arrêt imposé)" } else { "Signal rendu automatique" };
+                    let msg = if s.closed {
+                        lang::tr!("Signal fermé (arrêt imposé)", "Signal closed (stop)")
+                    } else {
+                        lang::tr!("Signal rendu automatique", "Signal automatic again")
+                    };
                     self.rev += 1;
                     self.notify(msg, ToastKind::Info);
                 } else if let Some(id) = turnout_under.filter(|id| net.nodes[id].bridge) {
@@ -717,7 +804,7 @@ impl RailApp {
                     painter.text(
                         c + UVec2::new(0.0, -14.0),
                         Align2::CENTER_BOTTOM,
-                        "fermé",
+                        lang::tr!("fermé", "closed"),
                         FontId::proportional(10.0),
                         pal.error,
                     );
@@ -783,7 +870,9 @@ impl RailApp {
 
         // pointer hints
         let hint: Option<String> = match self.tool {
-            Tool::PlaceTrain => world.and_then(|w| net.locate(w, 25.0)).map(|_| "Poser le train ici".into()),
+            Tool::PlaceTrain => world
+                .and_then(|w| net.locate(w, 25.0))
+                .map(|_| lang::tr!("Poser le train ici", "Put the train here").into()),
             Tool::Signals => None,
             Tool::Blocks => part_under.map(|p| {
                 let inside = self
@@ -791,29 +880,42 @@ impl RailApp {
                     .block_edit
                     .and_then(|b| self.layout.control.block(b))
                     .is_some_and(|b| b.parts.contains(&p));
-                if inside { "Retirer du canton" } else { "Ajouter au canton" }.into()
+                if inside {
+                    lang::tr!("Retirer du canton", "Take out of the block")
+                } else {
+                    lang::tr!("Ajouter au canton", "Add to the block")
+                }
+                .into()
             }),
             Tool::Sensors => {
                 if self.sensor_under(&net, hover).is_some() {
-                    Some("Retirer ce détecteur".into())
+                    Some(lang::tr!("Retirer ce détecteur", "Remove this detector").into())
                 } else {
                     world
                         .and_then(|w| net.locate(w, (14.0 / self.cam.scale).max(10.0)))
-                        .map(|_| "Poser un détecteur ici".into())
+                        .map(|_| lang::tr!("Poser un détecteur ici", "Place a detector here").into())
                 }
             }
             Tool::Drive => {
                 if train_under.is_some() {
-                    Some("Sélectionner ce train".into())
+                    Some(lang::tr!("Sélectionner ce train", "Select this train").into())
                 } else if signal_under.is_some() {
-                    Some("Fermer / ouvrir ce signal".into())
+                    Some(lang::tr!("Fermer / ouvrir ce signal", "Close / open this signal").into())
                 } else if turnout_under.is_some_and(|id| net.nodes[&id].bridge) {
-                    Some("Tourner le pont : vers la voie cliquée, ou à la suivante".into())
+                    Some(
+                        lang::tr!(
+                            "Tourner le pont : vers la voie cliquée, ou à la suivante",
+                            "Turn the bridge: to the track clicked, or to the next"
+                        )
+                        .into(),
+                    )
                 } else if let Some(id) = turnout_under {
                     Some(match self.layout.control.motor(id) {
-                        Some(m) if !m.name.is_empty() => format!("Basculer « {} » (adresse {})", m.name, m.address),
-                        Some(m) => format!("Basculer l'aiguillage {}", m.address),
-                        None => "Basculer l'aiguillage".into(),
+                        Some(m) if !m.name.is_empty() => {
+                            lang::trf!("Basculer « {} » (adresse {})", "Throw “{}” (address {})", m.name, m.address)
+                        }
+                        Some(m) => lang::trf!("Basculer l'aiguillage {}", "Throw turnout {}", m.address),
+                        None => lang::tr!("Basculer l'aiguillage", "Throw the turnout").into(),
                     })
                 } else {
                     None
@@ -832,7 +934,10 @@ impl RailApp {
             painter.text(
                 resp.rect.center(),
                 Align2::CENTER_CENTER,
-                "Aucune voie : passez en mode Construire pour tracer un réseau",
+                lang::tr!(
+                    "Aucune voie : passez en mode Construire pour tracer un réseau",
+                    "No track: go to Build mode to lay some"
+                ),
                 FontId::proportional(15.0),
                 pal.text_weak,
             );
@@ -840,7 +945,10 @@ impl RailApp {
             painter.text(
                 resp.rect.center_top() + UVec2::new(0.0, 24.0),
                 Align2::CENTER_TOP,
-                "Ajoutez un train dans le panneau de gauche, puis cliquez sur la voie",
+                lang::tr!(
+                    "Ajoutez un train dans le panneau de gauche, puis cliquez sur la voie",
+                    "Add a train in the left panel, then click the track"
+                ),
                 FontId::proportional(14.0),
                 pal.text_weak,
             );
@@ -913,20 +1021,29 @@ impl RailApp {
             return s;
         }
         match self.tool {
-            Tool::PlaceTrain => "Cliquez sur la voie pour poser le train · Échap : annuler".into(),
-            Tool::Signals => {
-                "Cliquez sur un raccord pour poser un signal, sur un signal pour le retirer · Échap : terminer".into()
-            }
+            Tool::PlaceTrain => lang::tr!(
+                "Cliquez sur la voie pour poser le train · Échap : annuler",
+                "Click the track to place the train · Esc: cancel"
+            )
+            .into(),
+            Tool::Signals => lang::tr!(
+                "Cliquez sur un raccord pour poser un signal, sur un signal pour le retirer · Échap : terminer",
+                "Click a joint to place a signal, a signal to remove it · Esc: finish"
+            )
+            .into(),
             Tool::Drive | Tool::Blocks | Tool::Sensors => {
                 let n = self.sim.trains.len();
                 if self.electric() == System::Analog {
-                    return format!(
+                    return lang::trf!(
                         "{n} train{} · Espace : marche/pause · vitesse et sens aux régulateurs, à droite · clic : aiguillage ou signal",
+                        "{n} train{} · Space: start/pause · speed and direction on the throttles, on the right · click: \
+turnout or signal",
                         plural(n)
                     );
                 }
-                format!(
+                lang::trf!(
                     "{n} train{} · Espace : marche/pause · ↑/↓ : vitesse · R : inverser · clic : aiguillage ou signal",
+                    "{n} train{} · Space: start/pause · ↑/↓: speed · R: reverse · click: turnout or signal",
                     plural(n)
                 )
             }

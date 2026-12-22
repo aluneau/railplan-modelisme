@@ -27,15 +27,15 @@ impl Preset {
     pub const ALL: [Preset; 6] =
         [Preset::Building, Preset::Platform, Preset::Road, Preset::Water, Preset::Grass, Preset::Rock];
 
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Preset::Building => "Bâtiment",
-            Preset::Platform => "Quai",
-            Preset::Road => "Route",
-            Preset::Water => "Eau",
-            Preset::Grass => "Herbe",
-            Preset::Rock => "Rocher",
-            Preset::Custom => "Zone",
+            Preset::Building => lang::tr!("Bâtiment", "Building"),
+            Preset::Platform => lang::tr!("Quai", "Platform"),
+            Preset::Road => lang::tr!("Route", "Road"),
+            Preset::Water => lang::tr!("Eau", "Water"),
+            Preset::Grass => lang::tr!("Herbe", "Grass"),
+            Preset::Rock => lang::tr!("Rocher", "Rock"),
+            Preset::Custom => lang::tr!("Zone", "Area"),
         }
     }
 
@@ -135,12 +135,12 @@ pub enum Dash {
 impl Dash {
     pub const ALL: [Dash; 4] = [Dash::Solid, Dash::Dashed, Dash::Dotted, Dash::DashDot];
 
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Dash::Solid => "Continu",
-            Dash::Dashed => "Tirets",
-            Dash::Dotted => "Pointillés",
-            Dash::DashDot => "Trait-point",
+            Dash::Solid => lang::tr!("Continu", "Solid"),
+            Dash::Dashed => lang::tr!("Tirets", "Dashes"),
+            Dash::Dotted => lang::tr!("Pointillés", "Dots"),
+            Dash::DashDot => lang::tr!("Trait-point", "Dash-dot"),
         }
     }
 
@@ -217,11 +217,11 @@ pub enum Typeface {
 impl Typeface {
     pub const ALL: [Typeface; 3] = [Typeface::Sans, Typeface::Serif, Typeface::Mono];
 
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Typeface::Sans => "Bâton",
-            Typeface::Serif => "Empattements",
-            Typeface::Mono => "Machine à écrire",
+            Typeface::Sans => lang::tr!("Bâton", "Sans serif"),
+            Typeface::Serif => lang::tr!("Empattements", "Serif"),
+            Typeface::Mono => lang::tr!("Machine à écrire", "Typewriter"),
         }
     }
 }
@@ -430,7 +430,7 @@ impl Layer {
 }
 
 pub fn default_layers() -> Vec<Layer> {
-    vec![Layer::new("Principal")]
+    vec![Layer::new(lang::tr!("Principal", "Main"))]
 }
 
 /// A scanned plan or photo under the layout, scaled to real size.
@@ -607,20 +607,20 @@ impl Shape {
     }
 
     /// Area name shown on the plan and in lists.
-    pub fn label_fr(&self) -> String {
+    pub fn label(&self) -> String {
         match self {
-            Shape::Text { text, .. } => format!("Texte « {text} »"),
-            Shape::Dimension { a, b } => format!("Cote {}", crate::units::len(a.distance(*b))),
+            Shape::Text { text, .. } => lang::trf!("Texte « {text} »", "Text “{text}”"),
+            Shape::Dimension { a, b } => lang::trf!("Cote {}", "Dimension {}", crate::units::len(a.distance(*b))),
             Shape::Rect { preset, label, .. }
             | Shape::Polygon { preset, label, .. }
             | Shape::Circle { preset, label, .. } => {
                 if label.is_empty() {
-                    preset.label_fr().to_owned()
+                    preset.label().to_owned()
                 } else {
                     label.clone()
                 }
             }
-            Shape::Line { .. } => "Ligne".into(),
+            Shape::Line { .. } => lang::tr!("Ligne", "Line").into(),
         }
     }
 
@@ -740,9 +740,9 @@ mod tests {
         };
         assert!(r.hit(Vec2::new(150.0, 60.0), 1.0));
         assert!(!r.hit(Vec2::new(250.0, 60.0), 1.0));
-        assert_eq!(r.label_fr(), "Bâtiment");
+        assert_eq!(r.label(), "Bâtiment");
         let d = Shape::Dimension { a: Vec2::new(0.0, 0.0), b: Vec2::new(1234.0, 0.0) };
-        assert_eq!(d.label_fr(), "Cote 123,4 cm");
+        assert_eq!(d.label(), "Cote 123,4 cm");
         assert!(d.hit(Vec2::new(600.0, 2.0), 3.0));
         let mut t = Shape::Text { at: Vec2::new(0.0, 0.0), text: "Gare".into(), size: 20.0, angle: 0.0 };
         t.translate(Vec2::new(10.0, 5.0));

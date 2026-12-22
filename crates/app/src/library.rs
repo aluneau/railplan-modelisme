@@ -103,7 +103,7 @@ impl Library {
     }
 
     pub fn get(&mut self, idx: usize) -> Result<Arc<Loaded>, String> {
-        let e = self.entries.get_mut(idx).ok_or("catalogue inconnu")?;
+        let e = self.entries.get_mut(idx).ok_or(lang::tr!("catalogue inconnu", "unknown catalogue"))?;
         e.loaded
             .get_or_insert_with(|| {
                 Catalog::load(&e.path)
@@ -120,8 +120,8 @@ impl Library {
     }
 }
 
-/// French label for the English part descriptions of the C-track files.
-pub fn describe_fr(desc: &str) -> String {
+/// The English part descriptions of the C-track files, in the language of the interface.
+pub fn describe(desc: &str) -> String {
     const WORDS: &[(&str, &str)] = &[
         ("Curved Left Turnout", "Aiguillage courbe gauche"),
         ("Curved Right Turnout", "Aiguillage courbe droit"),
@@ -137,23 +137,26 @@ pub fn describe_fr(desc: &str) -> String {
         ("Curved", "Courbe"),
         ("Straight", "Droite"),
     ];
+    if lang::en() {
+        return tidy_numbers(desc);
+    }
     for (en, fr) in WORDS {
         if let Some(rest) = desc.strip_prefix(en) {
-            return frenchify(&format!("{fr}{rest}"));
+            return tidy_numbers(&format!("{fr}{rest}"));
         }
     }
-    frenchify(desc)
+    tidy_numbers(desc)
 }
 
-/// French number style: decimal comma, and a space before mm / cm.
-pub fn frenchify(s: &str) -> String {
+/// Numbers as the language writes them, and a space before mm / cm.
+pub fn tidy_numbers(s: &str) -> String {
     let c: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len() + 4);
     for i in 0..c.len() {
         let digit_before = i > 0 && c[i - 1].is_ascii_digit();
         let digit_after = c.get(i + 1).is_some_and(|d| d.is_ascii_digit());
         if c[i] == '.' && digit_before && digit_after {
-            out.push(',');
+            out.push_str(lang::point());
             continue;
         }
         if digit_before && matches!((c[i], c.get(i + 1)), ('m', Some('m')) | ('c', Some('m'))) {
@@ -166,14 +169,16 @@ pub fn frenchify(s: &str) -> String {
 
 /// A number with `decimals` places and a decimal comma.
 pub fn fr(v: f64, decimals: usize) -> String {
-    format!("{v:.decimals$}").replace('.', ",")
+    format!("{v:.decimals$}").replace('.', lang::point())
 }
 
 /// A number field that shows a decimal comma, and accepts a comma or a point,
 /// with or without the unit.
 pub fn num<N: egui::emath::Numeric>(v: &mut N) -> egui::DragValue<'_> {
     egui::DragValue::new(v)
-        .custom_formatter(|v, decimals| egui::emath::format_with_decimals_in_range(v, decimals).replace('.', ","))
+        .custom_formatter(|v, decimals| {
+            egui::emath::format_with_decimals_in_range(v, decimals).replace('.', lang::point())
+        })
         .custom_parser(parse_num)
 }
 
@@ -216,7 +221,7 @@ fn unit_field<'a>(
     (k, unit): (f64, &'static str),
     decimals: usize,
 ) -> egui::DragValue<'a> {
-    let inches = unit == "po";
+    let inches = unit == lang::tr!("po", "in");
     egui::DragValue::from_get_set(move |v| {
         if let Some(v) = v {
             *mm = v * k;
@@ -232,7 +237,7 @@ fn unit_field<'a>(
         0.1
     })
     .max_decimals(if inches { 3 } else { decimals })
-    .custom_formatter(|v, d| egui::emath::format_with_decimals_in_range(v, d).replace('.', ","))
+    .custom_formatter(|v, d| egui::emath::format_with_decimals_in_range(v, d).replace('.', lang::point()))
     .custom_parser(parse_num)
     .suffix(format!(" {unit}"))
 }
@@ -275,9 +280,9 @@ mod fr_tests {
 
     #[test]
     fn french_numbers() {
-        assert_eq!(describe_fr("Straight 188.3mm"), "Droite 188,3 mm");
-        assert_eq!(describe_fr("Curved R1=360mm 30°"), "Courbe R1=360 mm 30°");
-        assert_eq!(frenchify("v1.2 at 64.3cm"), "v1,2 at 64,3 cm");
+        assert_eq!(describe("Straight 188.3mm"), "Droite 188,3 mm");
+        assert_eq!(describe("Curved R1=360mm 30°"), "Courbe R1=360 mm 30°");
+        assert_eq!(tidy_numbers("v1.2 at 64.3cm"), "v1,2 at 64,3 cm");
         assert_eq!(fr(4.6449, 2), "4,64");
     }
 }

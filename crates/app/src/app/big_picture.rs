@@ -104,7 +104,7 @@ impl RailApp {
         let (mut open, mut go) = (true, false);
         let area = self.picture_area(form.whole);
         let ratio = area.size().y / area.size().x.max(1.0);
-        egui::Window::new("Image du plan")
+        egui::Window::new(lang::tr!("Image du plan", "Picture of the plan"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -113,23 +113,27 @@ impl RailApp {
             .show(ctx, |ui| {
                 ui.set_width(360.0);
                 ui.horizontal(|ui| {
-                    ui.label("Montrer");
-                    ui.selectable_value(&mut form.whole, true, "tout le réseau");
-                    ui.selectable_value(&mut form.whole, false, "la vue actuelle");
+                    ui.label(lang::tr!("Montrer", "Show"));
+                    ui.selectable_value(&mut form.whole, true, lang::tr!("tout le réseau", "the whole layout"));
+                    ui.selectable_value(&mut form.whole, false, lang::tr!("la vue actuelle", "the current view"));
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Largeur");
-                    for (w, label) in [(2000.0, "écran"), (4000.0, "grande"), (8000.0, "affiche")] {
+                    ui.label(lang::tr!("Largeur", "Width"));
+                    for (w, label) in [
+                        (2000.0, lang::tr!("écran", "screen")),
+                        (4000.0, lang::tr!("grande", "large")),
+                        (8000.0, lang::tr!("affiche", "poster")),
+                    ] {
                         ui.selectable_value(&mut form.width, w, label);
                     }
                     let most = (MAX_PIXELS / ratio).sqrt().min(16_000.0).floor();
                     form.width = form.width.min(most);
                     ui.add(crate::library::num(&mut form.width).range(500.0..=most).speed(20.0).suffix(" px"));
                 });
-                let size = format!("{:.0} × {:.0} pixels", form.width, form.width * ratio);
+                let size = lang::trf!("{:.0} × {:.0} pixels", "{:.0} × {:.0} pixels", form.width, form.width * ratio);
                 ui.label(RichText::new(size).small().color(self.pal.text_weak));
                 ui.add_space(8.0);
-                go = ui.button("Enregistrer l'image…").clicked();
+                go = ui.button(lang::tr!("Enregistrer l'image…", "Save the picture…")).clicked();
             });
         if go {
             if let Some(path) = self.picture_path() {
@@ -177,7 +181,9 @@ impl RailApp {
                 return;
             }
             Some(_) => big.image.save(&big.path).map_err(|e| e.to_string()),
-            None if big.frames > 120 => Err("le système n'a pas fourni l'image".to_owned()),
+            None if big.frames > 120 => {
+                Err(lang::tr!("le système n'a pas fourni l'image", "the system did not provide the picture").to_owned())
+            }
             None => {
                 self.edit_ui.big = Some(big);
                 return;
@@ -187,9 +193,14 @@ impl RailApp {
         match result {
             Ok(()) => {
                 let (w, h) = big.image.dimensions();
-                self.notify(format!("Image enregistrée : {w} × {h} pixels"), ToastKind::Success);
+                self.notify(
+                    lang::trf!("Image enregistrée : {w} × {h} pixels", "Picture saved: {w} × {h} pixels"),
+                    ToastKind::Success,
+                );
             }
-            Err(e) => self.notify(format!("Image impossible : {e}"), ToastKind::Error),
+            Err(e) => {
+                self.notify(lang::trf!("Image impossible : {e}", "Cannot make the picture: {e}"), ToastKind::Error)
+            }
         }
     }
 }

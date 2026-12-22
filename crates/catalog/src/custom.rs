@@ -86,42 +86,52 @@ impl ShapeKind {
         ShapeKind::Bumper,
     ];
 
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            ShapeKind::Straight => "Droite",
-            ShapeKind::Curve => "Courbe",
-            ShapeKind::TurnoutLeft => "Aiguillage gauche",
-            ShapeKind::TurnoutRight => "Aiguillage droit",
-            ShapeKind::Wye => "Aiguillage Y",
-            ShapeKind::ThreeWay => "Aiguillage triple",
-            ShapeKind::Crossing => "Croisement",
-            ShapeKind::DoubleSlip => "Traversée-jonction",
-            ShapeKind::CurvedLeft => "Aig. courbe gauche",
-            ShapeKind::CurvedRight => "Aig. courbe droit",
-            ShapeKind::Bumper => "Heurtoir",
+            ShapeKind::Straight => lang::tr!("Droite", "Straight"),
+            ShapeKind::Curve => lang::tr!("Courbe", "Curve"),
+            ShapeKind::TurnoutLeft => lang::tr!("Aiguillage gauche", "Left turnout"),
+            ShapeKind::TurnoutRight => lang::tr!("Aiguillage droit", "Right turnout"),
+            ShapeKind::Wye => lang::tr!("Aiguillage Y", "Y turnout"),
+            ShapeKind::ThreeWay => lang::tr!("Aiguillage triple", "Three-way turnout"),
+            ShapeKind::Crossing => lang::tr!("Croisement", "Crossing"),
+            ShapeKind::DoubleSlip => lang::tr!("Traversée-jonction", "Single slip"),
+            ShapeKind::CurvedLeft => lang::tr!("Aig. courbe gauche", "Curved left turnout"),
+            ShapeKind::CurvedRight => lang::tr!("Aig. courbe droit", "Curved right turnout"),
+            ShapeKind::Bumper => lang::tr!("Heurtoir", "Buffer stop"),
         }
     }
 
     /// The sizes this kind uses, with their French label.
-    pub fn fields(self) -> &'static [(Field, &'static str)] {
+    pub fn fields(self) -> Vec<(Field, &'static str)> {
         use Field::*;
         match self {
-            ShapeKind::Straight => &[(Length, "Longueur")],
-            ShapeKind::Bumper => &[(Length, "Longueur")],
-            ShapeKind::Curve => &[(Radius, "Rayon"), (Angle, "Angle")],
-            ShapeKind::TurnoutLeft | ShapeKind::TurnoutRight | ShapeKind::ThreeWay => &[
-                (Length, "Longueur de la voie droite"),
-                (Radius, "Rayon de la déviation"),
-                (Angle, "Angle de la déviation"),
+            ShapeKind::Straight => vec![(Length, lang::tr!("Longueur", "Length"))],
+            ShapeKind::Bumper => vec![(Length, lang::tr!("Longueur", "Length"))],
+            ShapeKind::Curve => vec![(Radius, lang::tr!("Rayon", "Radius")), (Angle, lang::tr!("Angle", "Angle"))],
+            ShapeKind::TurnoutLeft | ShapeKind::TurnoutRight | ShapeKind::ThreeWay => vec![
+                (Length, lang::tr!("Longueur de la voie droite", "Length of the straight track")),
+                (Radius, lang::tr!("Rayon de la déviation", "Radius of the diverging track")),
+                (Angle, lang::tr!("Angle de la déviation", "Angle of the diverging track")),
             ],
-            ShapeKind::Wye => &[(Radius, "Rayon de chaque branche"), (Angle, "Angle de chaque branche")],
-            ShapeKind::Crossing => &[(Length, "Longueur"), (Angle, "Angle de croisement")],
-            ShapeKind::DoubleSlip => {
-                &[(Length, "Longueur"), (Angle, "Angle de croisement"), (Radius, "Rayon des jonctions")]
-            }
-            ShapeKind::CurvedLeft | ShapeKind::CurvedRight => {
-                &[(Radius, "Rayon intérieur"), (Radius2, "Rayon extérieur"), (Angle, "Angle")]
-            }
+            ShapeKind::Wye => vec![
+                (Radius, lang::tr!("Rayon de chaque branche", "Radius of each branch")),
+                (Angle, lang::tr!("Angle de chaque branche", "Angle of each branch")),
+            ],
+            ShapeKind::Crossing => vec![
+                (Length, lang::tr!("Longueur", "Length")),
+                (Angle, lang::tr!("Angle de croisement", "Crossing angle")),
+            ],
+            ShapeKind::DoubleSlip => vec![
+                (Length, lang::tr!("Longueur", "Length")),
+                (Angle, lang::tr!("Angle de croisement", "Crossing angle")),
+                (Radius, lang::tr!("Rayon des jonctions", "Radius of the slips")),
+            ],
+            ShapeKind::CurvedLeft | ShapeKind::CurvedRight => vec![
+                (Radius, lang::tr!("Rayon intérieur", "Inner radius")),
+                (Radius2, lang::tr!("Rayon extérieur", "Outer radius")),
+                (Angle, lang::tr!("Angle", "Angle")),
+            ],
         }
     }
 
@@ -157,7 +167,7 @@ pub struct Design {
 /// `188.3` → `188,3`, `360.0` → `360`.
 fn num(v: f64) -> String {
     let s = format!("{v:.1}");
-    s.strip_suffix(".0").unwrap_or(&s).replace('.', ",")
+    s.strip_suffix(".0").unwrap_or(&s).replace('.', lang::point())
 }
 
 impl Design {
@@ -220,17 +230,29 @@ impl Design {
     pub fn suggested_description(&self) -> String {
         let (l, r, r2, a) = (num(self.length), num(self.radius), num(self.radius2), num(self.angle));
         match self.kind {
-            ShapeKind::Straight => format!("Droite {l} mm"),
-            ShapeKind::Curve => format!("Courbe R={r} mm {a}°"),
-            ShapeKind::TurnoutLeft => format!("Aiguillage gauche {l} mm R={r} mm {a}°"),
-            ShapeKind::TurnoutRight => format!("Aiguillage droit {l} mm R={r} mm {a}°"),
-            ShapeKind::Wye => format!("Aiguillage symétrique R={r} mm {a}°"),
-            ShapeKind::ThreeWay => format!("Aiguillage triple {l} mm R={r} mm {a}°"),
-            ShapeKind::Crossing => format!("Croisement {l} mm {a}°"),
-            ShapeKind::DoubleSlip => format!("Traversée-jonction double {l} mm R={r} mm {a}°"),
-            ShapeKind::CurvedLeft => format!("Aiguillage courbe gauche R={r}/{r2} mm {a}°"),
-            ShapeKind::CurvedRight => format!("Aiguillage courbe droit R={r}/{r2} mm {a}°"),
-            ShapeKind::Bumper => format!("Heurtoir {l} mm"),
+            ShapeKind::Straight => lang::trf!("Droite {l} mm", "Straight {l} mm"),
+            ShapeKind::Curve => lang::trf!("Courbe R={r} mm {a}°", "Curve R={r} mm {a}°"),
+            ShapeKind::TurnoutLeft => {
+                lang::trf!("Aiguillage gauche {l} mm R={r} mm {a}°", "Left turnout {l} mm R={r} mm {a}°")
+            }
+            ShapeKind::TurnoutRight => {
+                lang::trf!("Aiguillage droit {l} mm R={r} mm {a}°", "Right turnout {l} mm R={r} mm {a}°")
+            }
+            ShapeKind::Wye => lang::trf!("Aiguillage symétrique R={r} mm {a}°", "Y turnout R={r} mm {a}°"),
+            ShapeKind::ThreeWay => {
+                lang::trf!("Aiguillage triple {l} mm R={r} mm {a}°", "Three-way turnout {l} mm R={r} mm {a}°")
+            }
+            ShapeKind::Crossing => lang::trf!("Croisement {l} mm {a}°", "Crossing {l} mm {a}°"),
+            ShapeKind::DoubleSlip => {
+                lang::trf!("Traversée-jonction double {l} mm R={r} mm {a}°", "Double slip {l} mm R={r} mm {a}°")
+            }
+            ShapeKind::CurvedLeft => {
+                lang::trf!("Aiguillage courbe gauche R={r}/{r2} mm {a}°", "Curved left turnout R={r}/{r2} mm {a}°")
+            }
+            ShapeKind::CurvedRight => {
+                lang::trf!("Aiguillage courbe droit R={r}/{r2} mm {a}°", "Curved right turnout R={r}/{r2} mm {a}°")
+            }
+            ShapeKind::Bumper => lang::trf!("Heurtoir {l} mm", "Buffer stop {l} mm"),
         }
     }
 
@@ -256,10 +278,10 @@ impl Design {
 
     /// What is wrong with the sizes, in French, if anything.
     pub fn problem(&self) -> Option<String> {
-        for &(f, label) in self.kind.fields() {
+        for (f, label) in self.kind.fields() {
             let v = self.value(f);
             if !v.is_finite() || v <= 0.0 {
-                return Some(format!("{label} : indiquez une valeur positive"));
+                return Some(lang::trf!("{label} : indiquez une valeur positive", "{label}: type a value above zero"));
             }
         }
         let max_angle = match self.kind {
@@ -269,18 +291,29 @@ impl Design {
             _ => 60.0,
         };
         if self.angle > max_angle {
-            return Some(format!("L'angle doit rester sous {}°", num(max_angle)));
+            return Some(lang::trf!("L'angle doit rester sous {}°", "The angle must stay under {}°", num(max_angle)));
         }
         if self.kind.fields().iter().any(|(f, _)| *f == Field::Radius) && self.radius < 50.0 {
-            return Some("Le rayon est trop petit (50 mm au moins)".into());
+            return Some(
+                lang::tr!("Le rayon est trop petit (50 mm au moins)", "The radius is too small (at least 50 mm)")
+                    .into(),
+            );
         }
         match self.kind {
-            ShapeKind::CurvedLeft | ShapeKind::CurvedRight if self.radius2 < self.radius + 1.0 => {
-                Some("Le rayon extérieur doit être plus grand que le rayon intérieur".into())
-            }
+            ShapeKind::CurvedLeft | ShapeKind::CurvedRight if self.radius2 < self.radius + 1.0 => Some(
+                lang::tr!(
+                    "Le rayon extérieur doit être plus grand que le rayon intérieur",
+                    "The outer radius must be larger than the inner one"
+                )
+                .into(),
+            ),
             ShapeKind::DoubleSlip if slip_tangent(self.radius, self.angle) >= self.length / 2.0 - 1.0 => {
                 let max = (self.length / 2.0 - 1.0) / (self.angle.to_radians() / 2.0).tan();
-                Some(format!("Rayon des jonctions trop grand pour cette longueur (au plus {} mm)", num(max.floor())))
+                Some(lang::trf!(
+                    "Rayon des jonctions trop grand pour cette longueur (au plus {} mm)",
+                    "Radius of the slips too large for this length (at most {} mm)",
+                    num(max.floor())
+                ))
             }
             _ => None,
         }
@@ -318,7 +351,7 @@ impl Design {
 }
 
 fn category(kind: PartKind) -> &'static str {
-    kind.label_fr()
+    kind.label()
 }
 
 /// Distance from the crossing centre to where a slip curve leaves the straight.
@@ -357,20 +390,20 @@ fn geometry(d: &Design) -> Geometry {
     match d.kind {
         ShapeKind::Straight => {
             let (s, e) = straight(d.length);
-            (vec![s], vec![start, e], vec![("Normal", &[0])])
+            (vec![s], vec![start, e], vec![(lang::tr!("Normal", "Normal"), &[0])])
         }
         ShapeKind::Bumper => {
             let (s, _) = straight(d.length);
-            (vec![s], vec![start], vec![("Normal", &[0])])
+            (vec![s], vec![start], vec![(lang::tr!("Normal", "Normal"), &[0])])
         }
         ShapeKind::Curve => {
             let (s, e) = left_arc(0.0, d.radius, a);
-            (vec![s], vec![start, e], vec![("Normal", &[0])])
+            (vec![s], vec![start, e], vec![(lang::tr!("Normal", "Normal"), &[0])])
         }
         ShapeKind::TurnoutLeft | ShapeKind::TurnoutRight => {
             let (s, e1) = straight(d.length);
             let (c, e2) = left_arc(0.0, d.radius, a);
-            (vec![s, c], vec![start, e1, e2], vec![("Normal", &[0]), ("Reverse", &[1])])
+            (vec![s, c], vec![start, e1, e2], vec![(lang::tr!("Normal", "Normal"), &[0]), ("Reverse", &[1])])
         }
         ShapeKind::Wye => {
             let (c, e1) = left_arc(0.0, d.radius, a);
@@ -382,14 +415,14 @@ fn geometry(d: &Design) -> Geometry {
             (
                 vec![s, c, mirror(&c)],
                 vec![start, e1, e2, mirror_pose(&e2)],
-                vec![("Normal", &[0]), ("Left", &[1]), ("Right", &[2])],
+                vec![(lang::tr!("Normal", "Normal"), &[0]), ("Left", &[1]), ("Right", &[2])],
             )
         }
         ShapeKind::CurvedLeft | ShapeKind::CurvedRight => {
             // the outer (wider) curve is the through route
             let (outer, e1) = left_arc(0.0, d.radius2, a);
             let (inner, e2) = left_arc(0.0, d.radius, a);
-            (vec![outer, inner], vec![start, e1, e2], vec![("Normal", &[0]), ("Reverse", &[1])])
+            (vec![outer, inner], vec![start, e1, e2], vec![(lang::tr!("Normal", "Normal"), &[0]), ("Reverse", &[1])])
         }
         ShapeKind::Crossing | ShapeKind::DoubleSlip => {
             let l = d.length;
@@ -400,7 +433,7 @@ fn geometry(d: &Design) -> Geometry {
                 vec![start, Pose::new(Vec2::new(l, 0.0), 0.0), Pose::new(b0, wrap_angle(a + PI)), Pose::new(b1, a)];
             if d.kind == ShapeKind::Crossing {
                 let segs = vec![line(Vec2::ZERO, Vec2::new(l, 0.0)), line(b0, b1)];
-                return (segs, ends, vec![("Normal", &[0, 1])]);
+                return (segs, ends, vec![(lang::tr!("Normal", "Normal"), &[0, 1])]);
             }
             // each straight is cut where the slip curves leave it
             let t = slip_tangent(d.radius, d.angle);
@@ -513,7 +546,11 @@ impl CustomFile {
         let def = design.build()?;
         let slot = replacing.and_then(|r| self.designs.iter().position(|d| d.id() == r));
         if self.designs.iter().enumerate().any(|(i, d)| Some(i) != slot && d.id() == def.id) {
-            return Err("Une de vos pièces porte déjà ce nom et ce numéro".into());
+            return Err(lang::tr!(
+                "Une de vos pièces porte déjà ce nom et ce numéro",
+                "One of your pieces already has this name and number"
+            )
+            .into());
         }
         match slot {
             Some(i) => self.designs[i] = design,

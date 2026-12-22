@@ -18,8 +18,10 @@ pub enum ParseError {
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ParseError::Io(e) => write!(f, "lecture impossible : {e}"),
-            ParseError::NoParts => write!(f, "aucune pièce de voie dans ce fichier"),
+            ParseError::Io(e) => write!(f, "{}", lang::trf!("lecture impossible : {e}", "cannot read: {e}")),
+            ParseError::NoParts => {
+                write!(f, "{}", lang::tr!("aucune pièce de voie dans ce fichier", "no track piece in this file"))
+            }
         }
     }
 }
@@ -186,10 +188,10 @@ fn parse_turnout(header: &str, body: &[&str], category: &str) -> Result<PartDef,
 
     let label = format!("{system} {description} {article}").trim().to_owned();
     if segments.is_empty() {
-        return Err(format!("{label} : pas de géométrie de voie"));
+        return Err(lang::trf!("{label} : pas de géométrie de voie", "{label}: no track shape"));
     }
     if ends.is_empty() {
-        return Err(format!("{label} : pas de point de connexion"));
+        return Err(lang::trf!("{label} : pas de point de connexion", "{label}: no end to connect"));
     }
     // Some files carry parts far from their origin: normalise so end 0 sits at (0, 0).
     let origin = ends[0].pos;
@@ -212,7 +214,7 @@ fn parse_turnout(header: &str, body: &[&str], category: &str) -> Result<PartDef,
         .filter(|r| !r.segments.is_empty())
         .collect();
     if routes.is_empty() {
-        routes.push(Route { name: "Normal".into(), segments: (0..segments.len()).collect() });
+        routes.push(Route { name: lang::tr!("Normal", "Normal").into(), segments: (0..segments.len()).collect() });
     }
 
     let kind = crate::classify(ends.len(), &segments);

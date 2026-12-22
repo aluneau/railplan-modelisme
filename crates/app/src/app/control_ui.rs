@@ -48,23 +48,39 @@ impl RailApp {
                     return;
                 };
                 let Some(p) = part_under else {
-                    self.notify("Cliquez sur une voie pour l'ajouter au canton", ToastKind::Info);
+                    self.notify(
+                        lang::tr!(
+                            "Cliquez sur une voie pour l'ajouter au canton",
+                            "Click a track to add it to the block"
+                        ),
+                        ToastKind::Info,
+                    );
                     return;
                 };
                 let added = self.edit(|l| l.control.toggle_block_part(b, p));
                 let name = self.layout.control.block(b).map(|b| b.name.clone()).unwrap_or_default();
-                let msg = if added { format!("Voie ajoutée à {name}") } else { format!("Voie retirée de {name}") };
+                let msg = if added {
+                    lang::trf!("Voie ajoutée à {name}", "Track added to {name}")
+                } else {
+                    lang::trf!("Voie retirée de {name}", "Track taken out of {name}")
+                };
                 self.notify(msg, ToastKind::Info);
             }
             Tool::Sensors => {
                 if let Some(id) = self.sensor_under(net, hover) {
                     self.edit(|l| l.control.remove_sensor(id));
-                    self.notify("Détecteur retiré", ToastKind::Info);
+                    self.notify(lang::tr!("Détecteur retiré", "Detector removed"), ToastKind::Info);
                 } else if let Some((step, s)) = net.locate(w, (14.0 / self.cam.scale).max(10.0)) {
                     self.edit(|l| l.control.add_sensor(step.part, step.path, s));
-                    self.notify("Détecteur posé", ToastKind::Success);
+                    self.notify(lang::tr!("Détecteur posé", "Detector placed"), ToastKind::Success);
                 } else {
-                    self.notify("Cliquez sur une voie pour y poser un détecteur", ToastKind::Info);
+                    self.notify(
+                        lang::tr!(
+                            "Cliquez sur une voie pour y poser un détecteur",
+                            "Click a track to put a detector on it"
+                        ),
+                        ToastKind::Info,
+                    );
                 }
             }
             _ => {}
@@ -176,9 +192,9 @@ impl RailApp {
     pub(super) fn control_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         ui.add_space(4.0);
-        ui.label(bold("Commande du réseau").size(16.0));
+        ui.label(bold(lang::tr!("Commande du réseau", "Layout control")).size(16.0));
         if self.layout.parts.is_empty() {
-            ui.label(RichText::new("Aucune voie.").color(pal.text_weak));
+            ui.label(RichText::new(lang::tr!("Aucune voie.", "No track.")).color(pal.text_weak));
             return;
         }
         let net = self.network().clone();
@@ -186,12 +202,15 @@ impl RailApp {
         self.power_panel(ui, &net);
 
         // ---- blocks
-        super::RailApp::section(ui, &pal, "Cantons");
+        super::RailApp::section(ui, &pal, lang::tr!("Cantons", "Blocks"));
         if self.layout.control.blocks.is_empty() {
             ui.label(
-                RichText::new("Un canton regroupe des voies : il est occupé dès qu'un train s'y trouve.")
-                    .small()
-                    .color(pal.text_weak),
+                RichText::new(lang::tr!(
+                    "Un canton regroupe des voies : il est occupé dès qu'un train s'y trouve.",
+                    "A block groups tracks: it is occupied as soon as a train is on it."
+                ))
+                .small()
+                .color(pal.text_weak),
             );
         }
         let blocks = self.layout.control.blocks.clone();
@@ -217,16 +236,25 @@ impl RailApp {
                     .map(|t| t.name.clone())
                     .collect();
                 if names.is_empty() {
-                    ui.label(RichText::new("libre").small().color(pal.ok));
+                    ui.label(RichText::new(lang::tr!("libre", "free")).small().color(pal.ok));
                 } else {
-                    ui.label(RichText::new(format!("occupé · {}", names.join(", "))).small().color(pal.error));
+                    ui.label(
+                        RichText::new(lang::trf!("occupé · {}", "occupied · {}", names.join(", ")))
+                            .small()
+                            .color(pal.error),
+                    );
                 }
             });
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
                 let n = b.parts.len();
-                ui.label(RichText::new(format!("{n} voie{}", plural(n))).small().color(pal.text_weak));
-                if ui.add(egui::Button::selectable(editing, "Choisir les voies")).clicked() {
+                ui.label(
+                    RichText::new(lang::trf!("{n} voie{}", "{n} track{}", plural(n))).small().color(pal.text_weak),
+                );
+                if ui
+                    .add(egui::Button::selectable(editing, lang::tr!("Choisir les voies", "Choose its tracks")))
+                    .clicked()
+                {
                     if editing {
                         self.tool = Tool::Drive;
                     } else {
@@ -234,7 +262,8 @@ impl RailApp {
                         self.ctl.block_edit = Some(b.id);
                     }
                 }
-                if ui.small_button("✕").on_hover_text("Supprimer ce canton").clicked() {
+                if ui.small_button("✕").on_hover_text(lang::tr!("Supprimer ce canton", "Delete this block")).clicked()
+                {
                     remove = Some(b.id);
                 }
             });
@@ -245,23 +274,33 @@ impl RailApp {
                 self.tool = Tool::Drive;
             }
         }
-        if ui.button("+ Nouveau canton").clicked() {
+        if ui.button(lang::tr!("+ Nouveau canton", "+ New block")).clicked() {
             let id = self.edit(|l| l.control.add_block());
             self.ctl.block_edit = Some(id);
             self.tool = Tool::Blocks;
         }
         if self.tool == Tool::Blocks {
-            ui.label(RichText::new("Cliquez les voies du canton ; Échap pour terminer.").small().color(pal.accent));
+            ui.label(
+                RichText::new(lang::tr!(
+                    "Cliquez les voies du canton ; Échap pour terminer.",
+                    "Click the tracks of the block; Esc to finish."
+                ))
+                .small()
+                .color(pal.accent),
+            );
         }
 
         // ---- sensors
-        super::RailApp::section(ui, &pal, "Détecteurs");
+        super::RailApp::section(ui, &pal, lang::tr!("Détecteurs", "Detectors"));
         let sensors = self.layout.control.sensors.clone();
         if sensors.is_empty() {
             ui.label(
-                RichText::new("Un détecteur s'allume au passage d'un train et compte les passages.")
-                    .small()
-                    .color(pal.text_weak),
+                RichText::new(lang::tr!(
+                    "Un détecteur s'allume au passage d'un train et compte les passages.",
+                    "A detector lights up when a train passes, and counts the passes."
+                ))
+                .small()
+                .color(pal.text_weak),
             );
         }
         for s in &sensors {
@@ -280,36 +319,52 @@ impl RailApp {
                         }
                     });
                 }
-                ui.label(RichText::new(format!("{} passage{}", st.count, plural(st.count as usize))).small());
+                ui.label(
+                    RichText::new(lang::trf!("{} passage{}", "{} pass{}", st.count, plural(st.count as usize))).small(),
+                );
             });
             if let Some(last) = &st.last_train {
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
-                    ui.label(RichText::new(format!("dernier : {last}")).small().color(pal.text_weak));
+                    ui.label(
+                        RichText::new(lang::trf!("dernier : {last}", "last: {last}")).small().color(pal.text_weak),
+                    );
                 });
             }
         }
         ui.horizontal(|ui| {
             let placing = self.tool == Tool::Sensors;
-            if ui.add(egui::Button::selectable(placing, "Poser / retirer des détecteurs")).clicked() {
+            if ui
+                .add(egui::Button::selectable(
+                    placing,
+                    lang::tr!("Poser / retirer des détecteurs", "Place / remove detectors"),
+                ))
+                .clicked()
+            {
                 self.tool = if placing { Tool::Drive } else { Tool::Sensors };
             }
             if !sensors.is_empty()
-                && ui.small_button("Remettre à zéro").on_hover_text("Compteurs de passages").clicked()
+                && ui
+                    .small_button(lang::tr!("Remettre à zéro", "Reset"))
+                    .on_hover_text(lang::tr!("Compteurs de passages", "Pass counters"))
+                    .clicked()
             {
                 self.ctl.watch.reset();
             }
         });
         if self.tool == Tool::Sensors {
             ui.label(
-                RichText::new("Cliquez sur la voie pour poser un détecteur, sur un détecteur pour le retirer.")
-                    .small()
-                    .color(pal.accent),
+                RichText::new(lang::tr!(
+                    "Cliquez sur la voie pour poser un détecteur, sur un détecteur pour le retirer.",
+                    "Click the track to place a detector, a detector to remove it."
+                ))
+                .small()
+                .color(pal.accent),
             );
         }
 
         // ---- turnouts
-        super::RailApp::section(ui, &pal, "Moteurs d'aiguillage");
+        super::RailApp::section(ui, &pal, lang::tr!("Moteurs d'aiguillage", "Turnout motors"));
         let mut turnouts: Vec<(PartId, Vec2)> = net
             .nodes
             .iter()
@@ -317,7 +372,11 @@ impl RailApp {
             .filter_map(|(&id, _)| Some((id, self.layout.part_bounds(self.layout.part(id)?).center())))
             .collect();
         if turnouts.is_empty() {
-            ui.label(RichText::new("Aucun aiguillage sur ce réseau.").small().color(pal.text_weak));
+            ui.label(
+                RichText::new(lang::tr!("Aucun aiguillage sur ce réseau.", "No turnout on this layout."))
+                    .small()
+                    .color(pal.text_weak),
+            );
             return;
         }
         // by address, then left to right
@@ -327,8 +386,16 @@ impl RailApp {
         for (id, _) in &turnouts {
             let pos = self.sim.position(*id);
             let row = ui.horizontal(|ui| {
-                ui.label(RichText::new(if pos == 0 { "direct" } else { "dévié" }).small().color(pal.text_weak))
-                    .on_hover_text("Position actuelle");
+                ui.label(
+                    RichText::new(if pos == 0 {
+                        lang::tr!("direct", "straight")
+                    } else {
+                        lang::tr!("dévié", "diverging")
+                    })
+                    .small()
+                    .color(pal.text_weak),
+                )
+                .on_hover_text(lang::tr!("Position actuelle", "Current position"));
                 self.motor_row(ui, *id, &dups);
             });
             if ui.rect_contains_pointer(row.response.rect) {
@@ -336,7 +403,14 @@ impl RailApp {
             }
         }
         let missing = turnouts.iter().filter(|(id, _)| self.layout.control.motor(*id).is_none()).count();
-        if missing > 0 && ui.small_button("Numéroter les aiguillages sans adresse").clicked() {
+        if missing > 0
+            && ui
+                .small_button(lang::tr!(
+                    "Numéroter les aiguillages sans adresse",
+                    "Number the turnouts without an address"
+                ))
+                .clicked()
+        {
             let ids: Vec<PartId> = turnouts.iter().map(|t| t.0).collect();
             self.edit(|l| {
                 for id in ids {
@@ -350,7 +424,14 @@ impl RailApp {
     pub(super) fn motor_row(&mut self, ui: &mut Ui, id: PartId, dups: &std::collections::HashSet<u32>) {
         let pal = self.pal;
         let Some(m) = self.layout.control.motor(id).cloned() else {
-            if ui.small_button("+ Adresse").on_hover_text("Donner une adresse au moteur de cet aiguillage").clicked() {
+            if ui
+                .small_button(lang::tr!("+ Adresse", "+ Address"))
+                .on_hover_text(lang::tr!(
+                    "Donner une adresse au moteur de cet aiguillage",
+                    "Give an address to this turnout's motor"
+                ))
+                .clicked()
+            {
                 self.edit(|l| {
                     l.control.motor_mut(id);
                 });
@@ -358,11 +439,13 @@ impl RailApp {
             return;
         };
         let mut name = m.name.clone();
-        let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("Aiguillage").desired_width(84.0));
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut name).hint_text(lang::tr!("Aiguillage", "Turnout")).desired_width(84.0),
+        );
         let mut address = m.address;
         let a = ui
             .add(crate::library::num(&mut address).range(1..=2048).prefix("adr. "))
-            .on_hover_text("Adresse numérique (DCC) du moteur");
+            .on_hover_text(lang::tr!("Adresse numérique (DCC) du moteur", "Digital (DCC) address of the motor"));
         if r.changed() || a.changed() {
             self.edit_field(ui.ctx(), format!("motor {id}"), |l| {
                 let x = l.control.motor_mut(id);
@@ -371,9 +454,9 @@ impl RailApp {
             });
         }
         if dups.contains(&m.address) {
-            ui.label(RichText::new("adresse en double").small().color(pal.warn));
+            ui.label(RichText::new(lang::tr!("adresse en double", "address used twice")).small().color(pal.warn));
         }
-        if ui.small_button("✕").on_hover_text("Retirer le moteur").clicked() {
+        if ui.small_button("✕").on_hover_text(lang::tr!("Retirer le moteur", "Remove the motor")).clicked() {
             self.edit(|l| l.control.remove_motor(id));
         }
     }
@@ -385,7 +468,7 @@ impl RailApp {
         if def.routes.len() < 2 || def.mover.is_some() {
             return;
         }
-        Self::section(ui, &self.pal.clone(), "Moteur d'aiguillage");
+        Self::section(ui, &self.pal.clone(), lang::tr!("Moteur d'aiguillage", "Turnout motor"));
         let dups = self.layout.control.duplicate_addresses();
         ui.horizontal(|ui| self.motor_row(ui, id, &dups));
     }
@@ -420,14 +503,18 @@ impl RailApp {
         match self.tool {
             Tool::Blocks => {
                 let name = self.ctl.block_edit.and_then(|b| self.layout.control.block(b)).map(|b| b.name.clone());
-                Some(format!(
+                Some(lang::trf!(
                     "Cliquez une voie pour l'ajouter à « {} » ou l'en retirer · Échap : terminer",
+                    "Click a track to add it to “{}” or take it out · Esc: finish",
                     name.unwrap_or_default()
                 ))
             }
             Tool::Sensors => Some(
-                "Cliquez sur la voie pour poser un détecteur, sur un détecteur pour le retirer · Échap : terminer"
-                    .into(),
+                lang::tr!(
+                    "Cliquez sur la voie pour poser un détecteur, sur un détecteur pour le retirer · Échap : terminer",
+                    "Click the track to place a detector, a detector to remove it · Esc: finish"
+                )
+                .into(),
             ),
             _ => None,
         }

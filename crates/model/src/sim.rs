@@ -33,11 +33,11 @@ pub enum Aspect {
 }
 
 impl Aspect {
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Aspect::Clear => "voie libre",
-            Aspect::Caution => "avertissement",
-            Aspect::Stop => "arrêt",
+            Aspect::Clear => lang::tr!("voie libre", "clear"),
+            Aspect::Caution => lang::tr!("avertissement", "warning"),
+            Aspect::Stop => lang::tr!("arrêt", "stop"),
         }
     }
 }
@@ -58,14 +58,14 @@ pub enum Status {
 }
 
 impl Status {
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Status::Running => "en marche",
-            Status::Stopped => "à l'arrêt",
-            Status::AtSignal => "arrêté au signal",
-            Status::AtBuffer => "en bout de voie",
-            Status::Blocked => "attend le train qui précède",
-            Status::NoPower => "sans courant",
+            Status::Running => lang::tr!("en marche", "running"),
+            Status::Stopped => lang::tr!("à l'arrêt", "standing"),
+            Status::AtSignal => lang::tr!("arrêté au signal", "stopped at the signal"),
+            Status::AtBuffer => lang::tr!("en bout de voie", "at the end of the track"),
+            Status::Blocked => lang::tr!("attend le train qui précède", "waiting for the train ahead"),
+            Status::NoPower => lang::tr!("sans courant", "no power"),
         }
     }
 }
@@ -85,11 +85,11 @@ pub enum VehicleKind {
 impl VehicleKind {
     pub const ALL: [VehicleKind; 3] = [VehicleKind::Loco, VehicleKind::Coach, VehicleKind::Wagon];
 
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             VehicleKind::Loco => "Locomotive",
-            VehicleKind::Coach => "Voiture",
-            VehicleKind::Wagon => "Wagon",
+            VehicleKind::Coach => lang::tr!("Voiture", "Coach"),
+            VehicleKind::Wagon => lang::tr!("Wagon", "Wagon"),
         }
     }
 }
@@ -329,7 +329,16 @@ pub struct BridgeMove {
 
 const COLORS: [[u8; 3]; 6] =
     [[200, 40, 40], [37, 99, 235], [22, 140, 80], [230, 140, 20], [130, 60, 190], [40, 40, 48]];
-const NAMES: [&str; 6] = ["Rouge", "Bleu", "Vert", "Orange", "Violet", "Noir"];
+fn colour_name(k: usize) -> &'static str {
+    [
+        lang::tr!("Rouge", "Red"),
+        lang::tr!("Bleu", "Blue"),
+        lang::tr!("Vert", "Green"),
+        "Orange",
+        lang::tr!("Violet", "Purple"),
+        lang::tr!("Noir", "Black"),
+    ][k]
+}
 
 /// A train as written in the layout file: where its two ends stand.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -375,14 +384,14 @@ impl Sim {
     pub fn throw(&mut self, net: &Network, part: PartId) -> Result<usize, &'static str> {
         let n = net.nodes.get(&part).map_or(1, |n| n.positions);
         if n < 2 {
-            return Err("cette pièce n'est pas un aiguillage");
+            return Err(lang::tr!("cette pièce n'est pas un aiguillage", "this piece is not a turnout"));
         }
         if net.nodes[&part].bridge {
             let next = (self.position(part) + 1) % n;
             return self.move_bridge(net, part, next, false).map(|m| m.to);
         }
         if self.trains.iter().any(|t| t.parts().any(|p| p == part)) {
-            return Err("un train est sur l'aiguillage");
+            return Err(lang::tr!("un train est sur l'aiguillage", "a train is on the turnout"));
         }
         let next = (self.position(part) + 1) % n;
         self.positions.insert(part, next);
@@ -399,10 +408,14 @@ impl Sim {
         to: usize,
         half_turn: bool,
     ) -> Result<BridgeMove, &'static str> {
-        let node = net.nodes.get(&part).ok_or("pièce introuvable")?;
-        let mover = node.def.mover.as_ref().ok_or("cette pièce n'a pas de pont mobile")?;
+        let node = net.nodes.get(&part).ok_or(lang::tr!("pièce introuvable", "piece not found"))?;
+        let mover = node
+            .def
+            .mover
+            .as_ref()
+            .ok_or(lang::tr!("cette pièce n'a pas de pont mobile", "this piece has no moving bridge"))?;
         if to >= node.positions {
-            return Err("position inconnue");
+            return Err(lang::tr!("position inconnue", "unknown position"));
         }
         let from = self.position(part);
         let track = |route: usize| node.def.segments[node.paths[route].segs[0].0];
@@ -410,7 +423,10 @@ impl Sim {
         let motion = mover.motion(&track(from), &track(to), half_turn);
         let on: Vec<usize> = (0..self.trains.len()).filter(|&i| self.trains[i].parts().any(|p| p == part)).collect();
         if on.iter().any(|&i| self.trains[i].trail.len() > 1) {
-            return Err("un train est à cheval sur le pont : avancez-le ou reculez-le d'abord");
+            return Err(lang::tr!(
+                "un train est à cheval sur le pont : avancez-le ou reculez-le d'abord",
+                "a train is half on the bridge: move it forwards or back first"
+            ));
         }
         // direction of travel along a path, local frame
         let along = |pi: usize| {
@@ -435,8 +451,9 @@ impl Sim {
     /// When it already is and a train stands on it, a turntable makes a half turn
     /// (to turn a locomotive round).
     pub fn bridge_to_exit(&mut self, net: &Network, part: PartId, end: usize) -> Result<BridgeMove, &'static str> {
-        let node = net.nodes.get(&part).ok_or("pièce introuvable")?;
-        let route = node.paths.iter().find(|p| p.has_end(end)).ok_or("sortie inconnue")?.route;
+        let node = net.nodes.get(&part).ok_or(lang::tr!("pièce introuvable", "piece not found"))?;
+        let route =
+            node.paths.iter().find(|p| p.has_end(end)).ok_or(lang::tr!("sortie inconnue", "unknown exit"))?.route;
         let again = route == self.position(part);
         let carrying = self.trains.iter().any(|t| t.trail.len() == 1 && t.trail[0].part == part);
         self.move_bridge(net, part, route, again && carrying)
@@ -451,7 +468,7 @@ impl Sim {
     /// Put a train made of `consist` (front first) on the track nearest `at`.
     pub fn place_consist(&mut self, net: &Network, at: Vec2, consist: Vec<Vehicle>) -> Result<u32, &'static str> {
         if consist.is_empty() {
-            return Err("ce train n'a aucun véhicule");
+            return Err(lang::tr!("ce train n'a aucun véhicule", "this train has no vehicle"));
         }
         self.place_with(net, at, |_| consist)
     }
@@ -462,14 +479,14 @@ impl Sim {
         at: Vec2,
         consist: impl FnOnce(f64) -> Vec<Vehicle>,
     ) -> Result<u32, &'static str> {
-        let (step, s) = net.locate(at, 25.0).ok_or("cliquez sur une voie")?;
+        let (step, s) = net.locate(at, 25.0).ok_or(lang::tr!("cliquez sur une voie", "click a track"))?;
         let node = &net.nodes[&step.part];
         self.next_id += 1;
         let k = (self.next_id as usize - 1) % COLORS.len();
         let gauge = node.gauge;
         let mut train = Train {
             id: self.next_id,
-            name: format!("Train {}", NAMES[k]),
+            name: format!("Train {}", colour_name(k)),
             color: COLORS[k],
             consist: consist(gauge),
             gauge,
@@ -491,7 +508,7 @@ impl Sim {
         train.reverse(net);
         if self.trains.iter().any(|t| t.overlaps(&train, net)) {
             self.next_id -= 1;
-            return Err("il y a déjà un train à cet endroit");
+            return Err(lang::tr!("il y a déjà un train à cet endroit", "there is already a train here"));
         }
         // turnouts under the train are set the way it stands
         for st in &train.trail {
@@ -573,10 +590,13 @@ impl Sim {
     /// Put back a train taken off earlier, where it was, if the track is still there and free.
     pub fn put_back(&mut self, net: &Network, mut t: Train) -> Result<u32, &'static str> {
         if !t.trail.iter().all(|s| net.path(*s).is_some()) {
-            return Err("La voie où se trouvait ce train a changé");
+            return Err(lang::tr!(
+                "La voie où se trouvait ce train a changé",
+                "The track this train was on has changed"
+            ));
         }
         if self.trains.iter().any(|x| x.overlaps(&t, net)) {
-            return Err("Un autre train occupe cette voie");
+            return Err(lang::tr!("Un autre train occupe cette voie", "Another train is on this track"));
         }
         if self.trains.iter().any(|x| x.id == t.id) {
             t.id = self.trains.iter().map(|x| x.id).max().unwrap_or(0) + 1;
@@ -590,14 +610,14 @@ impl Sim {
     /// Uncouple a train after vehicle `k` (0: the first). Both halves stay where they are; the one with
     /// the locomotive keeps the name. Returns the other one.
     pub fn uncouple(&mut self, net: &Network, id: u32, k: usize) -> Result<u32, &'static str> {
-        let i = self.trains.iter().position(|t| t.id == id).ok_or("train introuvable")?;
+        let i = self.trains.iter().position(|t| t.id == id).ok_or(lang::tr!("train introuvable", "train not found"))?;
         let new_id = self.trains.iter().map(|t| t.id).max().unwrap_or(0).max(self.next_id) + 1;
         let t = &mut self.trains[i];
         if t.speed > 0.0 {
-            return Err("Arrêtez le train avant de le dételer");
+            return Err(lang::tr!("Arrêtez le train avant de le dételer", "Stop the train before uncoupling it"));
         }
         if k + 1 >= t.consist.len() {
-            return Err("Il n'y a rien à dételer ici");
+            return Err(lang::tr!("Il n'y a rien à dételer ici", "There is nothing to uncouple here"));
         }
         let start = t.spans()[k + 1].0;
         let mut rear = t.clone();
@@ -616,7 +636,11 @@ impl Sim {
         t.trim(net);
         let other = if t.has_engine() || !rear.has_engine() { &mut rear } else { &mut *t };
         other.id = new_id;
-        other.name = if other.has_engine() { format!("{} (2)", other.name) } else { format!("Rame {}", other.name) };
+        other.name = if other.has_engine() {
+            format!("{} (2)", other.name)
+        } else {
+            lang::trf!("Rame {}", "Cars {}", other.name)
+        };
         other.decoder = Default::default();
         for half in [&mut *t, &mut rear] {
             (half.set_speed, half.status) = (0.0, Status::Stopped);
@@ -628,13 +652,13 @@ impl Sim {
 
     /// Lift a vehicle off the track and put it back facing the other way; the whole train without `k`.
     pub fn turn_round(&mut self, net: &Network, id: u32, k: Option<usize>) -> Result<(), &'static str> {
-        let t = self.trains.iter_mut().find(|t| t.id == id).ok_or("train introuvable")?;
+        let t = self.trains.iter_mut().find(|t| t.id == id).ok_or(lang::tr!("train introuvable", "train not found"))?;
         if t.speed > 0.0 {
-            return Err("Arrêtez le train avant de le retourner");
+            return Err(lang::tr!("Arrêtez le train avant de le retourner", "Stop the train before turning it round"));
         }
         match k {
             Some(k) => {
-                let v = t.consist.get_mut(k).ok_or("véhicule introuvable")?;
+                let v = t.consist.get_mut(k).ok_or(lang::tr!("véhicule introuvable", "vehicle not found"))?;
                 v.turned = !v.turned;
             }
             None => {
@@ -654,13 +678,19 @@ impl Sim {
     /// Couple two trains that stand end to end. The result keeps the name of the one with a locomotive,
     /// and goes the way `id` was facing.
     pub fn couple(&mut self, net: &Network, id: u32, other: u32) -> Result<u32, &'static str> {
-        let find = |id: u32| self.trains.iter().position(|t| t.id == id).ok_or("train introuvable");
+        let find = |id: u32| {
+            self.trains.iter().position(|t| t.id == id).ok_or(lang::tr!("train introuvable", "train not found"))
+        };
         let (i, j) = (find(id)?, find(other)?);
         let (a, mut b) = (self.trains[i].clone(), self.trains[j].clone());
         if a.speed > 0.0 || b.speed > 0.0 {
-            return Err("Arrêtez les deux trains avant de les atteler");
+            return Err(lang::tr!(
+                "Arrêtez les deux trains avant de les atteler",
+                "Stop both trains before coupling them"
+            ));
         }
-        let (a_front, b_front) = touching(net, &a, &b).ok_or("Ces trains sont trop loin l'un de l'autre")?;
+        let (a_front, b_front) = touching(net, &a, &b)
+            .ok_or(lang::tr!("Ces trains sont trop loin l'un de l'autre", "These trains are too far apart"))?;
         if a_front == b_front {
             b.back_up(net);
         }

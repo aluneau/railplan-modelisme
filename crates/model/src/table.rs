@@ -21,11 +21,11 @@ pub enum Frame {
 
 impl Frame {
     pub const ALL: [Frame; 3] = [Frame::None, Frame::Box, Frame::LGirder];
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Frame::None => "Aucun",
-            Frame::Box => "Cadre en tasseaux",
-            Frame::LGirder => "Poutres en L",
+            Frame::None => lang::tr!("Aucun", "None"),
+            Frame::Box => lang::tr!("Cadre en tasseaux", "Frame of battens"),
+            Frame::LGirder => lang::tr!("Poutres en L", "L-girders"),
         }
     }
 }
@@ -185,12 +185,12 @@ pub enum MemberKind {
 }
 
 impl MemberKind {
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            MemberKind::Side => "Longeron",
-            MemberKind::End => "Traverse d'about",
-            MemberKind::Joist => "Traverse",
-            MemberKind::Girder => "Poutre en L (âme + semelle)",
+            MemberKind::Side => lang::tr!("Longeron", "Side rail"),
+            MemberKind::End => lang::tr!("Traverse d'about", "End rail"),
+            MemberKind::Joist => lang::tr!("Traverse", "Cross member"),
+            MemberKind::Girder => lang::tr!("Poutre en L (âme + semelle)", "L-girder (web + flange)"),
         }
     }
 }
@@ -246,13 +246,13 @@ pub enum ShapeKind {
 impl ShapeKind {
     pub const ALL: [ShapeKind; 5] =
         [ShapeKind::Rectangle, ShapeKind::L, ShapeKind::U, ShapeKind::Walls, ShapeKind::Modules];
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            ShapeKind::Rectangle => "Rectangle",
-            ShapeKind::L => "En L",
-            ShapeKind::U => "En U",
-            ShapeKind::Walls => "Le long des murs",
-            ShapeKind::Modules => "Modules",
+            ShapeKind::Rectangle => lang::tr!("Rectangle", "Rectangle"),
+            ShapeKind::L => lang::tr!("En L", "L-shaped"),
+            ShapeKind::U => lang::tr!("En U", "U-shaped"),
+            ShapeKind::Walls => lang::tr!("Le long des murs", "Along the walls"),
+            ShapeKind::Modules => lang::tr!("Modules", "Modules"),
         }
     }
     /// Name used by the MCP server.
@@ -430,12 +430,12 @@ impl Table {
     }
 
     /// "180 × 90 cm" for one board, "3 planches · 300 × 200 cm" otherwise.
-    pub fn describe_fr(&self) -> String {
+    pub fn describe(&self) -> String {
         let s = self.size();
         let dims = crate::units::size(s.x, s.y);
         match self.boards.len() {
             1 => dims,
-            n => format!("{n} planches · {dims} hors tout"),
+            n => lang::trf!("{n} planches · {dims} hors tout", "{n} boards · {dims} overall"),
         }
     }
 
@@ -455,7 +455,7 @@ impl Table {
         let mut out: Vec<CutLine> = battens
             .into_iter()
             .map(|((kind, len), count)| CutLine {
-                label: format!("{} {} × {} mm", kind.label_fr(), self.wood.height, self.wood.thickness),
+                label: format!("{} {} × {} mm", kind.label(), self.wood.height, self.wood.thickness),
                 length: len as f64,
                 panel_depth: 0.0,
                 count,
@@ -466,7 +466,7 @@ impl Table {
             *panels.entry((b.width.round() as i64, b.depth.round() as i64)).or_default() += 1;
         }
         out.extend(panels.into_iter().map(|((w, d), count)| CutLine {
-            label: "Plateau (contreplaqué)".into(),
+            label: lang::tr!("Plateau (contreplaqué)", "Top (plywood)").into(),
             length: w as f64,
             panel_depth: d as f64,
             count,
@@ -632,7 +632,7 @@ mod tests {
     fn default_is_one_180_by_90_board() {
         let t = Table::default();
         assert_eq!(t.boards, vec![Board::rect(0.0, 0.0, 1800.0, 900.0)]);
-        assert_eq!(t.describe_fr(), "180 × 90 cm");
+        assert_eq!(t.describe(), "180 × 90 cm");
     }
 
     #[test]
@@ -643,7 +643,7 @@ mod tests {
         assert!(t.contains(Vec2::new(300.0, 600.0), 0.0), "on the seam");
         assert!(!t.contains(Vec2::new(1500.0, 1200.0), 0.0), "the inside corner is empty");
         assert!(t.contains(Vec2::new(3000.4, 300.0), 0.5), "tolerance");
-        assert_eq!(t.describe_fr(), "2 planches · 300 × 200 cm hors tout");
+        assert_eq!(t.describe(), "2 planches · 300 × 200 cm hors tout");
         // a straight crossing the seam is covered; one going through the empty corner is not
         let across = Segment::Line { a: Vec2::new(300.0, 300.0), b: Vec2::new(300.0, 1900.0) };
         assert!(t.covers(&[across], 0.5));

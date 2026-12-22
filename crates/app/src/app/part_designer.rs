@@ -60,13 +60,13 @@ fn parse_number(s: &str) -> Option<f64> {
 /// French name of a route of a designed part.
 fn route_fr(name: &str, routes: usize) -> &str {
     match name {
-        "Normal" if routes == 1 => "Longueur",
-        "Normal" => "Voie directe",
-        "Reverse" => "Voie déviée",
-        "Left" => "Branche gauche",
-        "Right" => "Branche droite",
-        "Cross1" | "Cross2" => "Traversée",
-        "Slip1" | "Slip2" => "Jonction",
+        "Normal" if routes == 1 => lang::tr!("Longueur", "Length"),
+        "Normal" => lang::tr!("Voie directe", "Straight track"),
+        "Reverse" => lang::tr!("Voie déviée", "Diverging track"),
+        "Left" => lang::tr!("Branche gauche", "Left branch"),
+        "Right" => lang::tr!("Branche droite", "Right branch"),
+        "Cross1" | "Cross2" => lang::tr!("Traversée", "Crossing"),
+        "Slip1" | "Slip2" => lang::tr!("Jonction", "Slip"),
         other => other,
     }
 }
@@ -109,8 +109,9 @@ impl RailApp {
 
     /// Write the parts file and show the "Mes pièces" catalogue again.
     fn write_own_parts(&mut self, file: &CustomFile) -> Result<Option<usize>, String> {
-        let path = self.designer.file.clone().ok_or("Dossier de données introuvable")?;
-        file.save(&path).map_err(|e| format!("Enregistrement impossible : {e}"))?;
+        let path =
+            self.designer.file.clone().ok_or(lang::tr!("Dossier de données introuvable", "Data folder not found"))?;
+        file.save(&path).map_err(|e| lang::trf!("Enregistrement impossible : {e}", "Cannot save: {e}"))?;
         let before = self.cat_idx;
         let shown = self.showing_own_parts();
         let idx = self.lib.refresh_path(&path);
@@ -133,7 +134,13 @@ impl RailApp {
     /// Save the design to "Mes pièces"; with `place`, also put it on the plan.
     pub(super) fn save_designed_part(&mut self, place: bool) {
         let Some(path) = self.designer.file.clone() else {
-            self.notify("Dossier de données introuvable : la pièce ne peut pas être enregistrée", ToastKind::Error);
+            self.notify(
+                lang::tr!(
+                    "Dossier de données introuvable : la pièce ne peut pas être enregistrée",
+                    "Data folder not found: the piece cannot be saved"
+                ),
+                ToastKind::Error,
+            );
             return;
         };
         let mut design = self.designer.design.clone();
@@ -143,7 +150,13 @@ impl RailApp {
         // a part of another catalogue with the same key would be mistaken for this one
         let id = design.id();
         if !self.showing_own_parts() && self.catalog_parts().iter().any(|p| p.id == id) {
-            self.notify("Ce fabricant et ce numéro existent déjà dans le catalogue affiché", ToastKind::Error);
+            self.notify(
+                lang::tr!(
+                    "Ce fabricant et ce numéro existent déjà dans le catalogue affiché",
+                    "This maker and number already exist in the catalogue shown"
+                ),
+                ToastKind::Error,
+            );
             return;
         }
         let mut file = CustomFile::load(&path);
@@ -177,8 +190,12 @@ impl RailApp {
                 l.defs.insert(d.id.clone(), d);
             });
         }
-        let what = if self.designer.editing.is_some() { "modifiée" } else { "ajoutée à Mes pièces" };
-        self.notify(format!("Pièce « {} » {what}", def.description), ToastKind::Success);
+        let what = if self.designer.editing.is_some() {
+            lang::tr!("modifiée", "changed")
+        } else {
+            lang::tr!("ajoutée à Mes pièces", "added to My pieces")
+        };
+        self.notify(lang::trf!("Pièce « {} » {what}", "Piece “{}” {what}", def.description), ToastKind::Success);
         self.designer.open = false;
         self.designer.editing = None;
         if place {
@@ -194,7 +211,9 @@ impl RailApp {
             return;
         }
         match self.write_own_parts(&file) {
-            Ok(_) => self.notify("Pièce supprimée de Mes pièces", ToastKind::Info),
+            Ok(_) => {
+                self.notify(lang::tr!("Pièce supprimée de Mes pièces", "Piece deleted from My pieces"), ToastKind::Info)
+            }
             Err(e) => self.notify(e, ToastKind::Error),
         }
         if self.designer.editing.as_deref() == Some(id) {
@@ -208,7 +227,11 @@ impl RailApp {
             return;
         }
         let mut open = true;
-        let title = if self.designer.editing.is_some() { "Modifier une pièce" } else { "Créer une pièce" };
+        let title = if self.designer.editing.is_some() {
+            lang::tr!("Modifier une pièce", "Change a piece")
+        } else {
+            lang::tr!("Créer une pièce", "Create a piece")
+        };
         let mut action = None;
         egui::Window::new(title)
             .id(egui::Id::unique("part_designer"))
@@ -242,7 +265,7 @@ impl RailApp {
         let mut action = None;
 
         // ---- type
-        ui.label(bold("TYPE DE PIÈCE").small().color(pal.text_weak));
+        ui.label(bold(lang::tr!("TYPE DE PIÈCE", "KIND OF PIECE")).small().color(pal.text_weak));
         ui.add_space(2.0);
         let scale = d.design.scale.clone();
         if d.thumbs.as_ref().is_none_or(|(s, _)| *s != scale) {
@@ -270,11 +293,11 @@ impl RailApp {
                 ui.painter().text(
                     egui::pos2(rect.center().x, rect.max.y - 13.0),
                     Align2::CENTER_CENTER,
-                    kind.label_fr(),
+                    kind.label(),
                     FontId::proportional(11.5),
                     if on { pal.accent } else { pal.text },
                 );
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, kind.label_fr()));
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, kind.label()));
                 if resp.clicked() && !on {
                     picked = Some(*kind);
                 }
@@ -292,9 +315,9 @@ impl RailApp {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(330.0);
-                ui.label(bold("DIMENSIONS").small().color(pal.text_weak));
+                ui.label(bold(lang::tr!("DIMENSIONS", "SIZES")).small().color(pal.text_weak));
                 egui::Grid::new("designer_sizes").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    for &(field, label) in d.design.kind.fields() {
+                    for (field, label) in d.design.kind.fields() {
                         ui.label(label);
                         let angle = field == Field::Angle;
                         let v = d.design.value_mut(field);
@@ -313,17 +336,23 @@ impl RailApp {
                     }
                 });
                 ui.add_space(8.0);
-                ui.label(bold("NOM").small().color(pal.text_weak));
+                ui.label(bold(lang::tr!("NOM", "NAME")).small().color(pal.text_weak));
                 egui::Grid::new("designer_names").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label("Fabricant / gamme");
-                    ui.add(egui::TextEdit::singleline(&mut d.design.system).hint_text(TITLE).desired_width(200.0));
-                    ui.end_row();
-                    ui.label("Référence");
+                    ui.label(lang::tr!("Fabricant / gamme", "Maker / range"));
                     ui.add(
-                        egui::TextEdit::singleline(&mut d.design.article).hint_text("facultative").desired_width(200.0),
+                        egui::TextEdit::singleline(&mut d.design.system)
+                            .hint_text(model::system_name(TITLE))
+                            .desired_width(200.0),
                     );
                     ui.end_row();
-                    ui.label("Description");
+                    ui.label(lang::tr!("Référence", "Article"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut d.design.article)
+                            .hint_text(lang::tr!("facultative", "optional"))
+                            .desired_width(200.0),
+                    );
+                    ui.end_row();
+                    ui.label(lang::tr!("Description", "Description"));
                     ui.horizontal(|ui| {
                         let mut text = if d.auto_description {
                             d.design.suggested_description()
@@ -336,21 +365,28 @@ impl RailApp {
                             d.design.description = text;
                         }
                         if !d.auto_description
-                            && ui.small_button("↻").on_hover_text("Reprendre la description proposée").clicked()
+                            && ui
+                                .small_button("↻")
+                                .on_hover_text(lang::tr!(
+                                    "Reprendre la description proposée",
+                                    "Use the suggested description"
+                                ))
+                                .clicked()
                         {
                             d.auto_description = true;
                             d.design.description.clear();
                         }
                     });
                     ui.end_row();
-                    ui.label("Échelle");
+                    ui.label(lang::tr!("Échelle", "Scale"));
                     egui::ComboBox::from_id_salt("designer_scale")
-                        .selected_text(format!(
+                        .selected_text(lang::trf!(
                             "{}  (voie {} mm)",
+                            "{}  ({} mm gauge)",
                             d.design.scale,
                             short(catalog::gauge_mm(&d.design.scale))
                         ))
-                        .show_named(ui, "Échelle", |ui| {
+                        .show_named(ui, lang::tr!("Échelle", "Scale"), |ui| {
                             for s in &scales {
                                 ui.selectable_value(&mut d.design.scale, s.clone(), s);
                             }
@@ -360,7 +396,7 @@ impl RailApp {
             });
             ui.add_space(8.0);
             ui.vertical(|ui| {
-                ui.label(bold("APERÇU").small().color(pal.text_weak));
+                ui.label(bold(lang::tr!("APERÇU", "PREVIEW")).small().color(pal.text_weak));
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(380.0, 230.0), Sense::hover());
                 ui.painter().rect(
                     rect,
@@ -394,25 +430,40 @@ impl RailApp {
         let ok = built.is_ok();
         ui.horizontal(|ui| {
             let editing = d.editing.clone();
-            let main = if editing.is_some() { "Enregistrer les modifications" } else { "Enregistrer dans Mes pièces" };
+            let main = if editing.is_some() {
+                lang::tr!("Enregistrer les modifications", "Save the changes")
+            } else {
+                lang::tr!("Enregistrer dans Mes pièces", "Save in My pieces")
+            };
             let b =
                 egui::Button::new(bold(main).color(Color32::WHITE)).fill(pal.accent).min_size(egui::vec2(0.0, 28.0));
             if ui.add_enabled(ok, b).clicked() {
                 action = Some(Action::Save);
             }
             if ui
-                .add_enabled(ok, egui::Button::new("Enregistrer et poser").min_size(egui::vec2(0.0, 28.0)))
-                .on_hover_text("Enregistrer la pièce puis la poser sur le plan")
+                .add_enabled(
+                    ok,
+                    egui::Button::new(lang::tr!("Enregistrer et poser", "Save and lay"))
+                        .min_size(egui::vec2(0.0, 28.0)),
+                )
+                .on_hover_text(lang::tr!(
+                    "Enregistrer la pièce puis la poser sur le plan",
+                    "Save the piece, then lay it on the plan"
+                ))
                 .clicked()
             {
                 action = Some(Action::SaveAndPlace);
             }
-            if ui.button("Annuler").clicked() {
+            if ui.button(lang::tr!("Annuler", "Cancel")).clicked() {
                 action = Some(Action::Cancel);
             }
             if let Some(id) = editing {
                 ui.with_layout(ULayout::right_to_left(Align::Center), |ui| {
-                    let label = if d.confirm_delete { "Confirmer la suppression" } else { "Supprimer" };
+                    let label = if d.confirm_delete {
+                        lang::tr!("Confirmer la suppression", "Confirm deletion")
+                    } else {
+                        lang::tr!("Supprimer", "Delete")
+                    };
                     let text = RichText::new(label).color(if d.confirm_delete { pal.error } else { pal.text_weak });
                     if ui.add(egui::Button::new(text).frame(d.confirm_delete)).clicked() {
                         if d.confirm_delete {
@@ -433,9 +484,12 @@ impl RailApp {
                 shown = format!("~{rest}");
             }
             ui.label(
-                RichText::new(format!("Enregistrée dans le catalogue « {TITLE} » ({shown}), au format XTrackCAD"))
-                    .small()
-                    .color(pal.text_weak),
+                RichText::new(lang::trf!(
+                    "Enregistrée dans le catalogue « {TITLE} » ({shown}), au format XTrackCAD",
+                    "Saved in the catalogue “{TITLE}” ({shown}), in XTrackCAD format"
+                ))
+                .small()
+                .color(pal.text_weak),
             );
         }
         action
@@ -467,9 +521,14 @@ enum Action {
 fn sizes_text(p: &PartDef) -> String {
     let size = p.bounds().size();
     let mut s = if size.y < 0.5 {
-        format!("Encombrement {}", model::units::small(size.x))
+        lang::trf!("Encombrement {}", "Overall size {}", model::units::small(size.x))
     } else {
-        format!("Encombrement {} × {}", model::units::small(size.x), model::units::small(size.y))
+        lang::trf!(
+            "Encombrement {} × {}",
+            "Overall size {} × {}",
+            model::units::small(size.x),
+            model::units::small(size.y)
+        )
     };
     let mut seen: Vec<&str> = Vec::new();
     for r in &p.routes {
@@ -482,7 +541,7 @@ fn sizes_text(p: &PartDef) -> String {
         s += &format!("  ·  {name} {}", model::units::small(len));
     }
     if let Some(r) = p.min_radius() {
-        s += &format!("  ·  rayon mini {}", model::units::small(r));
+        s += &lang::trf!("  ·  rayon mini {}", "  ·  smallest radius {}", model::units::small(r));
     }
     s
 }

@@ -188,7 +188,7 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
             article: def.article.clone(),
             scale: def.scale.clone(),
             description: if flex {
-                "Voie flexible".into()
+                lang::tr!("Voie flexible", "Flexible track").into()
             } else {
                 crate::pieces::whole_description(&def.description).to_owned()
             },

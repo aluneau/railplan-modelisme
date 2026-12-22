@@ -3,7 +3,7 @@
 use crate::camera::Camera;
 use crate::fonts::bold;
 use crate::library::Named as _;
-use crate::library::{Library, describe_fr};
+use crate::library::{Library, describe};
 use crate::render::{self, PartLook};
 use crate::theme::{self, Palette};
 use catalog::{PartDef, PartKind};
@@ -58,10 +58,12 @@ enum ExportFormat {
 impl ExportFormat {
     fn filter(self) -> (&'static str, &'static str) {
         match self {
-            ExportFormat::Pdf => ("PDF à imprimer (A4, taille réelle)", "pdf"),
-            ExportFormat::Svg => ("Image SVG 1:1", "svg"),
-            ExportFormat::Dxf => ("Dessin DXF", "dxf"),
-            ExportFormat::Xtc => ("Réseau XTrackCAD", "xtc"),
+            ExportFormat::Pdf => {
+                (lang::tr!("PDF à imprimer (A4, taille réelle)", "PDF to print (A4, real size)"), "pdf")
+            }
+            ExportFormat::Svg => (lang::tr!("Image SVG 1:1", "SVG picture 1:1"), "svg"),
+            ExportFormat::Dxf => (lang::tr!("Dessin DXF", "DXF drawing"), "dxf"),
+            ExportFormat::Xtc => (lang::tr!("Réseau XTrackCAD", "XTrackCAD layout"), "xtc"),
         }
     }
 }
@@ -83,6 +85,9 @@ struct Settings {
     #[serde(default)]
     prices: std::collections::BTreeMap<String, f64>,
 
+    /// The language chosen; the system's until then.
+    #[serde(default)]
+    lang: Option<lang::Lang>,
     #[serde(default)]
     units: model::units::Units,
     #[serde(default)]
@@ -278,6 +283,14 @@ impl RailApp {
         let demo = std::env::var_os("RAILPLAN_DEMO").is_some();
         let stored = cc.storage.filter(|_| !demo).and_then(|s| eframe::get_value(s, "settings"));
         let settings: Settings = stored.unwrap_or_default();
+        if std::env::var("RAILPLAN_DEMO").is_ok_and(|d| d.split(',').any(|s| s == "english")) {
+            lang::set(lang::Lang::En);
+        }
+        if let Some(l) = settings.lang {
+            lang::set(l);
+        } else if !demo && !cfg!(test) {
+            lang::set(sys_locale::get_locale().map_or(lang::Lang::En, |l| lang::of_locale(&l)));
+        }
         let pal = theme::palette(settings.dark);
         crate::fonts::install(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, &pal);
@@ -376,7 +389,10 @@ impl RailApp {
             bridge_anim: Vec::new(),
         };
         if app.lib.entries.is_empty() {
-            app.notify("Aucun catalogue trouvé : ouvrez un fichier .xtp", ToastKind::Error);
+            app.notify(
+                lang::tr!("Aucun catalogue trouvé : ouvrez un fichier .xtp", "No catalogue found: open an .xtp file"),
+                ToastKind::Error,
+            );
         }
         if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from)
             && path.is_file()
@@ -475,6 +491,11 @@ impl RailApp {
                 "stock" => self.demo_stock(),
                 "stockwin" => self.stock.open = true,
                 "control" => self.demo_control(),
+                "prefs" => self.edit_ui.prefs = true,
+                "notes" => self.edit_ui.notes = true,
+                "print" => self.arrange.print = true,
+                "rescale" => self.start_scale(),
+                "tables" => self.table_ui.edit = true,
                 "turntable" => self.demo_turntable(false),
                 "turntable-run" => self.demo_turntable(true),
                 "turntable-form" => self.table_form.open = Some(tables::TableKind::Turntable),
@@ -491,7 +512,7 @@ impl RailApp {
                             h: 90.0,
                             angle: 0.0,
                             preset: Preset::Building,
-                            label: "Gare".into(),
+                            label: lang::tr!("Gare", "Station").into(),
                         },
                         0,
                     );
@@ -511,7 +532,7 @@ impl RailApp {
                             center: c(560.0, 450.0),
                             radius: 110.0,
                             preset: Preset::Water,
-                            label: "Étang".into(),
+                            label: lang::tr!("Étang", "Pond").into(),
                         },
                         0,
                     );
@@ -676,16 +697,19 @@ impl RailApp {
             (a.is_closed(), !a.open.is_empty())
         };
         if closed && !closed_before {
-            self.notify("Circuit fermé ✔", ToastKind::Success);
+            self.notify(lang::tr!("Circuit fermé ✔", "Loop closed ✔"), ToastKind::Success);
         } else if self.active_end.is_none() && any_open && self.last_attach.is_some() {
-            self.notify("Raccordé ✔", ToastKind::Success);
+            self.notify(lang::tr!("Raccordé ✔", "Connected ✔"), ToastKind::Success);
         }
     }
 
     /// Tab: flip the last placed part by connecting it through its next end.
     fn cycle_orientation(&mut self) {
         let Some(mut la) = self.last_attach else {
-            self.notify("Tab change le sens de la dernière pièce posée", ToastKind::Info);
+            self.notify(
+                lang::tr!("Tab change le sens de la dernière pièce posée", "Tab turns the last piece round"),
+                ToastKind::Info,
+            );
             return;
         };
         let Some(n) = self.layout.part(la.part).map(|p| self.layout.def_of(p).ends.len()) else { return };
@@ -758,8 +782,15 @@ impl RailApp {
                 self.active_end = None;
                 self.last_attach = None;
                 self.fit_pending = true;
-                let back = if replaced { " · Annuler rend le réseau précédent" } else { "" };
-                self.notify(format!("Modèle « {} » créé{back}", t.title_fr()), ToastKind::Success);
+                let back = if replaced {
+                    lang::tr!(" · Annuler rend le réseau précédent", " · Undo brings the previous layout back")
+                } else {
+                    ""
+                };
+                self.notify(
+                    lang::trf!("Modèle « {} » créé{back}", "Template “{}” created{back}", t.title_fr()),
+                    ToastKind::Success,
+                );
             }
             Err(e) => self.notify(e, ToastKind::Error),
         }
@@ -792,21 +823,33 @@ impl RailApp {
         let Some(what) = self.leaving else { return };
         let pal = self.pal;
         let title = match what {
-            Leave::Quit => "Enregistrer les modifications avant de quitter ?",
-            Leave::New => "Enregistrer les modifications avant de commencer un nouveau réseau ?",
-            Leave::Open => "Enregistrer les modifications avant d'ouvrir un autre réseau ?",
+            Leave::Quit => {
+                lang::tr!("Enregistrer les modifications avant de quitter ?", "Save your changes before quitting?")
+            }
+            Leave::New => lang::tr!(
+                "Enregistrer les modifications avant de commencer un nouveau réseau ?",
+                "Save your changes before starting a new layout?"
+            ),
+            Leave::Open => lang::tr!(
+                "Enregistrer les modifications avant d'ouvrir un autre réseau ?",
+                "Save your changes before opening another layout?"
+            ),
         };
         let modal = egui::Modal::new(egui::Id::unique("leave")).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.label(bold(title).size(15.0));
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Sinon, les changements faits depuis le dernier enregistrement seront perdus.")
-                    .color(pal.text_weak),
+                RichText::new(lang::tr!(
+                    "Sinon, les changements faits depuis le dernier enregistrement seront perdus.",
+                    "Otherwise, everything changed since the last save will be lost."
+                ))
+                .color(pal.text_weak),
             );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                let save = egui::Button::new(bold("Enregistrer").color(Color32::WHITE)).fill(pal.accent);
+                let save =
+                    egui::Button::new(bold(lang::tr!("Enregistrer", "Save")).color(Color32::WHITE)).fill(pal.accent);
                 if ui.add(save).clicked() {
                     self.save(false);
                     // cancelling the file dialog keeps everything as it was
@@ -816,10 +859,10 @@ impl RailApp {
                         self.leave_now(ui.ctx(), what);
                     }
                 }
-                if ui.button(RichText::new("Ne pas enregistrer").color(pal.error)).clicked() {
+                if ui.button(RichText::new(lang::tr!("Ne pas enregistrer", "Don't save")).color(pal.error)).clicked() {
                     self.leave_now(ui.ctx(), what);
                 }
-                if ui.button("Annuler").clicked() {
+                if ui.button(lang::tr!("Annuler", "Cancel")).clicked() {
                     self.leaving = None;
                 }
             });
@@ -845,7 +888,13 @@ impl RailApp {
         self.file = d.file;
         self.rev += 1;
         self.fit_pending = true;
-        self.notify("Votre travail non enregistré a été retrouvé et rouvert. Pensez à l'enregistrer.", ToastKind::Info);
+        self.notify(
+            lang::tr!(
+                "Votre travail non enregistré a été retrouvé et rouvert. Pensez à l'enregistrer.",
+                "Your unsaved work was found and opened again. Remember to save it."
+            ),
+            ToastKind::Info,
+        );
     }
 
     fn new_layout(&mut self) {
@@ -867,7 +916,7 @@ impl RailApp {
     }
 
     fn file_dialog(&self) -> rfd::FileDialog {
-        let d = rfd::FileDialog::new().add_filter("Réseau railplan", &["json"]);
+        let d = rfd::FileDialog::new().add_filter(lang::tr!("Réseau railplan", "railplan layout"), &["json"]);
         match &self.settings.last_dir {
             Some(dir) => d.set_directory(dir),
             None => d,
@@ -876,9 +925,9 @@ impl RailApp {
 
     fn open(&mut self) {
         let mut d = rfd::FileDialog::new()
-            .add_filter("Réseaux (railplan, XTrackCAD)", &["json", "xtc"])
-            .add_filter("Réseau railplan", &["json"])
-            .add_filter("Réseau XTrackCAD", &["xtc"]);
+            .add_filter(lang::tr!("Réseaux (railplan, XTrackCAD)", "Layouts (railplan, XTrackCAD)"), &["json", "xtc"])
+            .add_filter(lang::tr!("Réseau railplan", "railplan layout"), &["json"])
+            .add_filter(lang::tr!("Réseau XTrackCAD", "XTrackCAD layout"), &["xtc"]);
         if let Some(dir) = &self.settings.last_dir {
             d = d.set_directory(dir);
         }
@@ -900,12 +949,15 @@ impl RailApp {
         let (layout, report) = match Self::read_layout(path) {
             Ok(x) => x,
             Err(e) => {
-                self.notify(format!("Ouverture impossible : {e}"), ToastKind::Error);
+                self.notify(lang::trf!("Ouverture impossible : {e}", "Cannot open: {e}"), ToastKind::Error);
                 return;
             }
         };
         if is_xtc && layout.parts.is_empty() {
-            self.notify("Aucune voie importable dans ce fichier", ToastKind::Error);
+            self.notify(
+                lang::tr!("Aucune voie importable dans ce fichier", "No track to import in this file"),
+                ToastKind::Error,
+            );
             return;
         }
         self.layout = layout;
@@ -919,16 +971,22 @@ impl RailApp {
         if is_xtc {
             // an import is a new document: saving writes railplan's own format
             self.file = None;
-            let mut msg = format!("Importé : {} pièces, {} tronçons de voie flexible", report.parts, report.flex);
+            let mut msg = lang::trf!(
+                "Importé : {} pièces, {} tronçons de voie flexible",
+                "Imported: {} pieces, {} stretches of flexible track",
+                report.parts,
+                report.flex
+            );
             if report.buildings > 0 {
-                msg += &format!(", {} bâtiment{}", report.buildings, plural(report.buildings));
+                msg += &lang::trf!(", {} bâtiment{}", ", {} building{}", report.buildings, plural(report.buildings));
             }
             if report.approximated > 0 {
-                msg += &format!(" ({} transitions approchées)", report.approximated);
+                msg +=
+                    &lang::trf!(" ({} transitions approchées)", " ({} transitions approximated)", report.approximated);
             }
             if report.skipped_total() > 0 {
                 let what: Vec<String> = report.skipped.iter().map(|(k, n)| format!("{n} {k}")).collect();
-                msg += &format!(" — non pris en charge : {}", what.join(", "));
+                msg += &lang::trf!(" — non pris en charge : {}", " — not supported: {}", what.join(", "));
             }
             self.notify(msg, if report.skipped_total() > 0 { ToastKind::Info } else { ToastKind::Success });
         } else {
@@ -958,16 +1016,19 @@ impl RailApp {
                 self.settings.last_dir = path.parent().map(Into::into);
                 self.file = Some(path);
                 self.mark_saved();
-                self.notify("Enregistré", ToastKind::Success);
+                self.notify(lang::tr!("Enregistré", "Saved"), ToastKind::Success);
             }
-            Err(e) => self.notify(format!("Enregistrement impossible : {e}"), ToastKind::Error),
+            Err(e) => self.notify(lang::trf!("Enregistrement impossible : {e}", "Cannot save: {e}"), ToastKind::Error),
         }
     }
 
     /// Export the plan in one of the output formats.
     fn export(&mut self, fmt: ExportFormat) {
         if self.layout.parts.is_empty() {
-            self.notify("Rien à exporter : le réseau est vide", ToastKind::Info);
+            self.notify(
+                lang::tr!("Rien à exporter : le réseau est vide", "Nothing to export: the layout is empty"),
+                ToastKind::Info,
+            );
             return;
         }
         let (label, ext) = fmt.filter();
@@ -984,54 +1045,75 @@ impl RailApp {
                 let sheets = crate::pdf::sheet_count(&self.layout, &analysis, paper);
                 (
                     crate::pdf::layout_pdf(&self.layout, &analysis, paper),
-                    format!("PDF prêt : aperçu + {sheets} feuille{} {} à imprimer à 100 %", plural(sheets), paper.name),
+                    lang::trf!(
+                        "PDF prêt : aperçu + {sheets} feuille{} {} à imprimer à 100 %",
+                        "PDF ready: overview + {sheets} {1} sheet{0}, to print at 100%",
+                        plural(sheets),
+                        paper.name
+                    ),
                 )
             }
-            ExportFormat::Svg => {
-                (crate::export::layout_svg(&self.layout, &analysis).into_bytes(), "Plan exporté (SVG 1:1)".to_owned())
-            }
+            ExportFormat::Svg => (
+                crate::export::layout_svg(&self.layout, &analysis).into_bytes(),
+                lang::tr!("Plan exporté (SVG 1:1)", "Plan exported (SVG 1:1)").to_owned(),
+            ),
             ExportFormat::Dxf => (
                 model::dxf::export_dxf(&self.layout).into_bytes(),
-                "Dessin DXF exporté (calques TABLE, CENTERLINE, RAILS, LABELS)".to_owned(),
+                lang::tr!(
+                    "Dessin DXF exporté (calques TABLE, CENTERLINE, RAILS, LABELS)",
+                    "DXF drawing exported (layers TABLE, CENTERLINE, RAILS, LABELS)"
+                )
+                .to_owned(),
             ),
             ExportFormat::Xtc => (
                 model::xtc_export::export_xtc(&self.layout).into_bytes(),
-                "Réseau enregistré pour XTrackCAD (.xtc)".to_owned(),
+                lang::tr!("Réseau enregistré pour XTrackCAD (.xtc)", "Layout saved for XTrackCAD (.xtc)").to_owned(),
             ),
         };
         match std::fs::write(&path, bytes) {
             Ok(()) => self.notify(done, ToastKind::Success),
-            Err(e) => self.notify(format!("Export impossible : {e}"), ToastKind::Error),
+            Err(e) => self.notify(lang::trf!("Export impossible : {e}", "Cannot export: {e}"), ToastKind::Error),
         }
     }
 
     fn open_catalog_file(&mut self) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Catalogue XTrackCAD", &["xtp"]).pick_file() else { return };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(lang::tr!("Catalogue XTrackCAD", "XTrackCAD catalogue"), &["xtp"])
+            .pick_file()
+        else {
+            return;
+        };
         match self.lib.add_path(&path) {
             Some(i) => match self.lib.get(i) {
                 Ok(l) => {
                     self.cat_idx = Some(i);
-                    self.notify(format!("Catalogue « {} » : {} pièces", l.name, l.parts.len()), ToastKind::Success);
+                    self.notify(
+                        lang::trf!("Catalogue « {} » : {} pièces", "Catalogue “{}”: {} pieces", l.name, l.parts.len()),
+                        ToastKind::Success,
+                    );
                 }
                 Err(e) => self.notify(e, ToastKind::Error),
             },
-            None => self.notify("Ce fichier ne contient aucune pièce de voie", ToastKind::Error),
+            None => self.notify(
+                lang::tr!("Ce fichier ne contient aucune pièce de voie", "This file has no track pieces"),
+                ToastKind::Error,
+            ),
         }
     }
 
     fn bom_text(&mut self) -> String {
         let a = self.analysis().clone();
-        let mut s = String::from("Quantité\tRéférence\tDésignation\n");
+        let mut s = String::from(lang::tr!("Quantité\tRéférence\tDésignation\n", "Quantity\tArticle\tDescription\n"));
         for b in &a.bom {
             if b.is_flex() {
-                s += &format!("{:.2} m\t\tVoie flexible\n", b.length / 1000.0);
+                s += &lang::trf!("{:.2} m\t\tVoie flexible\n", "{:.2} m\t\tFlexible track\n", b.length / 1000.0);
             } else {
-                s += &format!("{}\t{}\t{}\n", b.count, b.article, describe_fr(&b.description));
+                s += &format!("{}\t{}\t{}\n", b.count, b.article, describe(&b.description));
             }
         }
         let cuts = self.cut_list_text();
         if !cuts.is_empty() {
-            s += "\nBois à couper\n";
+            s += lang::tr!("\nBois à couper\n", "\nWood to cut\n");
             s += &cuts;
         }
         s
@@ -1219,59 +1301,64 @@ impl RailApp {
             ui.label(RichText::new("◆").size(20.0).color(pal.accent));
             ui.label(bold("railplan").size(17.0));
             ui.add_space(10.0);
-            ui.menu_button("Fichier ▾", |ui| {
+            ui.menu_button(lang::tr!("Fichier ▾", "File ▾"), |ui| {
                 ui.set_min_width(270.0);
                 let item = |ui: &mut Ui, title: &str, key: &str| {
                     ui.add(egui::Button::new(title).shortcut_text(keys(key)).min_size(UVec2::new(250.0, 0.0))).clicked()
                 };
-                if item(ui, "Nouveau", "⌘N") {
+                if item(ui, lang::tr!("Nouveau", "New"), "⌘N") {
                     self.leave(ui.ctx(), Leave::New);
                     ui.close();
                 }
-                if item(ui, "Ouvrir…", "⌘O") {
+                if item(ui, lang::tr!("Ouvrir…", "Open…"), "⌘O") {
                     self.leave(ui.ctx(), Leave::Open);
                     ui.close();
                 }
-                if item(ui, "Insérer un réseau…", "") {
+                if item(ui, lang::tr!("Insérer un réseau…", "Insert a layout…"), "") {
                     self.insert_file();
                     ui.close();
                 }
-                if item(ui, "Enregistrer", "⌘S") {
+                if item(ui, lang::tr!("Enregistrer", "Save"), "⌘S") {
                     self.save(false);
                     ui.close();
                 }
-                if item(ui, "Enregistrer sous…", "⇧⌘S") {
+                if item(ui, lang::tr!("Enregistrer sous…", "Save as…"), "⇧⌘S") {
                     self.save(true);
                     ui.close();
                 }
                 let can = self.file.is_some() && self.dirty();
-                let b = egui::Button::new("Revenir à la version enregistrée").min_size(UVec2::new(270.0, 0.0));
+                let b =
+                    egui::Button::new(lang::tr!("Revenir à la version enregistrée", "Go back to the saved version"))
+                        .min_size(UVec2::new(270.0, 0.0));
                 if ui.add_enabled(can, b).clicked() {
                     self.revert();
                     ui.close();
                 }
                 ui.separator();
-                if item(ui, "Préférences…", "⌘,") {
+                if item(ui, lang::tr!("Préférences…", "Preferences…"), "⌘,") {
                     self.edit_ui.prefs = true;
                     ui.close();
                 }
-                if item(ui, "Notes du projet…", "") {
+                if item(ui, lang::tr!("Notes du projet…", "Project notes…"), "") {
                     self.edit_ui.notes = true;
                     ui.close();
                 }
-                if item(ui, "Matériel roulant…", "") {
+                if item(ui, lang::tr!("Matériel roulant…", "Rolling stock…"), "") {
                     self.stock.open = true;
                     ui.close();
                 }
-                if item(ui, "Imprimer à taille réelle (PDF)…", "⌘P") {
+                if item(ui, lang::tr!("Imprimer à taille réelle (PDF)…", "Print at real size (PDF)…"), "⌘P") {
                     self.arrange.print = true;
                     ui.close();
                 }
-                ui.menu_button("Exporter", |ui| {
+                ui.menu_button(lang::tr!("Exporter", "Export"), |ui| {
                     ui.set_min_width(260.0);
                     let text = two_tone(
-                        "Image PNG…\n",
-                        "Tout le réseau ou la vue actuelle, jusqu'à la taille d'une affiche",
+                        lang::tr!("Image PNG…\n", "PNG picture…\n"),
+                        lang::tr!(
+                            "Tout le réseau ou la vue actuelle, jusqu'à la taille d'une affiche",
+                            "The whole layout or the current view, up to poster size"
+                        ),
                         &pal,
                     );
                     if ui.add(egui::Button::new(text)).clicked() {
@@ -1279,9 +1366,27 @@ impl RailApp {
                         ui.close();
                     }
                     for (fmt, title, sub) in [
-                        (ExportFormat::Svg, "Plan SVG 1:1", "Image vectorielle avec la liste des pièces (⌘E)"),
-                        (ExportFormat::Dxf, "Dessin DXF", "Pour un logiciel de CAO ou une découpe laser"),
-                        (ExportFormat::Xtc, "Fichier XTrackCAD (.xtc)", "Pour ouvrir le réseau dans XTrackCAD"),
+                        (
+                            ExportFormat::Svg,
+                            lang::tr!("Plan SVG 1:1", "SVG plan 1:1"),
+                            lang::tr!(
+                                "Image vectorielle avec la liste des pièces (⌘E)",
+                                "Vector picture with the parts list (⌘E)"
+                            ),
+                        ),
+                        (
+                            ExportFormat::Dxf,
+                            lang::tr!("Dessin DXF", "DXF drawing"),
+                            lang::tr!(
+                                "Pour un logiciel de CAO ou une découpe laser",
+                                "For CAD software or laser cutting"
+                            ),
+                        ),
+                        (
+                            ExportFormat::Xtc,
+                            lang::tr!("Fichier XTrackCAD (.xtc)", "XTrackCAD file (.xtc)"),
+                            lang::tr!("Pour ouvrir le réseau dans XTrackCAD", "To open the layout in XTrackCAD"),
+                        ),
                     ] {
                         if ui.add(egui::Button::new(two_tone(&format!("{title}\n"), &keys(sub), &pal))).clicked() {
                             self.export(fmt);
@@ -1290,24 +1395,30 @@ impl RailApp {
                     }
                 });
                 ui.separator();
-                if item(ui, "Créer une pièce…", "") {
+                if item(ui, lang::tr!("Créer une pièce…", "Create a piece…"), "") {
                     self.open_part_designer(None);
                     ui.close();
                 }
-                if item(ui, "Mettre les pièces à jour des catalogues", "") {
+                if item(
+                    ui,
+                    lang::tr!("Mettre les pièces à jour des catalogues", "Update the pieces from their catalogues"),
+                    "",
+                ) {
                     self.update_from_catalogues();
                     ui.close();
                 }
-                if item(ui, "Commander les pièces…", "") {
+                if item(ui, lang::tr!("Commander les pièces…", "Order the parts…"), "") {
                     self.show_order = true;
                     ui.close();
                 }
             });
-            ui.menu_button("Édition ▾", |ui| self.edit_menu(ui));
+            ui.menu_button(lang::tr!("Édition ▾", "Edit ▾"), |ui| self.edit_menu(ui));
             let stay =
                 egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-            egui::containers::menu::MenuButton::new("Affichage ▾").config(stay).ui(ui, |ui| self.show_menu(ui));
-            ui.menu_button("Modèles ▾", |ui| {
+            egui::containers::menu::MenuButton::new(lang::tr!("Affichage ▾", "View ▾"))
+                .config(stay)
+                .ui(ui, |ui| self.show_menu(ui));
+            ui.menu_button(lang::tr!("Modèles ▾", "Templates ▾"), |ui| {
                 ui.set_min_width(300.0);
                 for t in Template::ALL {
                     let r =
@@ -1321,7 +1432,7 @@ impl RailApp {
             ui.separator();
             if ui
                 .add_enabled(self.history.can_undo(), egui::Button::new("↶"))
-                .on_hover_text(keys("Annuler (⌘Z)"))
+                .on_hover_text(keys(lang::tr!("Annuler (⌘Z)", "Undo (⌘Z)")))
                 .clicked()
                 && self.history.undo(&mut self.layout)
             {
@@ -1329,7 +1440,7 @@ impl RailApp {
             }
             if ui
                 .add_enabled(self.history.can_redo(), egui::Button::new("↷"))
-                .on_hover_text(keys("Rétablir (⇧⌘Z)"))
+                .on_hover_text(keys(lang::tr!("Rétablir (⇧⌘Z)", "Redo (⇧⌘Z)")))
                 .clicked()
                 && self.history.redo(&mut self.layout)
             {
@@ -1338,10 +1449,32 @@ impl RailApp {
 
             // the modes, as one segmented control in the middle
             let modes = [
-                (Mode::Build, "✏ Construire", "Poser et modifier la voie"),
-                (Mode::Relief, "▲ Altitudes", "Hauteurs, pentes, ponts et profil en long"),
-                (Mode::Decor, "■ Décor", "Textes, cotes, bâtiments, zones, calques et image de fond"),
-                (Mode::Operate, "▶ Exploiter", "Faire rouler des trains, manœuvrer aiguillages et signaux"),
+                (
+                    Mode::Build,
+                    lang::tr!("✏ Construire", "✏ Build"),
+                    lang::tr!("Poser et modifier la voie", "Lay and change the track"),
+                ),
+                (
+                    Mode::Relief,
+                    lang::tr!("▲ Altitudes", "▲ Heights"),
+                    lang::tr!("Hauteurs, pentes, ponts et profil en long", "Heights, grades, bridges and side view"),
+                ),
+                (
+                    Mode::Decor,
+                    lang::tr!("■ Décor", "■ Scenery"),
+                    lang::tr!(
+                        "Textes, cotes, bâtiments, zones, calques et image de fond",
+                        "Texts, dimensions, buildings, areas, layers and background picture"
+                    ),
+                ),
+                (
+                    Mode::Operate,
+                    lang::tr!("▶ Exploiter", "▶ Run"),
+                    lang::tr!(
+                        "Faire rouler des trains, manœuvrer aiguillages et signaux",
+                        "Run trains, throw turnouts and set signals"
+                    ),
+                ),
             ];
             let seg_w = 128.0 * modes.len() as f32 + 8.0;
             let free = ui.available_width() - 90.0;
@@ -1366,12 +1499,17 @@ impl RailApp {
             );
             ui.with_layout(ULayout::right_to_left(Align::Center), |ui| {
                 let icon = if pal.dark { "☀" } else { "🌙" };
-                if ui.button(RichText::new(icon).size(16.0)).on_hover_text("Thème clair / sombre").clicked() {
+                if ui
+                    .button(RichText::new(icon).size(16.0))
+                    .on_hover_text(lang::tr!("Thème clair / sombre", "Light / dark theme"))
+                    .clicked()
+                {
                     self.settings.dark = !self.settings.dark;
                     self.pal = theme::palette(self.settings.dark);
                     theme::apply(ui.ctx(), &self.pal);
                 }
-                if ui.button("?").on_hover_text("Raccourcis clavier (H)").clicked() {
+                if ui.button("?").on_hover_text(lang::tr!("Raccourcis clavier (H)", "Keyboard shortcuts (H)")).clicked()
+                {
                     self.show_help = !self.show_help;
                 }
             });
@@ -1395,9 +1533,10 @@ impl RailApp {
                         ui.horizontal(|ui| {
                             let anchor = canvas.center();
                             let on = self.view3d.on;
-                            for (v, label, tip) in
-                                [(false, "2D", "Le plan, vu de dessus (M)"), (true, "3D", "La maquette en relief (M)")]
-                            {
+                            for (v, label, tip) in [
+                                (false, "2D", lang::tr!("Le plan, vu de dessus (M)", "The plan, seen from above (M)")),
+                                (true, "3D", lang::tr!("La maquette en relief (M)", "The layout in 3D (M)")),
+                            ] {
                                 if ui.add(egui::Button::selectable(on == v, label)).on_hover_text(tip).clicked()
                                     && on != v
                                 {
@@ -1406,9 +1545,12 @@ impl RailApp {
                             }
                             if !on {
                                 let step = model::units::len(self.settings.grid.step);
-                                let tip = format!("Aimanter à une grille de {step} · clic droit : la régler");
+                                let tip = lang::trf!(
+                                    "Aimanter à une grille de {step} · clic droit : la régler",
+                                    "Snap to a grid of {step} · right-click: set it up"
+                                );
                                 let r = ui
-                                    .add(egui::Button::selectable(self.settings.grid.on, "Grille"))
+                                    .add(egui::Button::selectable(self.settings.grid.on, lang::tr!("Grille", "Grid")))
                                     .on_hover_text(tip);
                                 if r.clicked() {
                                     self.settings.grid.on ^= true;
@@ -1420,14 +1562,18 @@ impl RailApp {
                             ui.separator();
                             let cab = on && self.view3d.in_cab();
                             let b = egui::Button::new(RichText::new("−").size(15.0));
-                            if ui.add_enabled(!cab, b).on_hover_text("Dézoomer").clicked() {
+                            if ui.add_enabled(!cab, b).on_hover_text(lang::tr!("Dézoomer", "Zoom out")).clicked() {
                                 if on { self.view3d.zoom(0.8) } else { self.cam.zoom_at(anchor, 0.8) }
                             }
                             let b = egui::Button::new(RichText::new("+").size(15.0));
-                            if ui.add_enabled(!cab, b).on_hover_text("Zoomer").clicked() {
+                            if ui.add_enabled(!cab, b).on_hover_text(lang::tr!("Zoomer", "Zoom in")).clicked() {
                                 if on { self.view3d.zoom(1.25) } else { self.cam.zoom_at(anchor, 1.25) }
                             }
-                            if ui.button("Ajuster").on_hover_text("Voir tout le réseau (F)").clicked() {
+                            if ui
+                                .button(lang::tr!("Ajuster", "Fit"))
+                                .on_hover_text(lang::tr!("Voir tout le réseau (F)", "See the whole layout (F)"))
+                                .clicked()
+                            {
                                 self.see_all();
                             }
                         });
@@ -1445,7 +1591,7 @@ impl RailApp {
                 _ if self.view3d.on => Some(self.status_3d().to_owned()),
                 Mode::Operate => Some(self.operate_status()),
                 Mode::Relief => Some(
-                    "Cliquez un raccord pour fixer sa hauteur · cliquez une voie pour son profil · F : tout voir".to_owned(),
+                    lang::tr!("Cliquez un raccord pour fixer sa hauteur · cliquez une voie pour son profil · F : tout voir", "Click a joint to set its height · click a track for its side view · F: see everything").to_owned(),
                 ),
                 Mode::Decor => Some(self.decor_status()),
                 Mode::Build if self.table_editing() => Some(self.table_status().to_owned()),
@@ -1454,19 +1600,20 @@ impl RailApp {
             let hint = if let Some(h) = &operate_hint {
                 h.as_str()
             } else if self.edit_ui.ruler.is_some() {
-                "Règle : cliquez deux points pour la distance, un troisième pour l'angle · Échap : ranger la règle"
+                lang::tr!("Règle : cliquez deux points pour la distance, un troisième pour l'angle · Échap : ranger la règle", "Ruler: click two points for the distance, a third for the angle · Esc: put the ruler away")
             } else if self.edit_ui.bring {
-                "Cliquez le point orange de la voie à amener ici · Échap : annuler"
+                lang::tr!("Cliquez le point orange de la voie à amener ici · Échap : annuler", "Click the orange dot of the track to bring here · Esc: cancel")
             } else if let Some(h) = self.curve_hint().or_else(|| self.shaping_hint()) {
                 h
             } else if self.active_end.is_some() {
-                "Cliquez une pièce du catalogue — ou S droite · C courbe · G/D aiguillage · Tab : changer le sens · ⌫ : retirer"
+                lang::tr!("Cliquez une pièce du catalogue — ou S droite · C courbe · G/D aiguillage · Tab : changer le sens · ⌫ : retirer", "Click a piece in the catalogue — or S straight · C curve · G/D turnout left/right · Tab: turn \
+round · ⌫: remove")
             } else if empty {
-                "Choisissez un modèle, ou cliquez une pièce du catalogue pour commencer"
+                lang::tr!("Choisissez un modèle, ou cliquez une pièce du catalogue pour commencer", "Choose a template, or click a piece in the catalogue to begin")
             } else if !self.selection.is_empty() {
-                "Clic droit : plus d'actions · R : pivoter · ⌫ : supprimer · glissez pour déplacer · Échap : désélectionner"
+                lang::tr!("Clic droit : plus d'actions · R : pivoter · ⌫ : supprimer · glissez pour déplacer · Échap : désélectionner", "Right-click: more actions · R: turn · ⌫: delete · drag to move · Esc: deselect")
             } else {
-                "Cliquez un point orange pour prolonger la voie · glissez une pièce pour la déplacer · ⇧ + glisser : sélection"
+                lang::tr!("Cliquez un point orange pour prolonger la voie · glissez une pièce pour la déplacer · ⇧ + glisser : sélection", "Click an orange dot to carry on the track · drag a piece to move it · ⇧ + drag: select")
             };
             ui.label(RichText::new(keys(hint)).color(pal.text_weak).small());
             ui.with_layout(ULayout::right_to_left(Align::Center), |ui| {
@@ -1485,7 +1632,7 @@ impl RailApp {
                     );
                 }
                 if self.dirty() {
-                    ui.label(RichText::new("● non enregistré").small().color(pal.warn));
+                    ui.label(RichText::new(lang::tr!("● non enregistré", "● not saved")).small().color(pal.warn));
                 }
             });
         });
@@ -1495,7 +1642,7 @@ impl RailApp {
         let pal = self.pal;
         ui.add_space(6.0);
 
-        ui.label(bold("Catalogue").heading());
+        ui.label(bold(lang::tr!("Catalogue", "Catalogue")).heading());
         ui.add_space(2.0);
 
         // catalogue chooser
@@ -1505,14 +1652,21 @@ impl RailApp {
             .selected_text(current)
             .width(ui.available_width())
             .height(420.0)
-            .show_named(ui, "Catalogue", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.cat_query).hint_text("Filtrer les marques…"));
+            .show_named(ui, lang::tr!("Catalogue", "Catalogue"), |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.cat_query)
+                        .hint_text(lang::tr!("Filtrer les marques…", "Filter the makes…")),
+                );
                 let q = self.cat_query.to_lowercase();
                 for (i, e) in self.lib.entries.iter().enumerate() {
                     if !q.is_empty() && !e.title.to_lowercase().contains(&q) {
                         continue;
                     }
-                    let label = two_tone(&e.title, &format!("   {} · {} pièces", e.scales.join(", "), e.count), &pal);
+                    let label = two_tone(
+                        &e.title,
+                        &lang::trf!("   {} · {} pièces", "   {} · {} pieces", e.scales.join(", "), e.count),
+                        &pal,
+                    );
                     if ui.selectable_label(Some(i) == self.cat_idx, label).clicked() {
                         chosen = Some(i);
                     }
@@ -1524,12 +1678,15 @@ impl RailApp {
             self.settings.catalog = self.lib.entries.get(i).map(|e| e.title.clone());
         }
         ui.horizontal(|ui| {
-            if ui.small_button("Ouvrir un catalogue .xtp…").clicked() {
+            if ui.small_button(lang::tr!("Ouvrir un catalogue .xtp…", "Open an .xtp catalogue…")).clicked() {
                 self.open_catalog_file();
             }
             if ui
-                .small_button("+ Créer une pièce…")
-                .on_hover_text("Dessiner une pièce sur mesure : droite, courbe, aiguillage, croisement…")
+                .small_button(lang::tr!("+ Créer une pièce…", "+ Create a piece…"))
+                .on_hover_text(lang::tr!(
+                    "Dessiner une pièce sur mesure : droite, courbe, aiguillage, croisement…",
+                    "Draw a piece to measure: straight, curve, turnout, crossing…"
+                ))
                 .clicked()
             {
                 self.open_part_designer(None);
@@ -1538,14 +1695,20 @@ impl RailApp {
         ui.add_space(6.0);
         ui.add(
             egui::TextEdit::singleline(&mut self.search)
-                .hint_text("🔍  62188, R2, aiguillage…")
+                .hint_text(lang::tr!("🔍  62188, R2, aiguillage…", "🔍  62188, R2, turnout…"))
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add(egui::Button::selectable(self.flex_tool, "〰 Voie flexible").min_size(UVec2::new(0.0, 26.0)))
-                .on_hover_text("Tracer de la voie flexible depuis une extrémité, ou relier deux extrémités (V)")
+                .add(
+                    egui::Button::selectable(self.flex_tool, lang::tr!("〰 Voie flexible", "〰 Flexible track"))
+                        .min_size(UVec2::new(0.0, 26.0)),
+                )
+                .on_hover_text(lang::tr!(
+                    "Tracer de la voie flexible depuis une extrémité, ou relier deux extrémités (V)",
+                    "Draw flexible track from an end, or join two ends (V)"
+                ))
                 .clicked()
             {
                 self.toggle_flex();
@@ -1558,20 +1721,22 @@ impl RailApp {
         if self.flex_tool {
             ui.label(
                 RichText::new(if self.flex_from.is_none() {
-                    "Cliquez une extrémité libre pour commencer.".to_owned()
+                    lang::tr!("Cliquez une extrémité libre pour commencer.", "Click a free end to begin.").to_owned()
                 } else {
-                    keys("Cliquez où finir la voie, ou sur une autre extrémité pour les relier. ⇧ : droite · Échap : terminer.")
+                    keys(lang::tr!("Cliquez où finir la voie, ou sur une autre extrémité pour les relier. ⇧ : droite · Échap : terminer.", "Click where the track should end, or another end to join them. ⇧: straight · Esc: finish."))
                 })
                 .small()
                 .color(pal.accent),
             );
             let mut eased = !self.settings.no_easements;
             if ui
-                .checkbox(&mut eased, "Courbes de transition")
-                .on_hover_text(
+                .checkbox(&mut eased, lang::tr!("Courbes de transition", "Transition curves"))
+                .on_hover_text(lang::tr!(
                     "En reliant deux extrémités, la courbure augmente progressivement au lieu de changer d'un coup : \
                      les trains entrent en courbe sans à-coup, comme sur un vrai réseau.",
-                )
+                    "Between two ends, the curve tightens gradually instead of all at once: trains enter it \
+smoothly, as on a real railway."
+                ))
                 .changed()
             {
                 self.settings.no_easements = !eased;
@@ -1582,9 +1747,14 @@ impl RailApp {
             Some(Ok(l)) => {
                 if l.skipped > 0 {
                     ui.label(
-                        RichText::new(format!("{0} pièce{1} non lisible{1} ignorée{1}", l.skipped, plural(l.skipped)))
-                            .small()
-                            .color(pal.text_weak),
+                        RichText::new(lang::trf!(
+                            "{0} pièce{1} non lisible{1} ignorée{1}",
+                            "{0} unreadable piece{1} left out",
+                            l.skipped,
+                            plural(l.skipped)
+                        ))
+                        .small()
+                        .color(pal.text_weak),
                     );
                 }
                 l.parts.clone()
@@ -1599,11 +1769,11 @@ impl RailApp {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if ui.selectable_label(self.kind_filter.is_none(), "Tout").clicked() {
+            if ui.selectable_label(self.kind_filter.is_none(), lang::tr!("Tout", "All")).clicked() {
                 self.kind_filter = None;
             }
             for k in &kinds {
-                if ui.selectable_label(self.kind_filter == Some(*k), k.label_fr()).clicked() {
+                if ui.selectable_label(self.kind_filter == Some(*k), k.label()).clicked() {
                     self.kind_filter = if self.kind_filter == Some(*k) { None } else { Some(*k) };
                 }
             }
@@ -1616,14 +1786,21 @@ impl RailApp {
             .iter()
             .filter(|p| self.kind_filter.is_none_or(|k| p.kind == k))
             .filter(|p| {
-                let hay = format!("{} {}", p.search_text(), describe_fr(&p.description).to_lowercase());
+                let hay = format!("{} {}", p.search_text(), describe(&p.description).to_lowercase());
                 words.iter().all(|w| hay.contains(w))
             })
             .collect();
 
         let own = self.showing_own_parts();
         if own {
-            ui.label(RichText::new("Clic droit sur une pièce : modifier ou supprimer").small().color(pal.text_weak));
+            ui.label(
+                RichText::new(lang::tr!(
+                    "Clic droit sur une pièce : modifier ou supprimer",
+                    "Right-click a piece: change or delete it"
+                ))
+                .small()
+                .color(pal.text_weak),
+            );
         }
         let mut hovered = None;
         let mut clicked = None;
@@ -1631,7 +1808,11 @@ impl RailApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if visible.is_empty() {
                 ui.add_space(20.0);
-                ui.vertical_centered(|ui| ui.label(RichText::new("Aucune pièce ne correspond").color(pal.text_weak)));
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(lang::tr!("Aucune pièce ne correspond", "No piece matches")).color(pal.text_weak),
+                    )
+                });
             }
             for kind in &kinds {
                 let group: Vec<_> = visible.iter().filter(|p| p.kind == *kind).collect();
@@ -1639,7 +1820,7 @@ impl RailApp {
                     continue;
                 }
                 ui.add_space(6.0);
-                ui.label(bold(kind.label_fr().to_uppercase()).small().color(pal.text_weak));
+                ui.label(bold(kind.label().to_uppercase()).small().color(pal.text_weak));
                 for p in group {
                     let r = self.part_card(ui, p);
                     if r.hovered() {
@@ -1650,11 +1831,17 @@ impl RailApp {
                     }
                     if own {
                         r.context_menu(|ui| {
-                            if ui.button("Modifier…").clicked() {
+                            if ui.button(lang::tr!("Modifier…", "Change…")).clicked() {
                                 edit_own = Some((p.id.clone(), false));
                             }
-                            ui.menu_button("Supprimer de Mes pièces", |ui| {
-                                if ui.button(RichText::new("Confirmer la suppression").color(pal.error)).clicked() {
+                            ui.menu_button(lang::tr!("Supprimer de Mes pièces", "Delete from My pieces"), |ui| {
+                                if ui
+                                    .button(
+                                        RichText::new(lang::tr!("Confirmer la suppression", "Confirm deletion"))
+                                            .color(pal.error),
+                                    )
+                                    .clicked()
+                                {
                                     edit_own = Some((p.id.clone(), true));
                                     ui.close();
                                 }
@@ -1688,7 +1875,7 @@ impl RailApp {
         render::draw_thumbnail(ui.painter(), thumb.shrink(3.0), p, pal);
         let x = thumb.max.x + 10.0;
         // what it is first, the article number second
-        let desc = describe_fr(&p.description);
+        let desc = describe(&p.description);
         let max_chars = ((rect.max.x - x - 8.0) / 7.2) as usize;
         let desc = if desc.chars().count() > max_chars {
             format!("{}…", desc.chars().take(max_chars.saturating_sub(1)).collect::<String>())
@@ -1701,7 +1888,11 @@ impl RailApp {
         job.append(&desc, 0.0, fmt);
         let galley = ui.painter().layout_job(job);
         ui.painter().galley(Pos2::new(x, rect.min.y + 11.0), galley, pal.text);
-        let article = if p.article.is_empty() { p.system.clone() } else { format!("{}  ·  {}", p.article, p.system) };
+        let article = if p.article.is_empty() {
+            model::system_name(&p.system).to_owned()
+        } else {
+            format!("{}  ·  {}", p.article, model::system_name(&p.system))
+        };
         ui.painter().text(
             Pos2::new(x, rect.min.y + 32.0),
             Align2::LEFT_TOP,
@@ -1711,13 +1902,13 @@ impl RailApp {
         );
         ui.add_space(4.0);
         let tip = if self.active_end.is_some() {
-            "Cliquer : ajouter à l'extrémité active"
+            lang::tr!("Cliquer : ajouter à l'extrémité active", "Click: add to the active end")
         } else {
-            "Cliquer : poser la pièce"
+            lang::tr!("Cliquer : poser la pièce", "Click: lay the piece")
         };
-        let label = format!("{} {}", p.article, describe_fr(&p.description));
+        let label = format!("{} {}", p.article, describe(&p.description));
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-        resp.on_hover_text(format!("{}\n{}\n{}", describe_fr(&p.description), p.system, tip))
+        resp.on_hover_text(format!("{}\n{}\n{}", describe(&p.description), model::system_name(&p.system), tip))
     }
 
     fn section(ui: &mut Ui, pal: &Palette, title: &str) {
@@ -1732,9 +1923,9 @@ impl RailApp {
         let relief = if self.layout.heights.is_empty() { None } else { Some(self.elevations().clone()) };
         let max_grade = self.layout.relief.max_grade;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            Self::section(ui, &pal, "Vérification");
+            Self::section(ui, &pal, lang::tr!("Vérification", "Checks"));
             if self.layout.parts.is_empty() {
-                ui.label(RichText::new("Aucune voie pour l'instant").color(pal.text_weak));
+                ui.label(RichText::new(lang::tr!("Aucune voie pour l'instant", "No track yet")).color(pal.text_weak));
             } else {
                 let badge = |ui: &mut Ui, color: Color32, icon: &str, text: String| {
                     ui.horizontal(|ui| {
@@ -1743,11 +1934,21 @@ impl RailApp {
                     });
                 };
                 if a.is_closed() {
-                    badge(ui, pal.ok, "✔", "Circuit fermé, tout est raccordé".into());
+                    badge(
+                        ui,
+                        pal.ok,
+                        "✔",
+                        lang::tr!("Circuit fermé, tout est raccordé", "Loop closed, everything is connected").into(),
+                    );
                 } else {
                     let n = a.free_ends().count();
                     if n > 0 {
-                        badge(ui, pal.warn, "●", format!("{n} extrémité{} libre{}", plural(n), plural(n)));
+                        badge(
+                            ui,
+                            pal.warn,
+                            "●",
+                            lang::trf!("{n} extrémité{} libre{}", "{n} free end{0}{1:.0}", plural(n), plural(n)),
+                        );
                     }
                 }
                 if !a.gaps.is_empty() {
@@ -1757,16 +1958,27 @@ impl RailApp {
                         ui,
                         pal.error,
                         "✖",
-                        format!("{n} raccord{} imparfait{} (jusqu'à {worst:.1} mm)", plural(n), plural(n)),
+                        lang::trf!(
+                            "{n} raccord{} imparfait{} (jusqu'à {worst:.1} mm)",
+                            "{n} imperfect joint{0} (up to {worst:.1} mm){1:.0}",
+                            plural(n),
+                            plural(n)
+                        ),
                     );
                 }
                 if !a.off_table.is_empty() {
                     let n = a.off_table.len();
-                    badge(ui, pal.error, "✖", format!("{n} pièce{} hors de la table", plural(n)));
+                    badge(
+                        ui,
+                        pal.error,
+                        "✖",
+                        lang::trf!("{n} pièce{} hors de la table", "{n} piece{} off the table", plural(n)),
+                    );
                 }
                 if let Some(e) = &relief {
                     let g = e.max_grade();
-                    let text = format!("Pente maximale {:.1} %", g).replace('.', ",");
+                    let text =
+                        lang::trf!("Pente maximale {:.1} %", "Steepest grade {:.1}%", g).replace('.', lang::point());
                     if g > max_grade {
                         badge(ui, pal.error, "✖", text);
                     } else {
@@ -1774,71 +1986,94 @@ impl RailApp {
                     }
                     let low = e.crossings.iter().filter(|c| c.too_low).count();
                     if low > 0 {
-                        badge(ui, pal.error, "✖", format!("{low} croisement{} trop bas", plural(low)));
+                        badge(
+                            ui,
+                            pal.error,
+                            "✖",
+                            lang::trf!("{low} croisement{} trop bas", "{low} crossing{} too low", plural(low)),
+                        );
                     }
                 }
                 if a.gaps.is_empty() && a.off_table.is_empty() {
-                    badge(ui, pal.ok, "✔", "Aucun défaut de raccord".into());
+                    badge(ui, pal.ok, "✔", lang::tr!("Aucun défaut de raccord", "No faulty joint").into());
                 }
             }
 
-            Self::section(ui, &pal, "Liste des pièces");
+            Self::section(ui, &pal, lang::tr!("Liste des pièces", "Parts list"));
             if a.bom.is_empty() {
-                ui.label(RichText::new("La liste se remplit au fil du tracé").color(pal.text_weak));
+                ui.label(
+                    RichText::new(lang::tr!(
+                        "La liste se remplit au fil du tracé",
+                        "The list fills up as you lay track"
+                    ))
+                    .color(pal.text_weak),
+                );
             } else {
                 egui::Grid::new("bom").num_columns(3).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
                     for b in &a.bom {
                         if b.is_flex() {
                             ui.label(bold(format!("{} m", crate::library::fr(b.length / 1000.0, 2))));
                             ui.label(RichText::new("flexible").monospace());
-                            let t = format!("Voie flexible ({} tronçon{})", b.count, plural(b.count));
+                            let t = lang::trf!(
+                                "Voie flexible ({} tronçon{})",
+                                "Flexible track ({} stretch{})",
+                                b.count,
+                                plural(b.count)
+                            );
                             ui.label(RichText::new(t).small().color(pal.text_weak));
                         } else {
                             ui.label(bold(format!("{}×", b.count)));
                             ui.label(RichText::new(&b.article).monospace());
-                            ui.label(RichText::new(describe_fr(&b.description)).small().color(pal.text_weak));
+                            ui.label(RichText::new(describe(&b.description)).small().color(pal.text_weak));
                         }
                         ui.end_row();
                     }
                 });
                 ui.add_space(4.0);
-                ui.label(bold(format!(
+                ui.label(bold(lang::trf!(
                     "{} pièce{} · {} m de voie",
+                    "{} piece{} · {} m of track",
                     a.item_count(),
                     plural(a.item_count()),
                     crate::library::fr(a.track_length / 1000.0, 2)
                 )));
                 if ui
-                    .button("Commander…")
-                    .on_hover_text("Liens de recherche par article, demande pour un assistant IA")
+                    .button(lang::tr!("Commander…", "Order…"))
+                    .on_hover_text(lang::tr!(
+                        "Liens de recherche par article, demande pour un assistant IA",
+                        "Search links for each article, request for an AI assistant"
+                    ))
                     .clicked()
                 {
                     self.show_order = true;
                 }
-                if ui.small_button("Copier la liste").clicked() {
+                if ui.small_button(lang::tr!("Copier la liste", "Copy the list")).clicked() {
                     let t = self.bom_text();
                     ui.ctx().copy_text(t);
-                    self.notify("Liste copiée dans le presse-papiers", ToastKind::Info);
+                    self.notify(
+                        lang::tr!("Liste copiée dans le presse-papiers", "List copied to the clipboard"),
+                        ToastKind::Info,
+                    );
                 }
             }
             self.cut_list_ui(ui);
 
             if !self.selection.is_empty() {
-                Self::section(ui, &pal, "Sélection");
+                Self::section(ui, &pal, lang::tr!("Sélection", "Selection"));
                 if let [id] = self.selection[..] {
                     if let Some(p) = self.layout.part(id) {
                         let d = self.layout.def_of(p);
-                        ui.label(bold(format!("{}  {}", d.article, describe_fr(&d.description))));
-                        ui.label(RichText::new(&d.system).small().color(pal.text_weak));
-                        let mut info = format!("Longueur {}", model::units::small(d.length()));
+                        ui.label(bold(format!("{}  {}", d.article, describe(&d.description))));
+                        ui.label(RichText::new(model::system_name(&d.system)).small().color(pal.text_weak));
+                        let mut info = lang::trf!("Longueur {}", "Length {}", model::units::small(d.length()));
                         if let Some(r) = d.min_radius() {
-                            info += &format!(" · rayon {}", model::units::small(r));
+                            info += &lang::trf!(" · rayon {}", " · radius {}", model::units::small(r));
                         }
                         ui.label(RichText::new(info).small().color(pal.text_weak));
                     }
                     self.motor_inspector(ui, id);
                 } else {
-                    ui.label(format!("{} pièces sélectionnées", self.selection.len()));
+                    ui.label(lang::trf!("{} pièces sélectionnées", "{} pieces selected", self.selection.len()));
                 }
                 ui.horizontal(|ui| {
                     if ui.button("⟲ 15°").on_hover_text("R").clicked() {
@@ -1847,7 +2082,11 @@ impl RailApp {
                     if ui.button("⟳ 15°").on_hover_text(keys("⇧R")).clicked() {
                         self.rotate_selection(-ROTATE_STEP);
                     }
-                    if ui.button(RichText::new("Supprimer").color(pal.error)).on_hover_text("Suppr").clicked() {
+                    if ui
+                        .button(RichText::new(lang::tr!("Supprimer", "Delete")).color(pal.error))
+                        .on_hover_text(lang::tr!("Suppr", "Del"))
+                        .clicked()
+                    {
                         self.delete_selection();
                     }
                 });
@@ -2013,7 +2252,7 @@ impl RailApp {
                     let sel = self.selection.clone();
                     self.layout.transform_group(&sel, m);
                     self.rev += 1;
-                    self.notify("Raccordé ✔", ToastKind::Success);
+                    self.notify(lang::tr!("Raccordé ✔", "Connected ✔"), ToastKind::Success);
                 }
                 Some(Drag::Box { start }) => {
                     if let Some(end) = hover.or(ctx.input(|i| i.pointer.latest_pos())) {
@@ -2086,7 +2325,7 @@ impl RailApp {
             painter.text(
                 c + UVec2::new(14.0, -14.0),
                 Align2::LEFT_BOTTOM,
-                crate::library::frenchify(&format!("{:.1} mm · {:.1}°", g.distance, g.angle.to_degrees())),
+                crate::library::tidy_numbers(&format!("{:.1} mm · {:.1}°", g.distance, g.angle.to_degrees())),
                 FontId::proportional(11.5),
                 pal.error,
             );
@@ -2110,7 +2349,10 @@ impl RailApp {
             // what to do next, right where the user is looking
             if self.hovered_card.is_none() && self.drag.is_none() && !self.flex_tool {
                 let at = self.cam.to_screen(e.pos) + UVec2::new(18.0, -34.0);
-                let text = "Choisissez une pièce à gauche — S droite · C courbe · G/D aiguillage · Tab : sens";
+                let text = lang::tr!(
+                    "Choisissez une pièce à gauche — S droite · C courbe · G/D aiguillage · Tab : sens",
+                    "Choose a piece on the left — S straight · C curve · G/D turnout · Tab: turn round"
+                );
                 let g = painter.layout_no_wrap(text.to_owned(), FontId::proportional(12.0), Color32::WHITE);
                 let r = Rect::from_min_size(at, g.size()).expand2(UVec2::new(10.0, 6.0));
                 painter.rect_filled(r, 12.0, pal.accent.gamma_multiply(0.92));
@@ -2148,7 +2390,7 @@ impl RailApp {
             && let Some(p) = self.layout.part(id)
         {
             let d = self.layout.def_of(p);
-            let text = format!("{}  {}", d.article, describe_fr(&d.description));
+            let text = format!("{}  {}", d.article, describe(&d.description));
             let pos = hp + UVec2::new(14.0, 18.0);
             let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), pal.text);
             let r = Rect::from_min_size(pos, galley.size()).expand2(UVec2::new(8.0, 5.0));
@@ -2162,10 +2404,16 @@ impl RailApp {
             if ctx_part.is_none() {
                 if let Some(e) = self.edit_ui.context_end {
                     let other = self.active_end.is_some_and(|a| a != e);
-                    let b = egui::Button::new("Amener cette voie à l'extrémité active");
+                    let b = egui::Button::new(lang::tr!(
+                        "Amener cette voie à l'extrémité active",
+                        "Bring this track to the active end"
+                    ));
                     if ui
                         .add_enabled(other, b)
-                        .on_disabled_hover_text("Cliquez d'abord l'extrémité d'arrivée")
+                        .on_disabled_hover_text(lang::tr!(
+                            "Cliquez d'abord l'extrémité d'arrivée",
+                            "First click the end it should reach"
+                        ))
                         .clicked()
                     {
                         self.bring_here(e);
@@ -2173,22 +2421,22 @@ impl RailApp {
                     }
                     return;
                 }
-                ui.label(RichText::new("Aucune pièce ici").color(pal.text_weak));
-                if ui.button("Ajuster la vue").clicked() {
+                ui.label(RichText::new(lang::tr!("Aucune pièce ici", "No piece here")).color(pal.text_weak));
+                if ui.button(lang::tr!("Ajuster la vue", "Fit the view")).clicked() {
                     self.fit_pending = true;
                     ui.close();
                 }
                 return;
             }
-            if ui.button("Pivoter de 15° ⟲").clicked() {
+            if ui.button(lang::tr!("Pivoter de 15° ⟲", "Turn by 15° ⟲")).clicked() {
                 self.rotate_selection(ROTATE_STEP);
                 ui.close();
             }
-            if ui.button("Pivoter de 15° ⟳").clicked() {
+            if ui.button(lang::tr!("Pivoter de 15° ⟳", "Turn by 15° ⟳")).clicked() {
                 self.rotate_selection(-ROTATE_STEP);
                 ui.close();
             }
-            if ui.button("Faire demi-tour (180°)").clicked() {
+            if ui.button(lang::tr!("Faire demi-tour (180°)", "Turn right round (180°)")).clicked() {
                 self.rotate_selection(std::f64::consts::PI);
                 ui.close();
             }
@@ -2197,7 +2445,7 @@ impl RailApp {
                 .is_some_and(|p| self.layout.def_of(p).ends.len() > 1 && self.layout.def_of(p).mover.is_none());
             if cuts
                 && let (Some(id), Some(w)) = (ctx_part, self.context_world)
-                && ui.button("✂ Couper ici").clicked()
+                && ui.button(lang::tr!("✂ Couper ici", "✂ Cut here")).clicked()
             {
                 self.cut_here(id, w);
                 ui.close();
@@ -2206,19 +2454,23 @@ impl RailApp {
                 .and_then(|id| self.layout.part(id))
                 .is_some_and(|p| self.layout.def_of(p).system == model::FLEX_SYSTEM);
             if is_flex && let (Some(id), Some(w)) = (ctx_part, self.context_world) {
-                let tip = "Deux poignées pour donner à la voie la forme voulue";
-                if ui.button("Ajuster la courbe").on_hover_text(tip).clicked() {
+                let tip = lang::tr!(
+                    "Deux poignées pour donner à la voie la forme voulue",
+                    "Two handles to give the track the shape you want"
+                );
+                if ui.button(lang::tr!("Ajuster la courbe", "Bend the curve")).on_hover_text(tip).clicked() {
                     self.start_bend(id);
                     ui.close();
                 }
-                let tip = "Construire un aiguillage dans cette voie";
-                if ui.button("Poser un aiguillage ici…").on_hover_text(tip).clicked() {
+                let tip = lang::tr!("Construire un aiguillage dans cette voie", "Build a turnout into this track");
+                if ui.button(lang::tr!("Poser un aiguillage ici…", "Lay a turnout here…")).on_hover_text(tip).clicked()
+                {
                     self.start_turnout(id, w);
                     ui.close();
                 }
             }
             if self.layout.layers.len() > 1 {
-                ui.menu_button("Mettre sur le calque", |ui| {
+                ui.menu_button(lang::tr!("Mettre sur le calque", "Put on layer"), |ui| {
                     let names: Vec<String> = self.layout.layers.iter().map(|l| l.name.clone()).collect();
                     for (i, name) in names.iter().enumerate() {
                         if ui.button(name).clicked() {
@@ -2230,12 +2482,16 @@ impl RailApp {
                 });
             }
             self.shaping_menu(ui, ctx_part);
-            if ui.button("Toute la voie raccordée").on_hover_text("Sélectionner ce qui y est joint").clicked() {
+            if ui
+                .button(lang::tr!("Toute la voie raccordée", "All connected track"))
+                .on_hover_text(lang::tr!("Sélectionner ce qui y est joint", "Select everything joined to it"))
+                .clicked()
+            {
                 self.selection = self.layout.connected(&self.selection);
                 ui.close();
             }
             ui.separator();
-            if ui.button(RichText::new("Supprimer").color(pal.error)).clicked() {
+            if ui.button(RichText::new(lang::tr!("Supprimer", "Delete")).color(pal.error)).clicked() {
                 self.delete_selection();
                 ui.close();
             }
@@ -2303,10 +2559,11 @@ impl RailApp {
                 .shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(30) })
                 .show(ui, |ui| {
                     ui.set_width(size.x - 40.0);
-                    ui.label(bold("Commencez votre réseau").heading());
+                    ui.label(bold(lang::tr!("Commencez votre réseau", "Start your layout")).heading());
                     ui.add_space(2.0);
                     ui.label(
-                        RichText::new("Partez d'un modèle, ou cliquez une pièce du catalogue : elle se pose, puis les suivantes s'enchaînent toutes seules.")
+                        RichText::new(lang::tr!("Partez d'un modèle, ou cliquez une pièce du catalogue : elle se pose, puis les suivantes s'enchaînent toutes seules.", "Begin with a template, or click a piece in the catalogue: it is laid, then the next ones \
+follow on by themselves."))
                             .color(pal.text_weak),
                     );
                     ui.add_space(10.0);
@@ -2358,7 +2615,10 @@ impl RailApp {
                         let g = ui.painter().layout(msg, FontId::proportional(13.5), color, room);
                         ui.add(egui::Label::new(g).selectable(false));
                         if lasting {
-                            close = ui.small_button("✕").on_hover_text("Fermer ce message").clicked();
+                            close = ui
+                                .small_button("✕")
+                                .on_hover_text(lang::tr!("Fermer ce message", "Close this message"))
+                                .clicked();
                         }
                     });
                 });
@@ -2377,90 +2637,164 @@ impl RailApp {
         };
         let (title, rows) = match self.mode {
             Mode::Build if self.table_editing() => (
-                "Édition de la table",
+                lang::tr!("Édition de la table", "Changing the table"),
                 own(&[
-                    ("Glisser", "Déplacer une planche ou la redimensionner par un coin"),
-                    ("R", "Tourner la planche d'un quart de tour"),
-                    ("Suppr / ⌫", "Retirer la planche"),
-                    ("Échap", "Désélectionner, puis terminer"),
+                    (
+                        lang::tr!("Glisser", "Drag"),
+                        lang::tr!(
+                            "Déplacer une planche ou la redimensionner par un coin",
+                            "Move a board, or resize it by a corner"
+                        ),
+                    ),
+                    ("R", lang::tr!("Tourner la planche d'un quart de tour", "Turn the board by a quarter turn")),
+                    (lang::tr!("Suppr / ⌫", "Del / ⌫"), lang::tr!("Retirer la planche", "Remove the board")),
+                    (lang::tr!("Échap", "Esc"), lang::tr!("Désélectionner, puis terminer", "Deselect, then finish")),
                 ]),
             ),
             Mode::Build => (
-                "Construire",
+                lang::tr!("Construire", "Build"),
                 own(&[
-                    ("S / C", "Poser une droite / une courbe"),
-                    ("G / D", "Poser un aiguillage à gauche / à droite"),
-                    ("Tab", "Changer le sens de la dernière pièce"),
-                    ("V", "Voie flexible : tracer ou relier deux extrémités"),
-                    ("R / ⇧R", "Pivoter de 15°"),
-                    ("Suppr / ⌫", "Supprimer (et reprendre à l'extrémité)"),
-                    ("⌘A", "Tout sélectionner"),
-                    ("⌘X / ⌘C / ⌘V", "Couper, copier, coller (aussi d'une fenêtre à l'autre)"),
-                    ("⌘D", "Dupliquer"),
-                    ("⌘G / ⇧⌘G", "Grouper, dégrouper"),
-                    ("Flèches", "Décaler de 1 mm (⇧ : 10 mm)"),
-                    ("J", "Règle : distances et angles"),
+                    ("S / C", lang::tr!("Poser une droite / une courbe", "Lay a straight / a curve")),
+                    ("G / D", lang::tr!("Poser un aiguillage à gauche / à droite", "Lay a left / right turnout")),
+                    ("Tab", lang::tr!("Changer le sens de la dernière pièce", "Turn the last piece round")),
                     (
-                        "Clic droit",
-                        "Couper, aligner, tunnel, pont, voie parallèle, miroir ; voie flexible : courber, aiguillage",
+                        "V",
+                        lang::tr!(
+                            "Voie flexible : tracer ou relier deux extrémités",
+                            "Flexible track: draw, or join two ends"
+                        ),
                     ),
-                    ("Glisser", "Déplacer une pièce (aimantée) ou la vue"),
-                    ("⇧ + glisser", "Sélection rectangle"),
-                    ("Échap", "Quitter l'outil, puis désélectionner"),
+                    ("R / ⇧R", lang::tr!("Pivoter de 15°", "Turn by 15°")),
+                    (
+                        lang::tr!("Suppr / ⌫", "Del / ⌫"),
+                        lang::tr!("Supprimer (et reprendre à l'extrémité)", "Delete (and carry on from the end)"),
+                    ),
+                    ("⌘A", lang::tr!("Tout sélectionner", "Select all")),
+                    (
+                        "⌘X / ⌘C / ⌘V",
+                        lang::tr!(
+                            "Couper, copier, coller (aussi d'une fenêtre à l'autre)",
+                            "Cut, copy, paste (from one window to another too)"
+                        ),
+                    ),
+                    ("⌘D", lang::tr!("Dupliquer", "Duplicate")),
+                    ("⌘G / ⇧⌘G", lang::tr!("Grouper, dégrouper", "Group, ungroup")),
+                    (
+                        lang::tr!("Flèches", "Arrows"),
+                        lang::tr!("Décaler de 1 mm (⇧ : 10 mm)", "Nudge by 1 mm (⇧: 10 mm)"),
+                    ),
+                    ("J", lang::tr!("Règle : distances et angles", "Ruler: distances and angles")),
+                    (
+                        lang::tr!("Clic droit", "Right-click"),
+                        lang::tr!(
+                            "Couper, aligner, tunnel, pont, voie parallèle, miroir ; voie flexible : courber, aiguillage",
+                            "Cut, align, tunnel, bridge, parallel track, mirror; flexible track: bend, turnout"
+                        ),
+                    ),
+                    (
+                        lang::tr!("Glisser", "Drag"),
+                        lang::tr!("Déplacer une pièce (aimantée) ou la vue", "Move a piece (it snaps) or the view"),
+                    ),
+                    (lang::tr!("⇧ + glisser", "⇧ + drag"), lang::tr!("Sélection rectangle", "Select with a rectangle")),
+                    (
+                        lang::tr!("Échap", "Esc"),
+                        lang::tr!("Quitter l'outil, puis désélectionner", "Leave the tool, then deselect"),
+                    ),
                 ]),
             ),
             Mode::Relief => (
-                "Altitudes",
+                lang::tr!("Altitudes", "Heights"),
                 own(&[
-                    ("Clic", "Sur un raccord : fixer sa hauteur · sur une voie : son profil"),
-                    ("Échap", "Abandonner la saisie ou le profil"),
+                    (
+                        lang::tr!("Clic", "Click"),
+                        lang::tr!(
+                            "Sur un raccord : fixer sa hauteur · sur une voie : son profil",
+                            "A joint: set its height · a track: its side view"
+                        ),
+                    ),
+                    (
+                        lang::tr!("Échap", "Esc"),
+                        lang::tr!("Abandonner la saisie ou le profil", "Give up typing, or close the side view"),
+                    ),
                 ]),
             ),
             Mode::Decor => {
-                let mut rows: Vec<(String, String)> = decor_mode::DecorTool::ALL
+                let mut rows: Vec<(String, String)> = decor_mode::DecorTool::all()
                     .iter()
                     .filter(|t| t.3 != Key::Escape)
                     .map(|(_, label, _, key)| (format!("{key:?}"), (*label).to_owned()))
                     .collect();
                 rows.extend(own(&[
-                    ("Entrée", "Finir le polygone ou la ligne"),
-                    ("⇧ + clic", "Choisir plusieurs éléments, voie comprise"),
-                    ("⌘G / ⇧⌘G", "Grouper, dégrouper"),
-                    ("⌘D", "Dupliquer l'élément"),
-                    ("Flèches", "Décaler de 1 mm (⇧ : 10 mm)"),
-                    ("Suppr / ⌫", "Supprimer l'élément"),
-                    ("⌥ + glisser", "Déplacer l'image de fond"),
-                    ("Échap", "Revenir à la sélection"),
+                    (
+                        lang::tr!("Entrée", "Enter"),
+                        lang::tr!("Finir le polygone ou la ligne", "Finish the polygon or line"),
+                    ),
+                    (
+                        lang::tr!("⇧ + clic", "⇧ + click"),
+                        lang::tr!("Choisir plusieurs éléments, voie comprise", "Choose several items, track included"),
+                    ),
+                    ("⌘G / ⇧⌘G", lang::tr!("Grouper, dégrouper", "Group, ungroup")),
+                    ("⌘D", lang::tr!("Dupliquer l'élément", "Duplicate the item")),
+                    (
+                        lang::tr!("Flèches", "Arrows"),
+                        lang::tr!("Décaler de 1 mm (⇧ : 10 mm)", "Nudge by 1 mm (⇧: 10 mm)"),
+                    ),
+                    (lang::tr!("Suppr / ⌫", "Del / ⌫"), lang::tr!("Supprimer l'élément", "Delete the item")),
+                    (
+                        lang::tr!("⌥ + glisser", "⌥ + drag"),
+                        lang::tr!("Déplacer l'image de fond", "Move the background picture"),
+                    ),
+                    (lang::tr!("Échap", "Esc"), lang::tr!("Revenir à la sélection", "Back to selecting")),
                 ]));
-                ("Décor", rows)
+                (lang::tr!("Décor", "Scenery"), rows)
             }
             Mode::Operate => (
-                "Exploiter",
+                lang::tr!("Exploiter", "Run"),
                 own(&[
-                    ("Espace", "Marche / pause des trains"),
-                    ("↑ / ↓", "Vitesse du train sélectionné, ou son régulateur en analogique"),
-                    ("R", "Inverser le train sélectionné"),
-                    ("Suppr / ⌫", "Retirer le train sélectionné"),
-                    ("Clic", "Basculer un aiguillage, fermer/ouvrir un signal, choisir un train"),
-                    ("Échap", "Quitter l'outil en cours"),
+                    (lang::tr!("Espace", "Space"), lang::tr!("Marche / pause des trains", "Start / pause the trains")),
+                    (
+                        "↑ / ↓",
+                        lang::tr!(
+                            "Vitesse du train sélectionné, ou son régulateur en analogique",
+                            "Speed of the selected train, or its throttle in analog"
+                        ),
+                    ),
+                    ("R", lang::tr!("Inverser le train sélectionné", "Reverse the selected train")),
+                    (
+                        lang::tr!("Suppr / ⌫", "Del / ⌫"),
+                        lang::tr!("Retirer le train sélectionné", "Take the selected train away"),
+                    ),
+                    (
+                        lang::tr!("Clic", "Click"),
+                        lang::tr!(
+                            "Basculer un aiguillage, fermer/ouvrir un signal, choisir un train",
+                            "Throw a turnout, close/open a signal, choose a train"
+                        ),
+                    ),
+                    (lang::tr!("Échap", "Esc"), lang::tr!("Quitter l'outil en cours", "Leave the current tool")),
                 ]),
             ),
         };
-        let view =
-            own(&[("Glisser", "Tourner autour (⇧ : déplacer la vue)"), ("Molette / pincer", "Approcher, éloigner")]);
-        let everywhere = own(&[
-            ("F", "Voir tout le réseau"),
-            ("M", "Plan 2D / maquette 3D"),
-            ("Pincer / ⌘ molette", "Zoom"),
-            ("⌘Z / ⇧⌘Z", "Annuler / rétablir"),
-            ("⌘S / ⇧⌘S", "Enregistrer / enregistrer sous"),
-            ("⌘O / ⌘N", "Ouvrir / nouveau"),
-            ("⌘P", "Imprimer à taille réelle (PDF, feuilles A4)"),
-            ("⌘E", "Exporter le plan (SVG 1:1)"),
-            ("? / H", "Afficher ou fermer cette aide"),
-            ("Échap", "Fermer une fenêtre"),
+        let view = own(&[
+            (
+                lang::tr!("Glisser", "Drag"),
+                lang::tr!("Tourner autour (⇧ : déplacer la vue)", "Turn around it (⇧: slide the view)"),
+            ),
+            (lang::tr!("Molette / pincer", "Wheel / pinch"), lang::tr!("Approcher, éloigner", "Closer, farther")),
         ]);
-        egui::Window::new("Raccourcis")
+        let everywhere = own(&[
+            ("F", lang::tr!("Voir tout le réseau", "See the whole layout")),
+            ("M", lang::tr!("Plan 2D / maquette 3D", "2D plan / 3D model")),
+            (lang::tr!("Pincer / ⌘ molette", "Pinch / ⌘ wheel"), "Zoom"),
+            ("⌘Z / ⇧⌘Z", lang::tr!("Annuler / rétablir", "Undo / redo")),
+            ("⌘S / ⇧⌘S", lang::tr!("Enregistrer / enregistrer sous", "Save / save as")),
+            ("⌘O / ⌘N", lang::tr!("Ouvrir / nouveau", "Open / new")),
+            ("⌘P", lang::tr!("Imprimer à taille réelle (PDF, feuilles A4)", "Print at real size (PDF, A4 sheets)")),
+            ("⌘E", lang::tr!("Exporter le plan (SVG 1:1)", "Export the plan (SVG 1:1)")),
+            ("? / H", lang::tr!("Afficher ou fermer cette aide", "Show or close this help")),
+            (lang::tr!("Échap", "Esc"), lang::tr!("Fermer une fenêtre", "Close a window")),
+        ]);
+        egui::Window::new(lang::tr!("Raccourcis", "Shortcuts"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -2468,9 +2802,9 @@ impl RailApp {
             .show(ctx, |ui| {
                 let mut sections = vec![(title, rows)];
                 if self.view3d.on {
-                    sections.push(("Vue 3D", view));
+                    sections.push((lang::tr!("Vue 3D", "3D view"), view));
                 }
-                sections.push(("Partout", everywhere));
+                sections.push((lang::tr!("Partout", "Everywhere"), everywhere));
                 let room = ui.ctx().content_rect().height() - 130.0;
                 egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
                     for (title, rows) in sections {
@@ -2498,9 +2832,9 @@ fn keys(s: &str) -> String {
 }
 
 fn key_names(s: &str) -> String {
-    let mut s = s.replace("⇧⌘", "Ctrl+Maj+").replace("⌘ ", "Ctrl + ");
-    for (sign, name) in [('⌘', "Ctrl"), ('⇧', "Maj"), ('⌥', "Alt")] {
-        // "⇧ + glisser" keeps its plus, "⇧R" gets one
+    let mut s = s.replace("⇧⌘", lang::tr!("Ctrl+Maj+", "Ctrl+Shift+")).replace("⌘ ", "Ctrl + ");
+    for (sign, name) in [('⌘', "Ctrl"), ('⇧', lang::tr!("Maj", "Shift")), ('⌥', "Alt")] {
+        // lang::tr!("⇧ + glisser", "⇧ + drag") keeps its plus, "⇧R" gets one
         let mut out = String::new();
         let mut rest = s.chars().peekable();
         while let Some(c) = rest.next() {
@@ -2572,7 +2906,7 @@ impl eframe::App for RailApp {
             self.file
                 .as_ref()
                 .and_then(|p| p.file_name())
-                .map_or("Sans titre".into(), |n| n.to_string_lossy().into_owned())
+                .map_or(lang::tr!("Sans titre", "Untitled").into(), |n| n.to_string_lossy().into_owned())
         );
         // a command wakes the window up: sent every time, it would redraw for ever
         if title != self.title {
@@ -2723,6 +3057,8 @@ mod track_shape;
 mod table_edit;
 mod view3d;
 
+#[cfg(test)]
+mod english_tests;
 mod stock_ui;
 mod tables;
 #[cfg(test)]

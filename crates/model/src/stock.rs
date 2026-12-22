@@ -35,9 +35,9 @@ impl StockItem {
     /// A new item with sensible H0 defaults for its kind.
     pub fn new(kind: VehicleKind) -> StockItem {
         let (name, length, color) = match kind {
-            VehicleKind::Loco => ("Nouvelle locomotive", 190.0, [200, 40, 40]),
-            VehicleKind::Coach => ("Nouvelle voiture", 260.0, [22, 120, 70]),
-            VehicleKind::Wagon => ("Nouveau wagon", 120.0, [130, 80, 50]),
+            VehicleKind::Loco => (lang::tr!("Nouvelle locomotive", "New locomotive"), 190.0, [200, 40, 40]),
+            VehicleKind::Coach => (lang::tr!("Nouvelle voiture", "New coach"), 260.0, [22, 120, 70]),
+            VehicleKind::Wagon => (lang::tr!("Nouveau wagon", "New wagon"), 120.0, [130, 80, 50]),
         };
         StockItem {
             id: 0,
@@ -67,7 +67,7 @@ impl StockItem {
     fn matches(&self, words: &[String]) -> bool {
         let hay = fold(&format!(
             "{} {} {} {} {} {}",
-            self.kind.label_fr(),
+            self.kind.label(),
             self.name,
             self.maker,
             self.article,
@@ -137,7 +137,7 @@ impl Inventory {
         let pos = self.items.iter().position(|i| i.id == id)?;
         let mut copy = self.items[pos].clone();
         copy.id = self.next_id();
-        copy.name += " (copie)";
+        copy.name += lang::tr!(" (copie)", " (copy)");
         let new = copy.id;
         self.items.insert(pos + 1, copy);
         Some(new)
@@ -173,16 +173,16 @@ impl Inventory {
     /// The inventory as CSV, with a header line.
     pub fn to_csv(&self) -> String {
         let mut out = String::from("\u{feff}");
-        out += &HEADER.join(";");
+        out += &header().join(";");
         out += "\r\n";
         for i in &self.items {
             let num = |v: f64| {
                 let s = format!("{v:.2}");
                 let s = s.trim_end_matches('0').trim_end_matches('.');
-                s.replace('.', ",")
+                s.replace('.', lang::point())
             };
             let fields = [
-                i.kind.label_fr().to_owned(),
+                i.kind.label().to_owned(),
                 i.name.clone(),
                 i.maker.clone(),
                 i.article.clone(),
@@ -210,8 +210,12 @@ impl Inventory {
     }
 }
 
-const HEADER: [&str; 9] =
-    ["Type", "Nom", "Fabricant", "Référence", "Longueur (mm)", "Couleur", "Notes", "Prix (€)", "Date"];
+fn header() -> [&'static str; 9] {
+    lang::tr!(
+        ["Type", "Nom", "Fabricant", "Référence", "Longueur (mm)", "Couleur", "Notes", "Prix (€)", "Date"],
+        ["Kind", "Name", "Maker", "Article", "Length (mm)", "Colour", "Notes", "Price (€)", "Date"]
+    )
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Col {
@@ -232,7 +236,7 @@ const ORDER: [Col; 9] =
 fn column(title: &str) -> Option<Col> {
     let t = fold(title.trim());
     let starts = |p: &[&str]| p.iter().any(|p| t.starts_with(p));
-    Some(if starts(&["type", "genre", "categ"]) {
+    Some(if starts(&["type", "kind", "genre", "categ"]) {
         Col::Kind
     } else if starts(&["nom", "name", "design", "modele"]) {
         Col::Name
@@ -345,7 +349,7 @@ pub fn parse_csv(text: &str) -> Result<Vec<StockItem>, String> {
     let has_header = titled.iter().filter(|c| c.is_some()).count() >= 2;
     let cols: Vec<Option<Col>> = if has_header { titled } else { ORDER.iter().map(|&c| Some(c)).collect() };
     if !cols.contains(&Some(Col::Name)) {
-        return Err("colonne « Nom » introuvable".into());
+        return Err(lang::tr!("colonne « Nom » introuvable", "no “Name” column").into());
     }
     let data: Vec<Vec<String>> = if has_header { rows.collect() } else { std::iter::once(head).chain(rows).collect() };
     let mut out = Vec::new();
@@ -360,9 +364,13 @@ pub fn parse_csv(text: &str) -> Result<Vec<StockItem>, String> {
         item.maker = get(Col::Maker).unwrap_or_default().to_owned();
         item.article = get(Col::Article).unwrap_or_default().to_owned();
         if let Some(l) = get(Col::Length).filter(|s| !s.is_empty()) {
-            item.length = number(l)
-                .filter(|v| *v > 0.0)
-                .ok_or_else(|| format!("ligne {} : longueur « {l} » illisible", line + 1 + has_header as usize))?;
+            item.length = number(l).filter(|v| *v > 0.0).ok_or_else(|| {
+                lang::trf!(
+                    "ligne {} : longueur « {l} » illisible",
+                    "line {}: length “{l}” cannot be read",
+                    line + 1 + has_header as usize
+                )
+            })?;
         }
         if let Some(c) = get(Col::Color).and_then(color) {
             item.color = c;

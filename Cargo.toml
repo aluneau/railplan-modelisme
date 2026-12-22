@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/geom", "crates/catalog", "crates/model", "crates/app", "crates/mcp"]
+members = ["crates/lang", "crates/geom", "crates/catalog", "crates/model", "crates/app", "crates/mcp"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,6 +8,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
+lang = { path = "crates/lang" }
 geom = { path = "crates/geom" }
 catalog = { path = "crates/catalog" }
 model = { path = "crates/model" }

@@ -61,9 +61,13 @@ impl RailApp {
         if !news.is_empty() {
             let what = if self.electric() == System::Dcc {
                 self.elec.fault = true;
-                "Court-circuit ou surcharge : la centrale a coupé le courant".to_owned()
+                lang::tr!(
+                    "Court-circuit ou surcharge : la centrale a coupé le courant",
+                    "Short circuit or overload: the command station cut the power"
+                )
+                .to_owned()
             } else {
-                format!("Court-circuit : {} hors tension", news.join(", "))
+                lang::trf!("Court-circuit : {} hors tension", "Short circuit: {} is off", news.join(", "))
             };
             self.notify(what, ToastKind::Error);
         }
@@ -81,7 +85,13 @@ impl RailApp {
                 }
             }
             System::Analog => {
-                self.notify("En analogique, le sens se change au régulateur du circuit", ToastKind::Info);
+                self.notify(
+                    lang::tr!(
+                        "En analogique, le sens se change au régulateur du circuit",
+                        "In analog, direction is changed on the circuit's throttle"
+                    ),
+                    ToastKind::Info,
+                );
             }
             System::Dcc => {
                 for t in self.sim.trains.iter_mut().filter(|t| t.decoder.address == address && t.has_engine()) {
@@ -122,8 +132,12 @@ impl RailApp {
                 if self.electric() == System::Dcc
                     && let Some(m) = self.layout.control.motor(id)
                 {
-                    let way = if pos == 0 { "direct" } else { "dévié" };
-                    self.elec.power.send_accessory(m.address, pos == 0, format!("Aiguillage {} : {way}", m.address));
+                    let way = if pos == 0 { "direct" } else { lang::tr!("dévié", "diverging") };
+                    self.elec.power.send_accessory(
+                        m.address,
+                        pos == 0,
+                        lang::trf!("Aiguillage {} : {way}", "Turnout {}: {way}", m.address),
+                    );
                 }
             }
             Err(e) => self.notify(e, ToastKind::Error),
@@ -134,17 +148,34 @@ impl RailApp {
 
     pub(super) fn power_panel(&mut self, ui: &mut Ui, net: &Network) {
         let pal = self.pal;
-        Self::section(ui, &pal, "Électricité");
+        Self::section(ui, &pal, lang::tr!("Électricité", "Electricity"));
         let system = self.electric();
         ui.horizontal(|ui| {
             for (s, label, tip) in [
-                (System::Off, "Sans", "Les trains roulent sans s'occuper de l'électricité"),
+                (
+                    System::Off,
+                    lang::tr!("Sans", "None"),
+                    lang::tr!(
+                        "Les trains roulent sans s'occuper de l'électricité",
+                        "Trains run without any thought for electricity"
+                    ),
+                ),
                 (
                     System::Analog,
-                    "Analogique",
-                    "Courant continu : la tension dans les rails règle la vitesse et le sens",
+                    lang::tr!("Analogique", "Analog"),
+                    lang::tr!(
+                        "Courant continu : la tension dans les rails règle la vitesse et le sens",
+                        "Direct current: the voltage in the rails sets speed and direction"
+                    ),
                 ),
-                (System::Dcc, "DCC", "Numérique : chaque locomotive et chaque aiguillage a son adresse"),
+                (
+                    System::Dcc,
+                    "DCC",
+                    lang::tr!(
+                        "Numérique : chaque locomotive et chaque aiguillage a son adresse",
+                        "Digital: each locomotive and each turnout has its address"
+                    ),
+                ),
             ] {
                 if ui.add(egui::Button::selectable(system == s, label)).on_hover_text(tip).clicked() && system != s {
                     self.edit(|l| l.power.system = s);
@@ -154,9 +185,12 @@ impl RailApp {
         });
         if self.electric() == System::Off {
             ui.label(
-                RichText::new("Facultatif : simuler l'alimentation de la voie et voir les schémas de câblage.")
-                    .small()
-                    .color(pal.text_weak),
+                RichText::new(lang::tr!(
+                    "Facultatif : simuler l'alimentation de la voie et voir les schémas de câblage.",
+                    "Optional: simulate the power supply of the track and see the wiring diagrams."
+                ))
+                .small()
+                .color(pal.text_weak),
             );
             return;
         }
@@ -173,15 +207,16 @@ impl RailApp {
         let (cuts, feeds) =
             (self.elec.wiring.cuts.len(), self.elec.wiring.zones.iter().map(|z| z.feeds.len()).sum::<usize>());
         ui.label(
-            RichText::new(format!(
+            RichText::new(lang::trf!(
                 "Sur le plan : {feeds} raccordement{} (points rouge et bleu), {cuts} joint{} à isoler (double trait).",
+                "On the plan: {feeds} feed{} (red and blue dots), {cuts} joint{} to insulate (double line).",
                 plural(feeds),
                 plural(cuts)
             ))
             .small()
             .color(pal.text_weak),
         );
-        if ui.button("Schémas de câblage…").clicked() {
+        if ui.button(lang::tr!("Schémas de câblage…", "Wiring diagrams…")).clicked() {
             self.elec.sheets = true;
         }
     }
@@ -196,7 +231,10 @@ impl RailApp {
             })
             .collect();
         if zones.len() > 1 {
-            ui.checkbox(&mut self.elec.linked, "Régler tous les circuits ensemble");
+            ui.checkbox(
+                &mut self.elec.linked,
+                lang::tr!("Régler tous les circuits ensemble", "Set all circuits together"),
+            );
         }
         for (id, name) in zones {
             let tripped = self.elec.power.tripped.contains(&id);
@@ -204,13 +242,13 @@ impl RailApp {
             let head = ui.horizontal(|ui| {
                 ui.label(bold(&name).small());
                 let state = if tripped {
-                    ("disjoncté", pal.error)
+                    (lang::tr!("disjoncté", "tripped"), pal.error)
                 } else if v.abs() < 0.1 {
-                    ("hors tension", pal.text_weak)
+                    (lang::tr!("hors tension", "off"), pal.text_weak)
                 } else if v > 0.0 {
-                    ("sens +", pal.ok)
+                    (lang::tr!("sens +", "direction +"), pal.ok)
                 } else {
-                    ("sens −", pal.ok)
+                    (lang::tr!("sens −", "direction −"), pal.ok)
                 };
                 ui.label(RichText::new(state.0).small().color(state.1));
             });
@@ -219,9 +257,12 @@ impl RailApp {
                 ui.visuals_mut().widgets.inactive.bg_fill = pal.border;
                 let s = egui::Slider::new(&mut v, -MAX_VOLTS..=MAX_VOLTS)
                     .step_by(0.5)
-                    .custom_formatter(|v, _| format!("{v:+.1} V").replace('.', ","));
-                let r = ui.add(s).on_hover_text("Régulateur : au milieu, l'arrêt ; de chaque côté, un sens de marche");
-                let stop = ui.small_button("0").on_hover_text("Arrêt").clicked();
+                    .custom_formatter(|v, _| format!("{v:+.1} V").replace('.', lang::point()));
+                let r = ui.add(s).on_hover_text(lang::tr!(
+                    "Régulateur : au milieu, l'arrêt ; de chaque côté, un sens de marche",
+                    "Throttle: stop in the middle; each side is a direction"
+                ));
+                let stop = ui.small_button("0").on_hover_text(lang::tr!("Arrêt", "Stop")).clicked();
                 if stop {
                     v = 0.0;
                 }
@@ -235,7 +276,7 @@ impl RailApp {
                 self.elec.glow = z.parts.to_vec();
             }
         }
-        if !self.elec.power.tripped.is_empty() && ui.button("Réarmer").clicked() {
+        if !self.elec.power.tripped.is_empty() && ui.button(lang::tr!("Réarmer", "Reset")).clicked() {
             self.elec.power.reset();
         }
     }
@@ -246,14 +287,28 @@ impl RailApp {
         self.elec.fault &= !on;
         if self.elec.fault {
             ui.label(
-                RichText::new("Courant coupé : court-circuit ou surcharge. Corrigez, puis remettez le courant.")
-                    .small()
-                    .color(pal.error),
+                RichText::new(lang::tr!(
+                    "Courant coupé : court-circuit ou surcharge. Corrigez, puis remettez le courant.",
+                    "Power cut: short circuit or overload. Put it right, then switch the power back on."
+                ))
+                .small()
+                .color(pal.error),
             );
         }
         ui.horizontal(|ui| {
-            let label = if on { "■ Couper le courant" } else { "Remettre le courant" };
-            if ui.button(label).on_hover_text("Arrêt d'urgence : toute la voie hors tension").clicked() {
+            let label = if on {
+                lang::tr!("■ Couper le courant", "■ Cut the power")
+            } else {
+                lang::tr!("Remettre le courant", "Power back on")
+            };
+            if ui
+                .button(label)
+                .on_hover_text(lang::tr!(
+                    "Arrêt d'urgence : toute la voie hors tension",
+                    "Emergency stop: all track off"
+                ))
+                .clicked()
+            {
                 if on {
                     self.elec.power.on = false;
                 } else {
@@ -262,12 +317,22 @@ impl RailApp {
             }
             let (now, max) = (self.elec.power.amps(&self.sim), self.layout.power.booster_amps);
             let c = if now > max * 0.8 { pal.warn } else { pal.text_weak };
-            ui.label(RichText::new(format!("≈ {now:.1} A sur").replace('.', ",")).small().color(c))
-                .on_hover_text("Estimation : 0,15 à 0,5 A par locomotive H0 en marche");
+            ui.label(
+                RichText::new(lang::trf!("≈ {now:.1} A sur", "≈ {now:.1} A of").replace('.', lang::point()))
+                    .small()
+                    .color(c),
+            )
+            .on_hover_text(lang::tr!(
+                "Estimation : 0,15 à 0,5 A par locomotive H0 en marche",
+                "Estimate: 0.15 to 0.5 A per moving H0 locomotive"
+            ));
             let mut m = max;
             if ui
                 .add(crate::library::num(&mut m).range(0.5..=10.0).speed(0.1).suffix(" A"))
-                .on_hover_text("Courant maximal de votre centrale ou booster")
+                .on_hover_text(lang::tr!(
+                    "Courant maximal de votre centrale ou booster",
+                    "Highest current of your command station or booster"
+                ))
                 .changed()
             {
                 self.edit_field(ui.ctx(), "booster", |l| l.power.booster_amps = m);
@@ -278,7 +343,9 @@ impl RailApp {
             let ZoneId::Block(b) = z.id else { continue };
             let mut module = self.layout.power.reversers.contains(&b);
             if (module || crossed.contains(&z.id))
-                && ui.checkbox(&mut module, format!("Module de boucle sur « {} »", z.name)).changed()
+                && ui
+                    .checkbox(&mut module, lang::trf!("Module de boucle sur « {} »", "Loop module on “{}”", z.name))
+                    .changed()
             {
                 self.edit(|l| {
                     if module {
@@ -289,49 +356,58 @@ impl RailApp {
                 });
             }
         }
-        egui::CollapsingHeader::new(RichText::new("Ordres envoyés sur la voie").small()).id_salt("dcc-log").show(
-            ui,
-            |ui| {
-                if self.elec.power.sent.is_empty() {
-                    ui.label(
-                        RichText::new("Rien encore : changez une vitesse ou un aiguillage.")
-                            .small()
-                            .color(pal.text_weak),
-                    );
-                }
-                for s in self.elec.power.sent.iter().take(8) {
-                    ui.label(RichText::new(&s.what).small());
-                    ui.label(RichText::new(s.packet.binary()).monospace().size(9.5).color(pal.text_weak))
-                        .on_hover_text(
-                            format!(
-                                "{} octets, le dernier vérifie les autres · {:.1} ms sur la voie",
-                                s.packet.0.len(),
-                                f64::from(s.packet.micros()) / 1000.0
-                            )
-                            .replace('.', ","),
-                        );
-                }
-            },
-        );
+        egui::CollapsingHeader::new(
+            RichText::new(lang::tr!("Ordres envoyés sur la voie", "Commands sent on the track")).small(),
+        )
+        .id_salt("dcc-log")
+        .show(ui, |ui| {
+            if self.elec.power.sent.is_empty() {
+                ui.label(
+                    RichText::new(lang::tr!(
+                        "Rien encore : changez une vitesse ou un aiguillage.",
+                        "Nothing yet: change a speed or a turnout."
+                    ))
+                    .small()
+                    .color(pal.text_weak),
+                );
+            }
+            for s in self.elec.power.sent.iter().take(8) {
+                ui.label(RichText::new(&s.what).small());
+                ui.label(RichText::new(s.packet.binary()).monospace().size(9.5).color(pal.text_weak)).on_hover_text(
+                    lang::trf!(
+                        "{} octets, le dernier vérifie les autres · {:.1} ms sur la voie",
+                        "{} bytes, the last one checks the others · {:.1} ms on the track",
+                        s.packet.0.len(),
+                        f64::from(s.packet.micros()) / 1000.0
+                    )
+                    .replace('.', lang::point()),
+                );
+            }
+        });
     }
 
     /// The decoder of a train, in its card.
     pub(super) fn decoder_row(ui: &mut Ui, t: &mut Train) {
         ui.horizontal(|ui| {
-            ui.add(crate::library::num(&mut t.decoder.address).range(1..=MAX_LOCO).prefix("adr. "))
-                .on_hover_text("Adresse du décodeur (3 à la sortie d'usine)");
+            ui.add(crate::library::num(&mut t.decoder.address).range(1..=MAX_LOCO).prefix("adr. ")).on_hover_text(
+                lang::tr!("Adresse du décodeur (3 à la sortie d'usine)", "Address of the decoder (3 from the factory)"),
+            );
             egui::ComboBox::from_id_salt(("steps", t.id))
                 .width(52.0)
                 .selected_text(t.decoder.steps.label())
-                .show_named(ui, "Crans de vitesse", |ui| {
+                .show_named(ui, lang::tr!("Crans de vitesse", "Speed steps"), |ui| {
                     for s in Steps::ALL {
                         ui.selectable_value(&mut t.decoder.steps, s, s.label());
                     }
                 })
                 .response
-                .on_hover_text("Nombre de crans de vitesse");
+                .on_hover_text(lang::tr!("Nombre de crans de vitesse", "Number of speed steps"));
             for (i, f) in t.decoder.functions.iter_mut().enumerate() {
-                let tip = if i == 0 { "Feux" } else { "Fonction du décodeur (son, éclairage…)" };
+                let tip = if i == 0 {
+                    lang::tr!("Feux", "Lights")
+                } else {
+                    lang::tr!("Fonction du décodeur (son, éclairage…)", "Function of the decoder (sound, lighting…)")
+                };
                 if ui.add(egui::Button::selectable(*f, format!("F{i}")).small()).on_hover_text(tip).clicked() {
                     *f = !*f;
                 }
@@ -404,8 +480,8 @@ impl RailApp {
             }
             let name = match self.layout.control.motor(p.id) {
                 Some(m) if !m.name.is_empty() => format!("{} ({})", m.name, m.address),
-                Some(m) => format!("Aiguillage {}", m.address),
-                None => format!("Aiguillage n° {} · {}", out.len() + 1, def.article),
+                Some(m) => lang::trf!("Aiguillage {}", "Turnout {}", m.address),
+                None => lang::trf!("Aiguillage n° {} · {}", "Turnout no. {} · {}", out.len() + 1, def.article),
             };
             out.push((p.id, name));
         }
@@ -448,7 +524,7 @@ impl RailApp {
         let sheet = self.elec.sheet;
         let d = self.diagram(&net, sheet);
         let mut glow = Vec::new();
-        egui::Window::new("Schémas de câblage")
+        egui::Window::new(lang::tr!("Schémas de câblage", "Wiring diagrams"))
             .open(&mut open)
             .default_size([940.0, 520.0])
             .pivot(Align2::CENTER_CENTER)
@@ -472,16 +548,16 @@ impl RailApp {
                                     self.elec.sheet = s;
                                 }
                             };
-                            pick(ui, Sheet::Supply, "Alimentation de la voie");
-                            pick(ui, Sheet::Loop, "Boucle de retournement");
+                            pick(ui, Sheet::Supply, lang::tr!("Alimentation de la voie", "Track power supply"));
+                            pick(ui, Sheet::Loop, lang::tr!("Boucle de retournement", "Reversing loop"));
                             if !turnouts.is_empty() {
-                                Self::section(ui, &pal, "Aiguillages");
+                                Self::section(ui, &pal, lang::tr!("Aiguillages", "Turnouts"));
                                 turnouts.iter().for_each(|(id, n)| pick(ui, Sheet::Turnout(*id), n));
                             }
                             if !self.layout.signals.is_empty() {
-                                Self::section(ui, &pal, "Signaux");
+                                Self::section(ui, &pal, lang::tr!("Signaux", "Signals"));
                                 (0..self.layout.signals.len())
-                                    .for_each(|i| pick(ui, Sheet::Signal(i), &format!("Signal {}", i + 1)));
+                                    .for_each(|i| pick(ui, Sheet::Signal(i), &lang::trf!("Signal {}", "Signal {}", i + 1)));
                             }
                         });
                     });
@@ -490,7 +566,7 @@ impl RailApp {
                         ui.horizontal(|ui| {
                             ui.label(bold(&d.title).size(16.0));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                save = ui.button("Enregistrer en SVG…").clicked();
+                                save = ui.button(lang::tr!("Enregistrer en SVG…", "Save as SVG…")).clicked();
                             });
                         });
                         egui::ScrollArea::vertical().id_salt("sheet").max_height(410.0).show(ui, |ui| {
@@ -501,8 +577,9 @@ impl RailApp {
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new(
-                                    "Schéma de principe (NEM 630 et 631, RCN-210 à 213, notices Märklin 74491, Viessmann 4011, \
-                                     Roco 10767). Suivez la notice de votre matériel, et n'ouvrez jamais un transformateur.",
+                                    lang::tr!("Schéma de principe (NEM 630 et 631, RCN-210 à 213, notices Märklin 74491, Viessmann 4011, \
+                                     Roco 10767). Suivez la notice de votre matériel, et n'ouvrez jamais un transformateur.", "Principle only (NEM 630 and 631, RCN-210 to 213, leaflets Märklin 74491, Viessmann 4011, Roco \
+10767). Follow the instructions of your own equipment, and never open a transformer."),
                                 )
                                 .small()
                                 .color(pal.text_weak),
@@ -520,10 +597,19 @@ impl RailApp {
         let dcc = self.electric() == System::Dcc;
         match action {
             Some(Action::Throw(id, _)) if dcc && self.layout.control.motor(id).is_none() => {
-                self.notify("Donnez d'abord une adresse à cet aiguillage", ToastKind::Info);
+                self.notify(
+                    lang::tr!("Donnez d'abord une adresse à cet aiguillage", "Give this turnout an address first"),
+                    ToastKind::Info,
+                );
             }
             Some(Action::Throw(..)) if dcc && !self.elec.power.on => {
-                self.notify("Le courant est coupé : la centrale ne peut rien commander", ToastKind::Info);
+                self.notify(
+                    lang::tr!(
+                        "Le courant est coupé : la centrale ne peut rien commander",
+                        "The power is off: the command station cannot send anything"
+                    ),
+                    ToastKind::Info,
+                );
             }
             Some(Action::Throw(id, route)) => {
                 self.elec.pulse = Some((id, now + 0.8));
@@ -546,8 +632,10 @@ impl RailApp {
             let name = format!("{} - {}.svg", self.layout.name, d.title);
             if let Some(path) = rfd::FileDialog::new().set_file_name(name).add_filter("SVG", &["svg"]).save_file() {
                 match std::fs::write(&path, wiring::to_svg(&d)) {
-                    Ok(()) => self.notify("Schéma enregistré", ToastKind::Info),
-                    Err(e) => self.notify(format!("Enregistrement impossible : {e}"), ToastKind::Error),
+                    Ok(()) => self.notify(lang::tr!("Schéma enregistré", "Diagram saved"), ToastKind::Info),
+                    Err(e) => {
+                        self.notify(lang::trf!("Enregistrement impossible : {e}", "Cannot save: {e}"), ToastKind::Error)
+                    }
                 }
             }
         }

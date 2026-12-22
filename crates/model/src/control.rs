@@ -74,11 +74,11 @@ impl Control {
     pub fn add_block(&mut self) -> u32 {
         let id = self.blocks.iter().map(|b| b.id).max().unwrap_or(0) + 1;
         let mut n = self.blocks.len() + 1;
-        while self.blocks.iter().any(|b| b.name == format!("Canton {n}")) {
+        while self.blocks.iter().any(|b| b.name == lang::trf!("Canton {n}", "Block {n}")) {
             n += 1;
         }
         let color = BLOCK_COLORS[(id as usize - 1) % BLOCK_COLORS.len()];
-        self.blocks.push(Block { id, name: format!("Canton {n}"), parts: Vec::new(), color });
+        self.blocks.push(Block { id, name: lang::trf!("Canton {n}", "Block {n}"), parts: Vec::new(), color });
         id
     }
 
@@ -124,10 +124,10 @@ impl Control {
     pub fn add_sensor(&mut self, part: PartId, path: usize, s: f64) -> u32 {
         let id = self.sensors.iter().map(|x| x.id).max().unwrap_or(0) + 1;
         let mut n = self.sensors.len() + 1;
-        while self.sensors.iter().any(|x| x.name == format!("Détecteur {n}")) {
+        while self.sensors.iter().any(|x| x.name == lang::trf!("Détecteur {n}", "Detector {n}")) {
             n += 1;
         }
-        self.sensors.push(Sensor { id, name: format!("Détecteur {n}"), part, path, s });
+        self.sensors.push(Sensor { id, name: lang::trf!("Détecteur {n}", "Detector {n}"), part, path, s });
         id
     }
 

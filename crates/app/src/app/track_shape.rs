@@ -44,16 +44,18 @@ pub struct ScaleForm {
 const FROGS: [f64; 5] = [4.0, 5.0, 6.0, 8.0, 10.0];
 
 /// Scales to choose from, with the name people know them by.
-const SCALES: [(&str, &str); 8] = [
-    ("Z", "Z — 1:220"),
-    ("N", "N — 1:160"),
-    ("TT", "TT — 1:120"),
-    ("HO", "H0 — 1:87"),
-    ("HOm", "H0m, voie métrique — 1:87"),
-    ("OO", "00 — 1:76"),
-    ("S", "S — 1:64"),
-    ("O", "0 — 1:43,5"),
-];
+fn scales() -> [(&'static str, &'static str); 8] {
+    [
+        ("Z", "Z — 1:220"),
+        ("N", "N — 1:160"),
+        ("TT", "TT — 1:120"),
+        ("HO", "H0 — 1:87"),
+        ("HOm", lang::tr!("H0m, voie métrique — 1:87", "H0m, metre gauge — 1:87")),
+        ("OO", "00 — 1:76"),
+        ("S", "S — 1:64"),
+        ("O", lang::tr!("0 — 1:43,5", "0 — 1:43.5")),
+    ]
+}
 
 impl RailApp {
     pub(super) fn shaping(&self) -> bool {
@@ -71,9 +73,15 @@ impl RailApp {
 
     pub(super) fn shaping_hint(&self) -> Option<&'static str> {
         if self.shape.bend.is_some() {
-            Some("Tirez les poignées pour courber la voie · Échap ou clic ailleurs : terminer")
+            Some(lang::tr!(
+                "Tirez les poignées pour courber la voie · Échap ou clic ailleurs : terminer",
+                "Pull the handles to bend the track · Esc or a click elsewhere: finish"
+            ))
         } else if self.shape.turnout.is_some() {
-            Some("Cliquez sur la voie flexible pour déplacer l'aiguillage · Entrée : poser · Échap : abandonner")
+            Some(lang::tr!(
+                "Cliquez sur la voie flexible pour déplacer l'aiguillage · Entrée : poser · Échap : abandonner",
+                "Click the flexible track to move the turnout · Enter: lay · Esc: give up"
+            ))
         } else {
             None
         }
@@ -84,7 +92,13 @@ impl RailApp {
     pub(super) fn start_bend(&mut self, id: PartId) {
         self.stop_shaping();
         let Some(pts) = handlaid::handles(&self.layout, id) else {
-            self.notify("Cette voie tourne trop pour deux poignées : coupez-la d'abord (✂)", ToastKind::Info);
+            self.notify(
+                lang::tr!(
+                    "Cette voie tourne trop pour deux poignées : coupez-la d'abord (✂)",
+                    "This track turns too much for two handles: cut it first (✂)"
+                ),
+                ToastKind::Info,
+            );
             return;
         };
         let def = self.layout.part(id).map(|p| p.def.clone()).unwrap_or_default();
@@ -197,7 +211,13 @@ impl RailApp {
                 self.edit(|now| *now = l);
                 self.selection.clear();
                 self.active_end = Some(handlaid::branch_end(id));
-                self.notify("Aiguillage posé : continuez depuis la voie déviée", ToastKind::Success);
+                self.notify(
+                    lang::tr!(
+                        "Aiguillage posé : continuez depuis la voie déviée",
+                        "Turnout laid: carry on from the diverging track"
+                    ),
+                    ToastKind::Success,
+                );
             }
             Err(e) => {
                 self.shape.turnout = Some(t);
@@ -215,42 +235,58 @@ impl RailApp {
         let gauge = catalog::gauge_mm(&self.layout.def_of(p).scale);
         let pal = self.pal;
         let (mut lay, mut open) = (false, true);
-        egui::Window::new("Aiguillage fait main")
+        egui::Window::new(lang::tr!("Aiguillage fait main", "Hand-laid turnout"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_pos(canvas.left_top() + UVec2::splat(14.0))
             .show(ctx, |ui| {
                 egui::Grid::new("handlaid").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                    ui.label("Voie déviée");
+                    ui.label(lang::tr!("Voie déviée", "Diverging track"));
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut t.shape.left, true, "À gauche");
-                        ui.selectable_value(&mut t.shape.left, false, "À droite");
+                        ui.selectable_value(&mut t.shape.left, true, lang::tr!("À gauche", "Left"));
+                        ui.selectable_value(&mut t.shape.left, false, lang::tr!("À droite", "Right"));
                     });
                     ui.end_row();
-                    ui.label("Sens");
-                    if ui.button("⇄ Retourner").on_hover_text("Mettre la pointe de l'autre côté").clicked() {
+                    ui.label(lang::tr!("Sens", "Direction"));
+                    if ui
+                        .button(lang::tr!("⇄ Retourner", "⇄ Turn round"))
+                        .on_hover_text(lang::tr!("Mettre la pointe de l'autre côté", "Put the points at the other end"))
+                        .clicked()
+                    {
                         t.shape.flip = !t.shape.flip;
                     }
                     ui.end_row();
-                    ui.label("Angle");
+                    ui.label(lang::tr!("Angle", "Angle"));
                     ui.horizontal(|ui| {
                         for n in FROGS {
-                            ui.selectable_value(&mut t.shape.number, n, format!("1:{n}"))
-                                .on_hover_text(format!("La voie s'écarte de 1 pour {n} de long"));
+                            ui.selectable_value(&mut t.shape.number, n, format!("1:{n}")).on_hover_text(lang::trf!(
+                                "La voie s'écarte de 1 pour {n} de long",
+                                "The track moves away 1 for every {n} along"
+                            ));
                         }
                     });
                     ui.end_row();
                 });
                 let s = t.shape.size(gauge);
                 ui.label(
-                    RichText::new(format!("Rayon {} · longueur {}", len(s.radius), len(s.length)))
-                        .small()
-                        .color(pal.text_weak),
+                    RichText::new(lang::trf!(
+                        "Rayon {} · longueur {}",
+                        "Radius {} · length {}",
+                        len(s.radius),
+                        len(s.length)
+                    ))
+                    .small()
+                    .color(pal.text_weak),
                 );
                 ui.add_space(4.0);
                 lay = ui
-                    .add(egui::Button::new(bold("Poser l'aiguillage").color(egui::Color32::WHITE)).fill(pal.accent))
+                    .add(
+                        egui::Button::new(
+                            bold(lang::tr!("Poser l'aiguillage", "Lay the turnout")).color(egui::Color32::WHITE),
+                        )
+                        .fill(pal.accent),
+                    )
                     .clicked();
             });
         if lay {
@@ -300,14 +336,14 @@ impl RailApp {
         let r = flex::min_radius(&def.segments);
         let tight = r.is_some_and(|r| r < flex::min_comfortable_radius(catalog::gauge_mm(&def.scale)));
         let mut text = match r {
-            Some(r) if r < 20_000.0 => format!("Rayon mini {}", len(r)),
-            _ => "Droite".into(),
+            Some(r) if r < 20_000.0 => lang::trf!("Rayon mini {}", "Smallest radius {}", len(r)),
+            _ => lang::tr!("Droite", "Straight").into(),
         };
-        text += &format!(" · longueur {}", len(def.length()));
+        text += &lang::trf!(" · longueur {}", " · length {}", len(def.length()));
         if b.refused {
-            text = "Impossible de poser la voie ainsi".into();
+            text = lang::tr!("Impossible de poser la voie ainsi", "The track cannot be laid like this").into();
         } else if tight {
-            text += " — trop serré";
+            text += lang::tr!(" — trop serré", " — too tight");
         }
         let segs = self.layout.world_segments(p);
         let mid = segs[segs.len() / 2].start_point();
@@ -325,12 +361,12 @@ impl RailApp {
     pub(super) fn scale_window(&mut self, ctx: &egui::Context) {
         let Some(form) = &mut self.shape.scale else { return };
         let from = self.layout.main_scale().unwrap_or_default();
-        let name = |s: &str| SCALES.iter().find(|x| x.0 == s).map_or(s, |x| x.1).to_owned();
+        let name = |s: &str| scales().iter().find(|x| x.0 == s).map_or(s, |x| x.1).to_owned();
         let pal = self.pal;
         let k = if form.resize { Layout::scale_factor(&from, &form.to) } else { 1.0 };
         let size = self.layout.bounds().size();
         let (mut open, mut go) = (true, false);
-        egui::Window::new("Changer d'échelle")
+        egui::Window::new(lang::tr!("Changer d'échelle", "Change scale"))
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .open(&mut open)
@@ -339,30 +375,30 @@ impl RailApp {
             .show(ctx, |ui| {
                 ui.set_width(400.0);
                 egui::Grid::new("rescale").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                    ui.label("Échelle actuelle");
+                    ui.label(lang::tr!("Échelle actuelle", "Current scale"));
                     ui.label(bold(name(&from)));
                     ui.end_row();
-                    ui.label("Nouvelle échelle");
+                    ui.label(lang::tr!("Nouvelle échelle", "New scale"));
                     egui::ComboBox::from_id_salt("rescale_to").selected_text(name(&form.to)).show_named(
                         ui,
-                        "Nouvelle échelle",
+                        lang::tr!("Nouvelle échelle", "New scale"),
                         |ui| {
-                            for (s, label) in SCALES.iter().filter(|s| s.0 != from) {
+                            for (s, label) in scales().iter().filter(|s| s.0 != from) {
                                 ui.selectable_value(&mut form.to, (*s).to_owned(), *label);
                             }
                         },
                     );
                     ui.end_row();
-                    ui.label("Dimensions");
+                    ui.label(lang::tr!("Dimensions", "Sizes"));
                     ui.vertical(|ui| {
-                        ui.checkbox(&mut form.resize, "Agrandir ou réduire le tracé en proportion");
-                        ui.add_enabled(form.resize, egui::Checkbox::new(&mut form.table, "La table aussi"));
+                        ui.checkbox(&mut form.resize, lang::tr!("Agrandir ou réduire le tracé en proportion", "Enlarge or reduce the plan in proportion"));
+                        ui.add_enabled(form.resize, egui::Checkbox::new(&mut form.table, lang::tr!("La table aussi", "The table too")));
                     });
                     ui.end_row();
                 });
                 ui.add_space(6.0);
-                ui.label(format!(
-                    "Tracé : {} → {}  ({} %)",
+                ui.label(lang::trf!(
+                    "Tracé : {} → {}  ({} %)", "Plan: {} → {}  ({}%)",
                     model::units::size(size.x, size.y),
                     model::units::size(size.x * k, size.y * k),
                     (k * 100.0).round()
@@ -370,15 +406,16 @@ impl RailApp {
                 ui.add_space(4.0);
                 ui.label(
                 RichText::new(
-                    "Les pièces du commerce n'existent pas à une autre taille : elles deviennent de la voie flexible \
-                     et des aiguillages faits main. Les trains sont retirés.",
+                    lang::tr!("Les pièces du commerce n'existent pas à une autre taille : elles deviennent de la voie flexible \
+                     et des aiguillages faits main. Les trains sont retirés.", "Pieces from the shops do not exist at another size: they become flexible track and hand-laid \
+turnouts. Trains are taken away."),
                 )
                 .small()
                 .color(pal.text_weak),
             );
                 ui.add_space(6.0);
                 go = ui
-                    .add(egui::Button::new(bold("Changer d'échelle").color(egui::Color32::WHITE)).fill(pal.accent))
+                    .add(egui::Button::new(bold(lang::tr!("Changer d'échelle", "Change scale")).color(egui::Color32::WHITE)).fill(pal.accent))
                     .clicked();
             });
         if go {
@@ -390,7 +427,7 @@ impl RailApp {
             self.selection.clear();
             self.active_end = None;
             self.fit_pending = true;
-            self.notify(format!("Réseau passé en {}", name(&form.to)), ToastKind::Success);
+            self.notify(lang::trf!("Réseau passé en {}", "Layout changed to {}", name(&form.to)), ToastKind::Success);
         } else if !open {
             self.shape.scale = None;
         }

@@ -221,7 +221,8 @@ fn write_control(o: &mut String, layout: &Layout, analysis: &crate::Analysis, in
     }
     for m in &c.motors {
         let Some(t) = index.get(&m.part) else { continue };
-        let name = if m.name.is_empty() { format!("Aiguillage {}", m.address) } else { m.name.clone() };
+        let name =
+            if m.name.is_empty() { lang::trf!("Aiguillage {}", "Turnout {}", m.address) } else { m.name.clone() };
         let _ = writeln!(o, "SWITCHMOTOR {} {t} {} \"{}\" \"\" \"\"", new_index(), quoted(&name), m.address);
     }
     if !c.sensors.is_empty() {

@@ -7,7 +7,7 @@
 //! The PDF is written by hand (lines and Helvetica text are all we need), so the
 //! output is small, deterministic and has no dependency.
 
-use crate::library::describe_fr;
+use crate::library::describe;
 use geom::{Bounds, Segment, Vec2};
 use model::{Analysis, Layout};
 use std::fmt::Write;
@@ -465,9 +465,10 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
         3.2,
         0.0,
         false,
-        &format!(
+        &lang::trf!(
             "Table {} · {} pièces · {:.2} m de voie · {total} feuilles {} {} à l'échelle 1:1",
-            layout.table.describe_fr(),
+            "Table {} · {} pieces · {:.2} m of track · {total} {} {} sheets at 1:1",
+            layout.table.describe(),
             analysis.item_count(),
             analysis.track_length / 1000.0,
             paper.name,
@@ -505,13 +506,16 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
     let lx = plan_box.0 + plan_box.2 + 8.0;
     let mut ly = land.1 - MARGIN - 22.0;
     ov.fill_gray(0.0);
-    ov.text(lx, ly, 4.0, 0.0, true, "Liste des pièces");
+    ov.text(lx, ly, 4.0, 0.0, true, lang::tr!("Liste des pièces", "Parts list"));
     ly -= 7.0;
     for b in &analysis.bom {
         let (q, what) = if b.is_flex() {
-            (format!("{:.2} m", b.length / 1000.0), format!("Voie flexible ({} tronçons)", b.count))
+            (
+                format!("{:.2} m", b.length / 1000.0),
+                lang::trf!("Voie flexible ({} tronçons)", "Flexible track ({} stretches)", b.count),
+            )
         } else {
-            (format!("{}×", b.count), format!("{}  {}", b.article, describe_fr(&b.description)))
+            (format!("{}×", b.count), format!("{}  {}", b.article, describe(&b.description)))
         };
         ov.text(lx, ly, 3.0, 0.0, true, &q);
         ov.text(lx + 14.0, ly, 3.0, 0.0, false, &what);
@@ -523,7 +527,7 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
     let cuts = layout.table.cut_list();
     if !cuts.is_empty() && ly > MARGIN + 10.0 {
         ly -= 3.0;
-        ov.text(lx, ly, 4.0, 0.0, true, "Bois à couper");
+        ov.text(lx, ly, 4.0, 0.0, true, lang::tr!("Bois à couper", "Wood to cut"));
         ly -= 7.0;
         for c in &cuts {
             ov.text(lx, ly, 3.0, 0.0, false, &crate::library::cut_text(c));
@@ -535,11 +539,11 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
     }
     ly -= 4.0;
     for line in [
-        "Imprimer à 100 % (taille réelle, sans ajustement).",
-        "Vérifier la barre de 10 cm sur chaque feuille.",
-        "Les feuilles se chevauchent de 1 cm : superposer",
-        "les croix d'alignement, puis scotcher.",
-        "Un trait en travers de la voie marque chaque raccord.",
+        lang::tr!("Imprimer à 100 % (taille réelle, sans ajustement).", "Print at 100% (real size, not fitted)."),
+        lang::tr!("Vérifier la barre de 10 cm sur chaque feuille.", "Check the 10 cm bar on every sheet."),
+        lang::tr!("Les feuilles se chevauchent de 1 cm : superposer", "Sheets overlap by 1 cm: lay the alignment"),
+        lang::tr!("les croix d'alignement, puis scotcher.", "crosses over each other, then tape."),
+        lang::tr!("Un trait en travers de la voie marque chaque raccord.", "A line across the track marks each joint."),
     ] {
         if ly < MARGIN {
             break;
@@ -582,7 +586,7 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
             // header: sheet name and neighbours
             p.fill_gray(0.0);
             let name = sheet_name(c, r);
-            p.text(MARGIN, page_h - 6.0, 4.0, 0.0, true, &format!("Feuille {name}"));
+            p.text(MARGIN, page_h - 6.0, 4.0, 0.0, true, &lang::trf!("Feuille {name}", "Sheet {name}"));
             p.text(
                 page_w - MARGIN,
                 page_h - 6.0,
@@ -597,11 +601,15 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
                 (ok && grid.used.contains(&(nc as usize, nr as usize)))
                     .then(|| format!("{word} : {}", sheet_name(nc as usize, nr as usize)))
             };
-            let around: Vec<String> =
-                [near(-1, 0, "gauche"), near(1, 0, "droite"), near(0, -1, "haut"), near(0, 1, "bas")]
-                    .into_iter()
-                    .flatten()
-                    .collect();
+            let around: Vec<String> = [
+                near(-1, 0, lang::tr!("gauche", "left")),
+                near(1, 0, lang::tr!("droite", "right")),
+                near(0, -1, lang::tr!("haut", "top")),
+                near(0, 1, lang::tr!("bas", "bottom")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             p.text(MARGIN, 4.5, 2.6, 0.0, false, &around.join("    "));
             // 10 cm scale bar
             let bx = page_w - MARGIN - 100.0;
@@ -611,7 +619,7 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
                 let h = if k % 5 == 0 { 2.0 } else { 1.0 };
                 p.line(Vec2::new(bx + k as f64 * 10.0, 5.0), Vec2::new(bx + k as f64 * 10.0, 5.0 + h));
             }
-            p.text(bx + 50.0, 1.8, 2.4, 0.5, false, "10 cm — vérifier l'échelle");
+            p.text(bx + 50.0, 1.8, 2.4, 0.5, false, lang::tr!("10 cm — vérifier l'échelle", "10 cm — check the scale"));
             pages.push(p);
         }
     }

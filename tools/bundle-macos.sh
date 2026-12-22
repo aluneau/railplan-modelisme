@@ -43,6 +43,10 @@ PLIST
 # signed without an Apple account: enough to run, not to skip the first-launch warning
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
+# Finder remembers the icon of the application that was here before: have it look again
+touch "$APP"
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+[ -x "$LSREGISTER" ] && "$LSREGISTER" -f "$APP" || true
 echo "built $APP"
 if [ -n "$ZIP" ]; then
   # ditto keeps the signature and the permissions

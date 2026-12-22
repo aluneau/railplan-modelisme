@@ -51,6 +51,21 @@ pub type PartId = u64;
 /// System name of flex track pieces; they are grouped as one line in the parts list.
 pub const FLEX_SYSTEM: &str = "Voie flexible";
 
+/// The name of a range of pieces as shown. Ours are kept in French in the files, whatever the language.
+pub fn system_name(system: &str) -> &str {
+    if !lang::en() {
+        return system;
+    }
+    match system {
+        FLEX_SYSTEM => "Flexible track",
+        handlaid::HANDLAID_SYSTEM => "Hand-laid track",
+        catalog::TURNTABLE_SYSTEM => "Turntable",
+        catalog::TRAVERSER_SYSTEM => "Traverser",
+        catalog::custom::TITLE => "My pieces",
+        _ => system,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlacedPart {
     pub id: PartId,
@@ -85,11 +100,11 @@ impl Structure {
     pub fn is_ground(&self) -> bool {
         *self == Structure::Ground
     }
-    pub fn label_fr(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Structure::Ground => "Au sol",
-            Structure::Tunnel => "En tunnel",
-            Structure::Bridge => "Sur un pont",
+            Structure::Ground => lang::tr!("Au sol", "On the ground"),
+            Structure::Tunnel => lang::tr!("En tunnel", "In a tunnel"),
+            Structure::Bridge => lang::tr!("Sur un pont", "On a bridge"),
         }
     }
 }
@@ -148,7 +163,7 @@ impl Default for Layout {
     fn default() -> Self {
         Layout {
             format: FORMAT_VERSION,
-            name: "Nouveau réseau".into(),
+            name: lang::tr!("Nouveau réseau", "New layout").into(),
             table: Table::default(),
             parts: Vec::new(),
             defs: BTreeMap::new(),
@@ -179,8 +194,15 @@ impl std::fmt::Display for FileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             FileError::Io(e) => write!(f, "{e}"),
-            FileError::Format(e) => write!(f, "fichier invalide : {e}"),
-            FileError::TooNew(v) => write!(f, "fichier créé par une version plus récente (format {v})"),
+            FileError::Format(e) => write!(f, "{}", lang::trf!("fichier invalide : {e}", "not a valid file: {e}")),
+            FileError::TooNew(v) => write!(
+                f,
+                "{}",
+                lang::trf!(
+                    "fichier créé par une version plus récente (format {v})",
+                    "file made by a newer version (format {v})"
+                )
+            ),
         }
     }
 }

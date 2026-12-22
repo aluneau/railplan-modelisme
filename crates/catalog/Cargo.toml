@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+lang.workspace = true
 geom.workspace = true
 serde.workspace = true
 encoding_rs.workspace = true

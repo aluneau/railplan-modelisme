@@ -23,17 +23,25 @@ impl Template {
 
     pub fn title_fr(self) -> &'static str {
         match self {
-            Template::Oval => "Ovale simple",
-            Template::OvalWithSiding => "Ovale + voie de garage",
-            Template::OvalWithPassingLoop => "Ovale + voie d'évitement",
+            Template::Oval => lang::tr!("Ovale simple", "Simple oval"),
+            Template::OvalWithSiding => lang::tr!("Ovale + voie de garage", "Oval + siding"),
+            Template::OvalWithPassingLoop => lang::tr!("Ovale + voie d'évitement", "Oval + passing loop"),
         }
     }
 
     pub fn description_fr(self) -> &'static str {
         match self {
-            Template::Oval => "Le classique : rayon R1, environ 150 × 76 cm.",
-            Template::OvalWithSiding => "Un aiguillage et une voie en impasse pour garer un train.",
-            Template::OvalWithPassingLoop => "Deux aiguillages : deux trains peuvent se croiser.",
+            Template::Oval => {
+                lang::tr!("Le classique : rayon R1, environ 150 × 76 cm.", "The classic: radius R1, about 150 × 76 cm.")
+            }
+            Template::OvalWithSiding => lang::tr!(
+                "Un aiguillage et une voie en impasse pour garer un train.",
+                "One turnout and a dead-end track to park a train."
+            ),
+            Template::OvalWithPassingLoop => lang::tr!(
+                "Deux aiguillages : deux trains peuvent se croiser.",
+                "Two turnouts: two trains can pass each other."
+            ),
         }
     }
 }
@@ -63,7 +71,11 @@ pub fn build(
     template: Template,
     part: impl Fn(&str) -> Option<Arc<PartDef>>,
 ) -> Result<(), String> {
-    let get = |k: &str| part(k).ok_or_else(|| format!("pièce …{k} introuvable dans le catalogue"));
+    let get = |k: &str| {
+        part(k).ok_or_else(|| {
+            lang::trf!("pièce …{k} introuvable dans le catalogue", "piece …{k} not found in the catalogue")
+        })
+    };
     let straight = get("188")?;
     let curve = get("130")?;
     layout.clear();

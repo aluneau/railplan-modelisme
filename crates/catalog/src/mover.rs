@@ -209,12 +209,16 @@ impl Mover {
 
     /// French description, e.g. "Plaque tournante Ø 31,4 cm, 6 voies".
     pub fn description(&self) -> String {
-        let cm = |mm: f64| format!("{:.1}", mm / 10.0).replace('.', ",").replace(",0", "");
+        let cm = |mm: f64| format!("{:.1}", mm / 10.0).replace(".0", "").replace('.', lang::point());
         let n = self.exits().len();
-        let voies = |n: usize| format!("{n} voie{}", if n > 1 { "s" } else { "" });
+        let voies = |n: usize| lang::trf!("{n} voie{}", "{n} track{}", if n > 1 { "s" } else { "" });
         match self {
-            Mover::Turntable { diameter, .. } => format!("{TURNTABLE_SYSTEM} Ø {} cm, {}", cm(*diameter), voies(n)),
-            Mover::Traverser { length, .. } => format!("{TRAVERSER_SYSTEM} {} cm, {}", cm(*length), voies(n)),
+            Mover::Turntable { diameter, .. } => {
+                lang::trf!("Plaque tournante Ø {} cm, {}", "Turntable Ø {} cm, {}", cm(*diameter), voies(n))
+            }
+            Mover::Traverser { length, .. } => {
+                lang::trf!("Pont transbordeur {} cm, {}", "Traverser {} cm, {}", cm(*length), voies(n))
+            }
         }
     }
 
@@ -223,8 +227,9 @@ impl Mover {
         let m = self.clone().normalized();
         let positions = m.positions();
         let segments: Vec<Segment> = positions.iter().map(|p| p.track).collect();
-        let routes =
-            (0..positions.len()).map(|i| Route { name: format!("Position {}", i + 1), segments: vec![i] }).collect();
+        let routes = (0..positions.len())
+            .map(|i| Route { name: lang::trf!("Position {}", "Position {}", i + 1), segments: vec![i] })
+            .collect();
         // the id names the exact shape, so two different tables never share a definition
         let key = match &m {
             Mover::Turntable { diameter, exits } => {

@@ -1,7 +1,7 @@
 //! SVG export of a layout at real size (1 SVG unit = 1 mm), so printing at
 //! 100 % gives a 1:1 template, with every piece labelled and the parts list.
 
-use crate::library::describe_fr;
+use crate::library::describe;
 use geom::{Segment, Vec2};
 use model::decor::{EDGE_WIDTH, Shape, Typeface, dimension_text};
 use model::{Analysis, Layout};
@@ -71,7 +71,7 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         s,
         r##"<text x="{margin}" y="{:.1}" font-size="9" fill="#555">Table {} — échelle 1:1 (imprimer à 100 %)</text>"##,
         margin - 8.0,
-        layout.table.describe_fr()
+        layout.table.describe()
     );
 
     // buildings and zones under the track, names, texts and dimensions over it
@@ -225,9 +225,14 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
     y += 18.0;
     for b in &analysis.bom {
         let text = if b.is_flex() {
-            format!("{:.2} m  voie flexible ({} tronçons)", b.length / 1000.0, b.count)
+            lang::trf!(
+                "{:.2} m  voie flexible ({} tronçons)",
+                "{:.2} m  flexible track ({} stretches)",
+                b.length / 1000.0,
+                b.count
+            )
         } else {
-            format!("{}×  {}  {} ({})", b.count, b.article, describe_fr(&b.description), b.system)
+            format!("{}×  {}  {} ({})", b.count, b.article, describe(&b.description), model::system_name(&b.system))
         };
         let _ = writeln!(s, r##"<text x="{margin}" y="{y:.1}" font-size="9" fill="#1f2328">{}</text>"##, esc(&text));
         y += 14.0;

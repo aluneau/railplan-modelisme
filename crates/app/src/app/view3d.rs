@@ -942,7 +942,13 @@ impl RailApp {
         if let Some(e) = failed {
             self.view3d.on = false;
             self.fit_pending = true;
-            self.notify(format!("La vue 3D n'est pas possible sur cet ordinateur : {e}"), super::ToastKind::Error);
+            self.notify(
+                lang::trf!(
+                    "La vue 3D n'est pas possible sur cet ordinateur : {e}",
+                    "The 3D view does not work on this computer: {e}"
+                ),
+                super::ToastKind::Error,
+            );
         }
         // over the picture
         let front = ui.painter_at(rect);
@@ -1116,20 +1122,38 @@ impl RailApp {
 
     pub(super) fn status_3d(&self) -> &'static str {
         match (self.view3d.view, self.mode) {
-            (View::Cab, _) => "Dans la cabine : glissez pour regarder autour · M : revenir au plan",
+            (View::Cab, _) => lang::tr!(
+                "Dans la cabine : glissez pour regarder autour · M : revenir au plan",
+                "In the cab: drag to look around · M: back to the plan"
+            ),
             (View::Follow, _) => {
-                "La caméra suit le train : glissez pour tourner autour · molette : approcher · M : plan"
+                lang::tr!(
+                    "La caméra suit le train : glissez pour tourner autour · molette : approcher · M : plan",
+                    "The camera follows the train: drag to turn around it · wheel: closer · M: plan"
+                )
             }
             (_, Mode::Operate) => {
-                "Glissez : tourner · ⇧ + glisser : déplacer · molette : approcher · clic : aiguillage, signal, train · M : plan"
+                lang::tr!(
+                    "Glissez : tourner · ⇧ + glisser : déplacer · molette : approcher · clic : aiguillage, signal, train · M : plan",
+                    "Drag: turn · ⇧ + drag: slide · wheel: closer · click: turnout, signal, train · M: plan"
+                )
             }
             (_, Mode::Relief) => {
-                "Glissez : tourner autour · molette : approcher · M : revenir au plan pour régler les hauteurs"
+                lang::tr!(
+                    "Glissez : tourner autour · molette : approcher · M : revenir au plan pour régler les hauteurs",
+                    "Drag: turn around · wheel: closer · M: back to the plan to set heights"
+                )
             }
             (_, Mode::Decor) => {
-                "Glissez : tourner autour · molette : approcher · M : revenir au plan pour modifier le décor"
+                lang::tr!(
+                    "Glissez : tourner autour · molette : approcher · M : revenir au plan pour modifier le décor",
+                    "Drag: turn around · wheel: closer · M: back to the plan to change the scenery"
+                )
             }
-            _ => "Glissez : tourner autour · ⇧ + glisser : déplacer · molette : approcher · F : tout voir · M : plan",
+            _ => lang::tr!(
+                "Glissez : tourner autour · ⇧ + glisser : déplacer · molette : approcher · F : tout voir · M : plan",
+                "Drag: turn around · ⇧ + drag: slide · wheel: closer · F: see everything · M: plan"
+            ),
         }
     }
 
@@ -1153,11 +1177,26 @@ impl RailApp {
                     .inner_margin(4)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Caméra").small().color(pal.text_weak));
+                            ui.label(RichText::new(lang::tr!("Caméra", "Camera")).small().color(pal.text_weak));
                             for (v, label, tip) in [
-                                (View::Free, "Libre", "Tourner autour du réseau"),
-                                (View::Follow, "Suivre le train", "La caméra accompagne le train choisi"),
-                                (View::Cab, "En cabine", "Conduire depuis la locomotive"),
+                                (
+                                    View::Free,
+                                    lang::tr!("Libre", "Free"),
+                                    lang::tr!("Tourner autour du réseau", "Turn around the layout"),
+                                ),
+                                (
+                                    View::Follow,
+                                    lang::tr!("Suivre le train", "Follow the train"),
+                                    lang::tr!(
+                                        "La caméra accompagne le train choisi",
+                                        "The camera goes along with the chosen train"
+                                    ),
+                                ),
+                                (
+                                    View::Cab,
+                                    lang::tr!("En cabine", "In the cab"),
+                                    lang::tr!("Conduire depuis la locomotive", "Drive from the locomotive"),
+                                ),
                             ] {
                                 let b = egui::Button::selectable(self.view3d.view == v, label);
                                 if ui.add(b).on_hover_text(tip).clicked() {

@@ -1,6 +1,6 @@
 //! The tools: their JSON Schemas, and their implementation on the current layout.
 
-use crate::library::{DEFAULT_CATALOG, Library, describe_fr, kind_name, turn_angle_deg};
+use crate::library::{DEFAULT_CATALOG, Library, describe, kind_name, turn_angle_deg};
 use crate::{launch, shop};
 use catalog::{PartDef, PartKind};
 use geom::{Bounds, Pose, Vec2};
@@ -404,7 +404,7 @@ fn part_json(p: &PartDef) -> Value {
     let mut v = json!({
         "article": p.article,
         "description": p.description,
-        "description_fr": describe_fr(&p.description),
+        "description_fr": describe(&p.description),
         "kind": kind_name(p.kind),
         "length_mm": r1(p.length()),
         "ends": p.ends.len(),
@@ -420,7 +420,7 @@ fn part_json(p: &PartDef) -> Value {
 }
 
 fn part_line(p: &PartDef) -> String {
-    let mut s = format!("{}  {}  [{}", p.article, describe_fr(&p.description), kind_name(p.kind));
+    let mut s = format!("{}  {}  [{}", p.article, describe(&p.description), kind_name(p.kind));
     let _ = write!(s, ", {} mm", r1(p.length()));
     if let Some(r) = p.min_radius() {
         let _ = write!(s, ", R {} mm", r1(r));
@@ -733,7 +733,7 @@ impl Server {
             .iter()
             .filter(|p| kind.is_none_or(|k| p.kind == k))
             .filter(|p| {
-                let hay = format!("{} {}", p.search_text(), describe_fr(&p.description).to_lowercase());
+                let hay = format!("{} {}", p.search_text(), describe(&p.description).to_lowercase());
                 words.iter().all(|w| hay.contains(w.as_str()))
             })
             .collect();
@@ -850,7 +850,7 @@ impl Server {
             return Err(format!(
                 "part #{part} ({} {}) has ends 0 to {}",
                 def.article,
-                describe_fr(&def.description),
+                describe(&def.description),
                 def.ends.len().saturating_sub(1)
             ));
         };
@@ -900,7 +900,7 @@ impl Server {
         let mut text = format!(
             "#{id} {} {} at ({}, {}) {}°; ends:",
             def.article,
-            describe_fr(&def.description),
+            describe(&def.description),
             r1(p.transform.pos.x),
             r1(p.transform.pos.y),
             deg(p.transform.heading)
@@ -918,7 +918,7 @@ impl Server {
         let mut data = json!({
             "id": id,
             "article": def.article,
-            "description": describe_fr(&def.description),
+            "description": describe(&def.description),
             "system": def.system,
             "kind": kind_name(def.kind),
             "ends": ends,
@@ -1016,7 +1016,7 @@ impl Server {
             let p = self.layout.part(*id).expect("just placed");
             let def = self.layout.def_of(p);
             let _ = write!(text, " #{id} {}", def.article);
-            list.push(json!({"id": id, "article": def.article, "description": describe_fr(&def.description)}));
+            list.push(json!({"id": id, "article": def.article, "description": describe(&def.description)}));
         }
         let (last, exit) = *placed.last().expect("at least one token");
         let end_state = match exit {
@@ -1360,7 +1360,7 @@ impl Server {
         let mut text = String::new();
         let mut lines = Vec::new();
         for b in &an.bom {
-            let desc = describe_fr(&b.description);
+            let desc = describe(&b.description);
             if b.is_flex() {
                 let m = (b.length / 1000.0 * 100.0).round() / 100.0;
                 let _ = writeln!(text, "{m} m\t{desc} ({} tronçons)", b.count);

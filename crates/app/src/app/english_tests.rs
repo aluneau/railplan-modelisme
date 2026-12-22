@@ -1,0 +1,98 @@
+//! The interface in English: no French left on any screen.
+
+use super::*;
+use egui_kittest::Harness;
+
+/// Every text painted in the last frame.
+fn texts(h: &Harness<'_, RailApp>) -> Vec<String> {
+    fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    h.output().shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+    out
+}
+
+fn french(t: &str) -> bool {
+    const WORDS: &str = " le la les un une des du au aux et ou pour sur avec dans sans par est sont vers cette ce ces \
+                         voie voies pièce pièces droite droites courbe courbes aiguillage heurtoir gauche libre aucun \
+                         aucune hauteur longueur largeur rayon pente cliquez glissez choisir retirer poser ajouter \
+                         enregistrer ouvrir fermer nouveau tout toute toutes voiture voitures affichage réseau \
+                         croisement couper gare bois planche ";
+    const NAMES: [&str; 4] = ["Märklin", "Café", "Français", "Langue"];
+    let mut t = t.to_owned();
+    NAMES.iter().for_each(|n| t = t.replace(n, ""));
+    t.chars().any(|c| "éèêàâçîïôùûœÉÈÊÀÇ«».,".contains(c) && c.is_alphabetic() || "«»".contains(c))
+        || t.contains(" :")
+        || t.to_lowercase()
+            .split(|c: char| !c.is_alphabetic())
+            .any(|w| !w.is_empty() && WORDS.contains(&format!(" {w} ")))
+}
+
+#[test]
+fn no_french_is_left_in_english() {
+    lang::set(lang::Lang::En);
+    let mut bad = std::collections::BTreeMap::new();
+    let screens = [
+        "",
+        "help",
+        "showcase",
+        "showcase,clearance,select",
+        "showcase,heights",
+        "showcase,drawing",
+        "showcase,operate",
+        "showcase,operate,dcc",
+        "showcase,operate,analog",
+        "showcase,operate,dcc,sheet",
+        "showcase,operate,dcc,sheet-turnout",
+        "showcase,operate,analog,sheet-turnout",
+        "showcase,operate,dcc,sheet-signal",
+        "showcase,operate,analog,sheet-signal",
+        "showcase,order",
+        "designer",
+        "bend",
+        "handlaid",
+        "oval,shaping",
+        "stock,stockwin",
+        "loop,control",
+        "turntable",
+        "turntable-form",
+        "traverser-form",
+        "oval,decor",
+        "prefs",
+        "print",
+        "rescale",
+        "notes",
+        "tables",
+    ];
+    for spec in screens {
+        // tall, so that whole panels are painted
+        let mut h = Harness::builder().with_size(UVec2::new(1500.0, 2600.0)).build_eframe(|cc| RailApp::new(cc));
+        h.state_mut().demo(spec);
+        h.run_steps(4);
+        for t in texts(&h).into_iter().filter(|t| french(t)) {
+            bad.entry(t).or_insert(spec);
+        }
+    }
+    let list: Vec<String> = bad.iter().map(|(t, s)| format!("[{s}] {t}")).collect();
+    assert!(list.is_empty(), "{} French texts:\n{}", list.len(), list.join("\n"));
+}
+
+#[test]
+fn changing_the_language_renames_what_is_still_untouched() {
+    let mut h = Harness::builder().with_size(UVec2::new(1400.0, 900.0)).build_eframe(|cc| RailApp::new(cc));
+    assert_eq!(h.state().layout.name, "Nouveau réseau");
+    h.state_mut().set_lang(lang::Lang::En);
+    h.run_steps(3);
+    assert_eq!(h.state().layout.name, "New layout");
+    assert!(texts(&h).iter().any(|t| t.contains("Start your layout")));
+    h.state_mut().layout.name = "Saint-Rail".into();
+    h.state_mut().set_lang(lang::Lang::Fr);
+    h.run_steps(3);
+    assert_eq!(h.state().layout.name, "Saint-Rail");
+    assert!(texts(&h).iter().any(|t| t.contains("Commencez votre réseau")));
+}

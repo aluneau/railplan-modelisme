@@ -85,20 +85,28 @@ impl RailApp {
         let shapes = [
             line(vec![v(-150.0, 330.0), v(150.0, 300.0), v(560.0, 330.0), v(1080.0, 300.0)], 60.0, [0x8A, 0x8D, 0x91]),
             rect(560.0, 128.0, 420.0, 38.0, 0.0, Preset::Platform, ""),
-            rect(560.0, 205.0, 300.0, 86.0, 0.0, Preset::Building, "Gare de Saint-Rail"),
+            rect(
+                560.0,
+                205.0,
+                300.0,
+                86.0,
+                0.0,
+                Preset::Building,
+                lang::tr!("Gare de Saint-Rail", "Saint-Rail station"),
+            ),
             rect(20.0, 440.0, 120.0, 90.0, 0.12, Preset::Building, ""),
-            rect(190.0, 470.0, 100.0, 110.0, 0.05, Preset::Building, "Mairie"),
+            rect(190.0, 470.0, 100.0, 110.0, 0.05, Preset::Building, lang::tr!("Mairie", "Town hall")),
             rect(20.0, 580.0, 110.0, 80.0, -0.15, Preset::Building, ""),
-            rect(350.0, 440.0, 130.0, 80.0, 0.0, Preset::Building, "Café"),
+            rect(350.0, 440.0, 130.0, 80.0, 0.0, Preset::Building, lang::tr!("Café", "Café")),
             rect(350.0, 590.0, 100.0, 80.0, 0.1, Preset::Building, ""),
             Shape::Polygon {
                 pts: [(620, 450), (760, 410), (930, 440), (980, 540), (880, 640), (700, 620), (610, 540)]
                     .map(|(x, y)| v(f64::from(x), f64::from(y)))
                     .to_vec(),
                 preset: Preset::Water,
-                label: "Étang".into(),
+                label: lang::tr!("Étang", "Pond").into(),
             },
-            rect(850.0, 215.0, 150.0, 70.0, 0.0, Preset::Grass, "Parc"),
+            rect(850.0, 215.0, 150.0, 70.0, 0.0, Preset::Grass, lang::tr!("Parc", "Park")),
         ];
         for s in shapes {
             l.add_decor(s, 0);
@@ -107,7 +115,9 @@ impl RailApp {
             l.toggle_signal(ids[k], 1);
         }
         let (a, b) = (l.control.add_block(), l.control.add_block());
-        for (block, name, ids) in [(a, "Gare", &inner[..5]), (b, "Viaduc", &outer[11..16])] {
+        for (block, name, ids) in
+            [(a, lang::tr!("Gare", "Station"), &inner[..5]), (b, lang::tr!("Viaduc", "Viaduct"), &outer[11..16])]
+        {
             ids.iter().for_each(|&id| {
                 l.control.toggle_block_part(block, id);
             });
@@ -157,7 +167,7 @@ impl RailApp {
         let (Some(left), Some(right), Some(bumper)) = (find("611"), find("612"), find("977")) else { return };
         let l = &mut self.layout;
         l.clear();
-        l.name = "Ligne de montagne".into();
+        l.name = lang::tr!("Ligne de montagne", "Mountain line").into();
         l.table = model::Table::rect(3200.0, 1600.0);
         let pose = |x: f64, y: f64, deg: f64| Pose::new(Vec2::new(x, y), deg.to_radians());
         // flexible track from one place to another, both in the direction of travel
@@ -238,7 +248,7 @@ impl RailApp {
         let house = Preset::Building;
         for s in [
             rect(1690.0, 358.0, 620.0, 34.0, 0.0, Preset::Platform, ""),
-            rect(1690.0, 430.0, 340.0, 86.0, 0.0, house, "Gare"),
+            rect(1690.0, 430.0, 340.0, 86.0, 0.0, house, lang::tr!("Gare", "Station")),
             zone(
                 &[
                     (2130., 720.),
@@ -287,7 +297,10 @@ impl RailApp {
             car(VehicleKind::Wagon, 120.0, [70, 80, 96]),
             car(VehicleKind::Wagon, 120.0, [122, 84, 58]),
         ];
-        let runs = [(express_at, express, "Express", 95.0), (goods_at, goods, "Marchandises", 55.0)];
+        let runs = [
+            (express_at, express, lang::tr!("Express", "Express"), 95.0),
+            (goods_at, goods, lang::tr!("Marchandises", "Goods"), 55.0),
+        ];
         for (id, consist, name, kmh) in runs {
             let at = self.layout.world_segments(self.layout.part(id).unwrap())[0].point_at(5.0);
             let Ok(train) = self.sim.place_consist(&net, at, consist) else { continue };
@@ -297,7 +310,7 @@ impl RailApp {
             }
             t.name = name.into();
             t.set_speed = t.mm_s(kmh);
-            if name == "Express" {
+            if name == lang::tr!("Express", "Express") {
                 t.color = coach;
                 self.selected_train = Some(train);
             }

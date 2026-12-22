@@ -130,7 +130,7 @@ pub fn kind_name(k: PartKind) -> &'static str {
 
 /// French label for the English part descriptions of the C-track files
 /// (same mapping as the GUI's parts list).
-pub fn describe_fr(desc: &str) -> String {
+pub fn describe(desc: &str) -> String {
     const WORDS: &[(&str, &str)] = &[
         ("Curved Left Turnout", "Aiguillage courbe gauche"),
         ("Curved Right Turnout", "Aiguillage courbe droit"),

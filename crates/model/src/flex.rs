@@ -199,16 +199,16 @@ pub fn flex_part(scale: &str, world: &[Segment], start: Pose, end: Pose) -> (Par
             h = (h ^ ((x * 100.0).round() as i64 as u64)).wrapping_mul(1099511628211);
         }
     }
-    let description = format!("Voie flexible {len:.0} mm");
+    let description = lang::trf!("Voie flexible {len:.0} mm", "Flexible track {len:.0} mm");
     let def = PartDef {
         id: format!("{FLEX_SYSTEM}/{len:.1}mm-{:08x}", h as u32),
         scale: scale.to_owned(),
         system: FLEX_SYSTEM.into(),
         description,
         article: String::new(),
-        category: "Voie flexible".into(),
+        category: lang::tr!("Voie flexible", "Flexible track").into(),
         kind: catalog::classify(2, &segments),
-        routes: vec![Route { name: "Normal".into(), segments: (0..segments.len()).collect() }],
+        routes: vec![Route { name: lang::tr!("Normal", "Normal").into(), segments: (0..segments.len()).collect() }],
         segments,
         ends,
         mover: None,

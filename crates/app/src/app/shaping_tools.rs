@@ -71,22 +71,39 @@ impl RailApp {
         let Some(p) = self.layout.part(id) else { return };
         let structure = p.structure;
         self.parallel_menu(ui, id);
-        if ui.button("Redresser").on_hover_text("Aligne la voie sur les bords de la table").clicked() {
+        if ui
+            .button(lang::tr!("Redresser", "Straighten"))
+            .on_hover_text(lang::tr!(
+                "Aligne la voie sur les bords de la table",
+                "Lines the track up with the edges of the table"
+            ))
+            .clicked()
+        {
             self.straighten_selection(id);
             ui.close();
         }
-        let tip = "Mettre parallèle à une autre voie, un trait du décor ou un bord de table";
-        if ui.button("Aligner sur…").on_hover_text(tip).clicked() {
+        let tip = lang::tr!(
+            "Mettre parallèle à une autre voie, un trait du décor ou un bord de table",
+            "Make it parallel to another track, a line of the scenery or a table edge"
+        );
+        if ui.button(lang::tr!("Aligner sur…", "Align with…")).on_hover_text(tip).clicked() {
             self.start_align();
             ui.close();
         }
-        if ui.button("Retourner (miroir)").on_hover_text("Échange gauche et droite, aiguillages compris").clicked() {
+        if ui
+            .button(lang::tr!("Retourner (miroir)", "Flip (mirror)"))
+            .on_hover_text(lang::tr!(
+                "Échange gauche et droite, aiguillages compris",
+                "Swaps left and right, turnouts included"
+            ))
+            .clicked()
+        {
             self.mirror_selection();
             ui.close();
         }
-        ui.menu_button("La voie passe…", |ui| {
+        ui.menu_button(lang::tr!("La voie passe…", "The track runs…"), |ui| {
             for s in [Structure::Ground, Structure::Tunnel, Structure::Bridge] {
-                if ui.selectable_label(structure == s, s.label_fr()).clicked() {
+                if ui.selectable_label(structure == s, s.label()).clicked() {
                     let ids = self.selection.clone();
                     self.edit(|l| l.set_structure(&ids, s));
                     ui.close();
@@ -102,10 +119,10 @@ impl RailApp {
         }
         let Some(structure) = self.layout.part(id).map(|p| p.structure) else { return };
         ui.add_space(4.0);
-        ui.label(RichText::new("La voie passe").small().color(self.pal.text_weak));
+        ui.label(RichText::new(lang::tr!("La voie passe", "The track runs")).small().color(self.pal.text_weak));
         ui.horizontal_wrapped(|ui| {
             for s in [Structure::Ground, Structure::Tunnel, Structure::Bridge] {
-                if ui.add(egui::Button::selectable(structure == s, s.label_fr())).clicked() && structure != s {
+                if ui.add(egui::Button::selectable(structure == s, s.label())).clicked() && structure != s {
                     let ids = self.selection.clone();
                     self.edit(|l| l.set_structure(&ids, s));
                 }
@@ -115,14 +132,31 @@ impl RailApp {
             if self.selection.len() == 1 {
                 self.parallel_menu(ui, id);
             }
-            if ui.button("Redresser").on_hover_text("Aligne la voie sur les bords de la table").clicked() {
+            if ui
+                .button(lang::tr!("Redresser", "Straighten"))
+                .on_hover_text(lang::tr!(
+                    "Aligne la voie sur les bords de la table",
+                    "Lines the track up with the edges of the table"
+                ))
+                .clicked()
+            {
                 self.straighten_selection(id);
             }
-            let tip = "Mettre parallèle à une autre voie, un trait du décor ou un bord de table";
-            if ui.button("Aligner sur…").on_hover_text(tip).clicked() {
+            let tip = lang::tr!(
+                "Mettre parallèle à une autre voie, un trait du décor ou un bord de table",
+                "Make it parallel to another track, a line of the scenery or a table edge"
+            );
+            if ui.button(lang::tr!("Aligner sur…", "Align with…")).on_hover_text(tip).clicked() {
                 self.start_align();
             }
-            if ui.button("Miroir").on_hover_text("Échange gauche et droite, aiguillages compris").clicked() {
+            if ui
+                .button(lang::tr!("Miroir", "Mirror"))
+                .on_hover_text(lang::tr!(
+                    "Échange gauche et droite, aiguillages compris",
+                    "Swaps left and right, turnouts included"
+                ))
+                .clicked()
+            {
                 self.mirror_selection();
             }
         });
@@ -132,17 +166,20 @@ impl RailApp {
         let Some(p) = self.layout.part(id) else { return };
         let gauge = catalog::gauge_mm(&self.layout.def_of(p).scale);
         if self.layout.def_of(p).ends.len() == 2 {
-            ui.menu_button("Voie parallèle", |ui| {
+            ui.menu_button(lang::tr!("Voie parallèle", "Parallel track"), |ui| {
                 let mut gap = self.parallel_gap.unwrap_or_else(|| shaping::track_spacing(gauge));
                 ui.horizontal(|ui| {
-                    ui.label("Entraxe");
+                    ui.label(lang::tr!("Entraxe", "Spacing"));
                     let field = crate::library::small_field(&mut gap, gauge..=500.0);
                     if ui.add(field).changed() {
                         self.parallel_gap = Some(gap);
                     }
                 });
                 // hovering shows where the track would go
-                for (label, d) in [("D'un côté", gap), ("De l'autre côté", -gap)] {
+                for (label, d) in [
+                    (lang::tr!("D'un côté", "On one side"), gap),
+                    (lang::tr!("De l'autre côté", "On the other side"), -gap),
+                ] {
                     let r = ui.button(label);
                     if r.hovered() {
                         self.parallel_preview = shaping::parallel(&self.layout, id, d).map(|x| x.0);
@@ -159,7 +196,13 @@ impl RailApp {
     pub(super) fn lay_parallel(&mut self, id: PartId, distance: f64) {
         // checked first, so that a refusal leaves no empty undo step
         if shaping::parallel(&self.layout, id, distance).is_none() {
-            self.notify("Courbe trop serrée pour une voie parallèle à l'intérieur", ToastKind::Error);
+            self.notify(
+                lang::tr!(
+                    "Courbe trop serrée pour une voie parallèle à l'intérieur",
+                    "Curve too tight for a parallel track inside it"
+                ),
+                ToastKind::Error,
+            );
             return;
         }
         let cat = self.catalog_parts();
@@ -185,7 +228,11 @@ impl RailApp {
         let failed = self.edit(|l| shaping::mirror(l, &ids, &cat));
         if failed > 0 {
             self.notify(
-                format!("{failed} pièce{0} sans équivalent symétrique, laissée{0} en place", super::plural(failed)),
+                lang::trf!(
+                    "{failed} pièce{0} sans équivalent symétrique, laissée{0} en place",
+                    "{failed} piece{0} without a mirrored equivalent, left in place",
+                    super::plural(failed)
+                ),
                 ToastKind::Info,
             );
         }
@@ -195,8 +242,12 @@ impl RailApp {
 
     pub(super) fn helix_button(&mut self, ui: &mut Ui) {
         let on = self.helix_form.is_some();
-        let b = egui::Button::selectable(on, "Hélicoïde").min_size(egui::Vec2::new(0.0, 26.0));
-        if ui.add(b).on_hover_text("Une rampe en spirale pour changer de niveau").clicked() {
+        let b = egui::Button::selectable(on, lang::tr!("Hélicoïde", "Helix")).min_size(egui::Vec2::new(0.0, 26.0));
+        if ui
+            .add(b)
+            .on_hover_text(lang::tr!("Une rampe en spirale pour changer de niveau", "A spiral ramp to change level"))
+            .clicked()
+        {
             self.helix_form = if on {
                 None
             } else {
@@ -221,22 +272,23 @@ impl RailApp {
                 ui.add(crate::library::len_field(v, min * 10.0..=max * 10.0));
                 ui.end_row();
             };
-            length(ui, "Rayon", &mut h.radius, 5.0, 300.0);
-            length(ui, "Montée par tour", &mut h.rise, 0.5, 50.0);
-            ui.label("Tours");
+            length(ui, lang::tr!("Rayon", "Radius"), &mut h.radius, 5.0, 300.0);
+            length(ui, lang::tr!("Montée par tour", "Climb per turn"), &mut h.rise, 0.5, 50.0);
+            ui.label(lang::tr!("Tours", "Turns"));
             ui.add(crate::library::num(&mut h.turns).range(0.25..=20.0).speed(0.05));
             ui.end_row();
-            ui.label("Sens");
+            ui.label(lang::tr!("Sens", "Direction"));
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut h.left, true, "à gauche");
-                ui.selectable_value(&mut h.left, false, "à droite");
+                ui.selectable_value(&mut h.left, true, lang::tr!("à gauche", "to the left"));
+                ui.selectable_value(&mut h.left, false, lang::tr!("à droite", "to the right"));
             });
             ui.end_row();
         });
         let steep = h.grade() > self.layout.relief.max_grade;
         ui.label(
-            RichText::new(format!(
+            RichText::new(lang::trf!(
                 "Pente {} % · monte de {} · {} m de voie",
+                "Grade {}% · climbs {} · {} m of track",
                 fr(h.grade(), 1),
                 model::units::len(h.total_rise()),
                 fr(h.length() / 1000.0, 2)
@@ -246,11 +298,19 @@ impl RailApp {
         );
         if steep {
             let max = fr(self.layout.relief.max_grade, 1);
-            ui.label(RichText::new(format!("Plus de {max} % : agrandissez le rayon.")).small().color(pal.warn));
+            ui.label(
+                RichText::new(lang::trf!(
+                    "Plus de {max} % : agrandissez le rayon.",
+                    "Over {max}%: make the radius larger."
+                ))
+                .small()
+                .color(pal.warn),
+            );
         }
         if h.turns > 1.0 && h.rise < need {
-            let text = format!(
+            let text = lang::trf!(
                 "Les trains ne passent pas sous le tour du dessus : il faut {} par tour.",
+                "Trains do not fit under the turn above: {} per turn is needed.",
                 model::units::len(need)
             );
             ui.label(RichText::new(text).small().color(pal.error));
@@ -258,11 +318,15 @@ impl RailApp {
         self.helix_form = Some(h);
         let from_end = self.active_end.is_some();
         ui.label(
-            RichText::new(if from_end { "Part de l'extrémité active." } else { "Se pose au milieu de la vue." })
-                .small()
-                .color(pal.text_weak),
+            RichText::new(if from_end {
+                lang::tr!("Part de l'extrémité active.", "Starts from the active end.")
+            } else {
+                lang::tr!("Se pose au milieu de la vue.", "Laid in the middle of the view.")
+            })
+            .small()
+            .color(pal.text_weak),
         );
-        if ui.button("Poser l'hélicoïde").clicked() {
+        if ui.button(lang::tr!("Poser l'hélicoïde", "Lay the helix")).clicked() {
             self.place_helix();
         }
         ui.add_space(4.0);
@@ -287,7 +351,13 @@ impl RailApp {
         let id = self.edit(|l| shaping::add_helix(l, &scale, &h, from, end));
         self.selection = vec![id];
         self.active_end = Some(EndRef { part: id, end: 1 });
-        self.notify("Hélicoïde posé : ses hauteurs sont dans le mode Altitudes", ToastKind::Success);
+        self.notify(
+            lang::tr!(
+                "Hélicoïde posé : ses hauteurs sont dans le mode Altitudes",
+                "Helix laid: its heights are in Heights mode"
+            ),
+            ToastKind::Success,
+        );
     }
 
     // ------------------------------------------------------------------ previews

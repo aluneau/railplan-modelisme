@@ -80,8 +80,22 @@ impl RailApp {
         let pal = self.pal;
         ui.horizontal_wrapped(|ui| {
             for (kind, label, tip) in [
-                (TableKind::Turntable, "↻ Plaque tournante", "Une fosse ronde et un pont qui tourne vers ses voies"),
-                (TableKind::Traverser, "Pont transbordeur", "Un pont qui glisse d'une voie parallèle à l'autre"),
+                (
+                    TableKind::Turntable,
+                    lang::tr!("↻ Plaque tournante", "↻ Turntable"),
+                    lang::tr!(
+                        "Une fosse ronde et un pont qui tourne vers ses voies",
+                        "A round pit and a bridge that turns to its tracks"
+                    ),
+                ),
+                (
+                    TableKind::Traverser,
+                    lang::tr!("Pont transbordeur", "Traverser"),
+                    lang::tr!(
+                        "Un pont qui glisse d'une voie parallèle à l'autre",
+                        "A bridge that slides from one parallel track to another"
+                    ),
+                ),
             ] {
                 let on = self.table_form.open == Some(kind);
                 if ui
@@ -108,7 +122,7 @@ impl RailApp {
             let f = &mut self.table_form;
             egui::Grid::new("table_form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| match kind {
                 TableKind::Turntable => {
-                    ui.label("Diamètre");
+                    ui.label(lang::tr!("Diamètre", "Diameter"));
                     ui.horizontal(|ui| {
                         cm_field(ui, &mut f.diameter, 10.0..=150.0);
                         for (name, d) in TURNTABLE_PRESETS {
@@ -122,10 +136,10 @@ impl RailApp {
                         }
                     });
                     ui.end_row();
-                    ui.label("Voies");
+                    ui.label(lang::tr!("Voies", "Tracks"));
                     ui.add(crate::library::num(&mut f.exits).range(1..=48).speed(0.1));
                     ui.end_row();
-                    ui.label("Écart");
+                    ui.label(lang::tr!("Écart", "Spacing"));
                     ui.add(
                         crate::library::num(&mut f.step)
                             .range(1.0..=180.0)
@@ -135,25 +149,35 @@ impl RailApp {
                             .custom_formatter(|v, _| fr(v, 1))
                             .custom_parser(|s| s.trim().trim_end_matches('°').replace(',', ".").parse().ok()),
                     )
-                    .on_hover_text("Angle entre deux voies voisines (7,5° sur la 7286)");
+                    .on_hover_text(lang::tr!(
+                        "Angle entre deux voies voisines (7,5° sur la 7286)",
+                        "Angle between two neighbouring tracks (7.5° on the 7286)"
+                    ));
                     ui.end_row();
                     ui.label("");
-                    ui.checkbox(&mut f.through, "Voies aussi en face")
-                        .on_hover_text("Ajoute une voie de l'autre côté de la fosse, en face de chaque voie");
+                    ui.checkbox(&mut f.through, lang::tr!("Voies aussi en face", "Tracks opposite too")).on_hover_text(
+                        lang::tr!(
+                            "Ajoute une voie de l'autre côté de la fosse, en face de chaque voie",
+                            "Adds a track on the other side of the pit, opposite each one"
+                        ),
+                    );
                     ui.end_row();
                 }
                 TableKind::Traverser => {
-                    ui.label("Longueur du pont");
+                    ui.label(lang::tr!("Longueur du pont", "Length of the bridge"));
                     cm_field(ui, &mut f.length, 5.0..=150.0);
                     ui.end_row();
-                    ui.label("Voies");
+                    ui.label(lang::tr!("Voies", "Tracks"));
                     ui.add(crate::library::num(&mut f.tracks).range(1..=16).speed(0.1));
                     ui.end_row();
-                    ui.label("Entraxe");
-                    cm_field(ui, &mut f.spacing, 3.0..=30.0).on_hover_text("Distance entre deux voies voisines");
+                    ui.label(lang::tr!("Entraxe", "Spacing"));
+                    cm_field(ui, &mut f.spacing, 3.0..=30.0).on_hover_text(lang::tr!(
+                        "Distance entre deux voies voisines",
+                        "Distance between two neighbouring tracks"
+                    ));
                     ui.end_row();
                     ui.label("");
-                    ui.checkbox(&mut f.both_sides, "Voies des deux côtés");
+                    ui.checkbox(&mut f.both_sides, lang::tr!("Voies des deux côtés", "Tracks on both sides"));
                     ui.end_row();
                 }
             });
@@ -169,20 +193,38 @@ impl RailApp {
             let painter = ui.painter().with_clip_rect(rect);
             render::draw_part(&painter, &cam, &def, &Pose::IDENTITY, &render::PartLook::NORMAL, &pal);
             let n = def.routes.len();
-            let summary =
-                format!("{} · {n} position{} du pont", crate::library::describe_fr(&def.description), super::plural(n));
+            let summary = lang::trf!(
+                "{} · {n} position{} du pont",
+                "{} · {n} bridge position{}",
+                crate::library::describe(&def.description),
+                super::plural(n)
+            );
             ui.label(RichText::new(summary).small().color(pal.text_weak));
             if kind == TableKind::Turntable && self.table_form.exits as f64 * self.table_form.step > 360.0 {
-                ui.label(RichText::new("Trop de voies pour cet écart : le tour est complet.").small().color(pal.warn));
+                ui.label(
+                    RichText::new(lang::tr!(
+                        "Trop de voies pour cet écart : le tour est complet.",
+                        "Too many tracks for this spacing: the circle is full."
+                    ))
+                    .small()
+                    .color(pal.warn),
+                );
             }
             ui.add_space(4.0);
-            let label = if self.active_end.is_some() { "Ajouter à l'extrémité active" } else { "Poser" };
+            let label = if self.active_end.is_some() {
+                lang::tr!("Ajouter à l'extrémité active", "Add to the active end")
+            } else {
+                lang::tr!("Poser", "Lay")
+            };
             let b = egui::Button::new(bold(label).color(Color32::WHITE)).fill(pal.accent);
             place = ui.add(b).clicked();
             ui.label(
-                RichText::new("Ses voies se raccordent comme les autres pièces · Tab : changer de voie")
-                    .small()
-                    .color(pal.text_weak),
+                RichText::new(lang::tr!(
+                    "Ses voies se raccordent comme les autres pièces · Tab : changer de voie",
+                    "Its tracks connect like any other piece · Tab: change track"
+                ))
+                .small()
+                .color(pal.text_weak),
             );
         });
         if place {
@@ -190,7 +232,10 @@ impl RailApp {
             self.table_form.open = None;
             self.place_part(def);
             self.notify(
-                "C'est posé — en mode Exploiter, cliquez une voie de la fosse pour y amener le pont",
+                lang::tr!(
+                    "C'est posé — en mode Exploiter, cliquez une voie de la fosse pour y amener le pont",
+                    "Done — in Run mode, click a track of the pit to bring the bridge there"
+                ),
                 ToastKind::Success,
             );
         }
@@ -233,12 +278,21 @@ impl RailApp {
             }
         };
         match r {
-            Ok(m) if m.motion == Pose::IDENTITY => self.notify("Le pont est déjà sur cette voie", ToastKind::Info),
+            Ok(m) if m.motion == Pose::IDENTITY => self.notify(
+                lang::tr!("Le pont est déjà sur cette voie", "The bridge is already on this track"),
+                ToastKind::Info,
+            ),
             Ok(m) => {
                 self.bridge_anim.retain(|(p, _, _)| *p != id);
                 self.bridge_anim.push((id, m, now));
                 if m.carried > 0 && m.from == m.to {
-                    self.notify("Demi-tour : la locomotive repartira dans l'autre sens", ToastKind::Info);
+                    self.notify(
+                        lang::tr!(
+                            "Demi-tour : la locomotive repartira dans l'autre sens",
+                            "Half a turn: the locomotive will leave the other way"
+                        ),
+                        ToastKind::Info,
+                    );
                 }
             }
             Err(e) => self.notify(e, ToastKind::Error),

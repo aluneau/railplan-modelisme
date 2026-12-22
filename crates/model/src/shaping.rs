@@ -57,7 +57,12 @@ impl Helix {
     pub fn part(&self, scale: &str, from: Pose) -> (PartDef, Pose) {
         let (segs, end) = self.segments(from);
         let (mut def, place) = flex_part(scale, &segs, from.reversed(), end);
-        def.description = format!("Hélicoïde R{:.0} mm, {} tours", self.radius, fmt_turns(self.turns));
+        def.description = lang::trf!(
+            "Hélicoïde R{:.0} mm, {} tours",
+            "Helix R{:.0} mm, {} turns",
+            self.radius,
+            fmt_turns(self.turns)
+        );
         def.id = format!("{}-helix{:.0}x{:.2}", def.id, self.radius, self.turns);
         (def, place)
     }
@@ -65,7 +70,7 @@ impl Helix {
 
 pub(crate) fn fmt_turns(t: f64) -> String {
     let s = format!("{t:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
+    s.trim_end_matches('0').trim_end_matches('.').replace('.', lang::point())
 }
 
 /// Add a helix starting from `from` (an open end, or any pose), with heights so

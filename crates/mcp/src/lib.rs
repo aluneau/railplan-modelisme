@@ -10,7 +10,7 @@ mod library;
 mod shop;
 mod tools;
 
-pub use library::describe_fr;
+pub use library::describe;
 pub use tools::Server;
 
 use serde_json::{Value, json};

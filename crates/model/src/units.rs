@@ -29,7 +29,7 @@ pub fn get() -> Units {
 pub fn long() -> (f64, &'static str) {
     match get() {
         Units::Metric => (10.0, "cm"),
-        Units::Inches => (INCH, "po"),
+        Units::Inches => (INCH, lang::tr!("po", "in")),
     }
 }
 
@@ -37,12 +37,12 @@ pub fn long() -> (f64, &'static str) {
 pub fn short() -> (f64, &'static str) {
     match get() {
         Units::Metric => (1.0, "mm"),
-        Units::Inches => (INCH, "po"),
+        Units::Inches => (INCH, lang::tr!("po", "in")),
     }
 }
 
 fn comma(v: f64, decimals: usize) -> String {
-    format!("{v:.decimals$}").replace('.', ",")
+    format!("{v:.decimals$}").replace('.', lang::point())
 }
 
 /// "12,3 cm", or "4,84 po".

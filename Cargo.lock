@@ -592,6 +592,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "geom",
+ "lang",
  "serde",
  "serde_json",
 ]
@@ -1863,6 +1864,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lang"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1997,6 +2005,7 @@ version = "0.1.0"
 dependencies = [
  "catalog",
  "geom",
+ "lang",
  "proptest",
  "serde",
  "serde_json",
@@ -2830,10 +2839,12 @@ dependencies = [
  "encoding_rs",
  "geom",
  "image",
+ "lang",
  "model",
  "rfd",
  "serde",
  "serde_json",
+ "sys-locale",
 ]
 
 [[package]]
@@ -2842,6 +2853,7 @@ version = "0.1.0"
 dependencies = [
  "catalog",
  "geom",
+ "lang",
  "model",
  "serde_json",
 ]
@@ -3371,6 +3383,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
