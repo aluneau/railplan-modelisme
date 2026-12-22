@@ -216,7 +216,7 @@ impl RailApp {
         let net = self.network().clone();
         let e = self.elevations().clone();
         let max = self.layout.relief.max_grade;
-        let hover = resp.hover_pos();
+        let hover = resp.hover_pos().filter(|_| !self.edit_ui.taking_picture());
         self.pointer_world = hover.map(|p| self.cam.to_world(p));
         let node_under = hover.and_then(|h| {
             e.pos
@@ -252,15 +252,17 @@ impl RailApp {
         painter.rect_filled(resp.rect, 0.0, pal.canvas);
         self.draw_backdrop(&painter);
         self.draw_decor_under(&painter, &ctx);
+        self.draw_clearance(&painter);
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             let look = if part_under == Some(p.id) {
-                PartLook { halo: Some(pal.accent.gamma_multiply(0.2)), alpha: 1.0 }
+                PartLook { halo: Some(pal.accent.gamma_multiply(0.2)), alpha: 1.0, ..PartLook::NORMAL }
             } else {
                 PartLook::NORMAL
             };
             self.draw_track(&painter, p, &look);
         }
+        self.draw_clashes(&painter);
         // grade along each piece, with an arrow uphill
         let width = (self.cam.scale as f32 * 4.0).clamp(2.0, 5.0);
         for g in &e.grades {

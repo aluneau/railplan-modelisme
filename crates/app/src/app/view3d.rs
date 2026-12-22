@@ -257,6 +257,7 @@ impl RailApp {
         let mut h = std::hash::DefaultHasher::new();
         self.rev.hash(&mut h);
         self.selection.hash(&mut h);
+        self.settings.show.ties.hash(&mut h);
         (self.mode == Mode::Relief, self.layout.parts.len(), self.layout.decor.len()).hash(&mut h);
         for l in &self.layout.layers {
             l.visible.hash(&mut h);
@@ -328,19 +329,24 @@ impl RailApp {
                         continue;
                     }
                     let line = path_line(node, &h, pi, a, b, matches!(seg, Segment::Arc { .. }));
-                    let (w, top) = (1.22 * g, BED_TOP * g);
-                    m.sweep(&line, &[(w, 0.0), (g, top), (-g, top), (-w, 0.0)], bed);
+                    let (w, top) = (p.look.bed_width(g) / 2.0, BED_TOP * g);
+                    if w > 0.0 {
+                        let flat = (w - 0.22 * g).max(0.3 * g);
+                        m.sweep(&line, &[(w, 0.0), (flat, top), (-flat, top), (-w, 0.0)], bed);
+                    }
                     rails(&mut m, &line, g);
-                    sleepers(
-                        &mut m,
-                        &|s| {
-                            let (q, t) = node.point_at(pi, true, s);
-                            (V3::on(q, h(s)), t)
-                        },
-                        a,
-                        b,
-                        g,
-                    );
+                    if !p.look.no_ties && self.settings.show.ties {
+                        sleepers(
+                            &mut m,
+                            &|s| {
+                                let (q, t) = node.point_at(pi, true, s);
+                                (V3::on(q, h(s)), t)
+                            },
+                            a,
+                            b,
+                            g,
+                        );
+                    }
                     self.build_support(&mut m, &line, g, p.structure);
                     self.build_piers(&mut m, node, &h, pi, (a, b), &points);
                     if p.structure == Structure::Tunnel {

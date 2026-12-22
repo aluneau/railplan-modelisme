@@ -21,6 +21,7 @@ else
   cp target/release/railplan "$APP/Contents/MacOS/railplan"
 fi
 cp -R assets/params "$APP/Contents/Resources/params"
+cp assets/icon/railplan.icns "$APP/Contents/Resources/railplan.icns"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -31,6 +32,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>railplan</string>
   <key>CFBundleIdentifier</key><string>org.railplan.app</string>
   <key>CFBundleExecutable</key><string>railplan</string>
+  <key>CFBundleIconFile</key><string>railplan</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>

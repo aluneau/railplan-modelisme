@@ -107,7 +107,8 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     let w = &mut visuals.widgets;
     w.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
     w.noninteractive.corner_radius = r;
-    w.inactive.bg_fill = p.card;
+    // boxes to tick and slider rails: they must show on a card
+    w.inactive.bg_fill = p.border;
     w.inactive.weak_bg_fill = p.card;
     w.inactive.bg_stroke = Stroke::new(1.0, p.border);
     w.inactive.corner_radius = r;

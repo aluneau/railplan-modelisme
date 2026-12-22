@@ -1,4 +1,4 @@
-//! Print the layout at real size on A4 sheets (PDF), to lay out on the baseboard.
+//! Print the layout at real size on sheets of paper (PDF), to lay out on the baseboard.
 //!
 //! Page 1 is an overview: the whole plan scaled down, the sheet grid (A1, B1, …)
 //! and the parts list. Every other page is one sheet at 1:1 with a 10 mm overlap
@@ -12,7 +12,34 @@ use geom::{Bounds, Segment, Vec2};
 use model::{Analysis, Layout};
 use std::fmt::Write;
 
-const A4: (f64, f64) = (210.0, 297.0);
+/// A paper size, portrait (mm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Paper {
+    pub name: &'static str,
+    pub size: (f64, f64),
+}
+
+impl Paper {
+    pub fn label(&self) -> String {
+        format!("{} — {} × {} mm", self.name, self.size.0.round(), self.size.1.round())
+    }
+}
+
+pub const PAPERS: [Paper; 8] = [
+    Paper { name: "A4", size: (210.0, 297.0) },
+    Paper { name: "A3", size: (297.0, 420.0) },
+    Paper { name: "A2", size: (420.0, 594.0) },
+    Paper { name: "A1", size: (594.0, 841.0) },
+    Paper { name: "A0", size: (841.0, 1189.0) },
+    Paper { name: "Letter", size: (215.9, 279.4) },
+    Paper { name: "Legal", size: (215.9, 355.6) },
+    Paper { name: "Tabloid", size: (279.4, 431.8) },
+];
+
+/// The paper of that name; A4 when there is none.
+pub fn paper(name: &str) -> Paper {
+    PAPERS.into_iter().find(|p| p.name == name).unwrap_or(PAPERS[0])
+}
 const MARGIN: f64 = 10.0;
 const OVERLAP: f64 = 10.0;
 const PT_PER_MM: f64 = 72.0 / 25.4;
@@ -167,7 +194,7 @@ fn write_pdf(pages: &[Page], title: &str) -> Vec<u8> {
 
 /// How the plan is cut into sheets.
 struct Grid {
-    /// Page size (mm), portrait or landscape A4.
+    /// Page size (mm), portrait or landscape.
     page: (f64, f64),
     /// Distance between two sheet origins (printable area minus overlap).
     step: (f64, f64),
@@ -201,9 +228,10 @@ impl Grid {
     }
 
     /// Fewest sheets, portrait or landscape.
-    fn best(area: Bounds, samples: &[Vec2]) -> Grid {
-        let portrait = Grid::for_page(A4, area, samples);
-        let landscape = Grid::for_page((A4.1, A4.0), area, samples);
+    fn best(paper: Paper, area: Bounds, samples: &[Vec2]) -> Grid {
+        let (w, h) = paper.size;
+        let portrait = Grid::for_page((w, h), area, samples);
+        let landscape = Grid::for_page((h, w), area, samples);
         if landscape.used.len() < portrait.used.len() { landscape } else { portrait }
     }
 
@@ -324,16 +352,19 @@ fn draw_plan(
         page.polygon(&ring);
     }
     for part in &layout.parts {
-        let gauge = catalog::gauge_mm(&layout.def_of(part).scale);
-        page.stroke_gray(0.88, gauge * 2.45 * scale);
+        let bed = part.look.bed_width(catalog::gauge_mm(&layout.def_of(part).scale));
+        if bed <= 0.0 {
+            continue;
+        }
+        page.stroke_gray(0.88, bed * scale);
         page.ops.push_str("0 J\n");
         for s in layout.world_track(part) {
             page.polyline(&pts(&s));
         }
         page.ops.push_str("1 J\n");
     }
-    page.stroke_gray(0.15, (0.35 * scale).max(0.12));
     for part in &layout.parts {
+        page.stroke_gray(0.15, (0.35 * scale).max(0.12) * part.look.thickness());
         let gauge = catalog::gauge_mm(&layout.def_of(part).scale);
         for s in layout.world_track(part) {
             if scale >= 0.5 {
@@ -359,8 +390,8 @@ fn draw_plan(
             if def.article.is_empty() {
                 continue;
             }
-            if let Some(s) = layout.world_segments(part).first() {
-                let p = to_page(s.point_at(s.length() / 2.0));
+            if let Some(at) = layout.label_pos(part) {
+                let p = to_page(at);
                 page.text(p.x, p.y - 1.0, 2.8, 0.5, true, &def.article);
             }
         }
@@ -407,24 +438,24 @@ fn draw_plan(
     }
 }
 
-fn plan(layout: &Layout, analysis: &Analysis) -> (Bounds, Grid) {
+fn plan(layout: &Layout, analysis: &Analysis, paper: Paper) -> (Bounds, Grid) {
     let area = analysis.bounds.expand(10.0);
-    (area, Grid::best(area, &track_samples(layout)))
+    (area, Grid::best(paper, area, &track_samples(layout)))
 }
 
-/// Number of A4 sheets at 1:1 (the overview page not included).
-pub fn sheet_count(layout: &Layout, analysis: &Analysis) -> usize {
-    plan(layout, analysis).1.used.len()
+/// Number of sheets at 1:1 (the overview page not included).
+pub fn sheet_count(layout: &Layout, analysis: &Analysis, paper: Paper) -> usize {
+    plan(layout, analysis, paper).1.used.len()
 }
 
-pub fn layout_pdf(layout: &Layout, analysis: &Analysis) -> Vec<u8> {
-    let (track_area, grid) = plan(layout, analysis);
+pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8> {
+    let (track_area, grid) = plan(layout, analysis, paper);
     let area = layout.table.bounds().union(track_area).expand(15.0);
     let total = grid.used.len();
     let mut pages = Vec::new();
 
     // ---- overview (landscape)
-    let land = (A4.1, A4.0);
+    let land = (paper.size.1, paper.size.0);
     let mut ov = Page::new(land);
     ov.fill_gray(0.0);
     ov.text(MARGIN, land.1 - MARGIN - 4.0, 6.0, 0.0, true, &layout.name);
@@ -435,10 +466,11 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis) -> Vec<u8> {
         0.0,
         false,
         &format!(
-            "Table {} · {} pièces · {:.2} m de voie · {total} feuilles A4 {} à l'échelle 1:1",
+            "Table {} · {} pièces · {:.2} m de voie · {total} feuilles {} {} à l'échelle 1:1",
             layout.table.describe_fr(),
             analysis.item_count(),
             analysis.track_length / 1000.0,
+            paper.name,
             if grid.page.0 > grid.page.1 { "paysage" } else { "portrait" }
         ),
     );
@@ -615,7 +647,7 @@ mod tests {
     fn only_sheets_with_track_are_printed() {
         let l = layout();
         let a = l.analyze();
-        let (_, grid) = plan(&l, &a);
+        let (_, grid) = plan(&l, &a, PAPERS[0]);
         assert!(grid.used.len() < grid.cols * grid.rows, "the inside of the oval is skipped");
         assert!(grid.used.len() <= 30, "{} sheets", grid.used.len());
         // every bit of track lands on a printed sheet
@@ -627,7 +659,7 @@ mod tests {
     #[test]
     fn sheets_overlap_their_neighbours() {
         let area = Bounds { min: Vec2::ZERO, max: Vec2::new(1000.0, 1000.0) };
-        let g = Grid::for_page(A4, area, &[Vec2::new(500.0, 500.0)]);
+        let g = Grid::for_page(PAPERS[0].size, area, &[Vec2::new(500.0, 500.0)]);
         assert_eq!(g.step, (180.0, 267.0));
         let p = g.sheet_origin(1, 0) + Vec2::new(5.0, -5.0); // inside the overlap strip
         assert!(g.sheets_at(p).contains(&(0, 0)) && g.sheets_at(p).contains(&(1, 0)));
@@ -636,11 +668,11 @@ mod tests {
     #[test]
     fn pdf_is_well_formed() {
         let l = layout();
-        let pdf = layout_pdf(&l, &l.analyze());
+        let pdf = layout_pdf(&l, &l.analyze(), PAPERS[0]);
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.starts_with("%PDF-1.4"));
         assert!(text.trim_end().ends_with("%%EOF"));
-        let n = sheet_count(&l, &l.analyze());
+        let n = sheet_count(&l, &l.analyze(), PAPERS[0]);
         assert!(text.contains(&format!("/Count {} ", n + 1)), "1 overview + {n} sheets");
         // every xref offset points at its object
         let xref_at: usize = text.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
@@ -661,5 +693,16 @@ mod tests {
     fn strings_are_winansi_escaped() {
         assert_eq!(pdf_string("a(b)c\\"), "a\\(b\\)c\\\\");
         assert_eq!(pdf_string("é"), "\\351");
+    }
+
+    #[test]
+    fn larger_paper_takes_fewer_sheets() {
+        let l = layout();
+        let a = l.analyze();
+        let n: Vec<usize> = ["A4", "A3", "A2", "A1", "A0"].map(|p| sheet_count(&l, &a, paper(p))).to_vec();
+        assert!(n.windows(2).all(|w| w[0] > w[1] || w[1] == 1), "{n:?}");
+        let text = String::from_utf8_lossy(&layout_pdf(&l, &a, paper("A3"))).into_owned();
+        assert!(text.contains("1190.55") && text.contains("841.89"), "pages are A3");
+        assert_eq!(paper("unknown").name, "A4");
     }
 }

@@ -55,7 +55,13 @@ impl StockItem {
 
     /// The vehicle this item puts in a train.
     pub fn vehicle(&self) -> Vehicle {
-        Vehicle { kind: self.kind, name: self.name.clone(), length: self.length.max(10.0), color: Some(self.color) }
+        Vehicle {
+            kind: self.kind,
+            name: self.name.clone(),
+            length: self.length.max(10.0),
+            color: Some(self.color),
+            turned: false,
+        }
     }
 
     fn matches(&self, words: &[String]) -> bool {

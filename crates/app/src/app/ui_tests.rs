@@ -558,7 +558,7 @@ fn flex_track_can_be_cut() {
     h.state_mut().flex_from = Some(EndRef { part: first, end: 1 });
     h.state_mut().flex_click(None, Some(far.pos + Vec2::new(400.0, 0.0)), true);
     let flex_id = h.state().layout.parts[1].id;
-    h.state_mut().split_flex(flex_id, far.pos + Vec2::new(150.0, 0.0));
+    h.state_mut().cut_here(flex_id, far.pos + Vec2::new(150.0, 0.0));
     let a = h.state_mut().analysis().clone();
     assert_eq!(h.state().layout.parts.len(), 3);
     assert_eq!(a.joints.len(), 2);
@@ -1789,4 +1789,235 @@ fn the_order_window_copies_and_links_outside_the_app() {
         }
         assert!(copied.is_some_and(|t| t.contains(expected)), "{button}");
     }
+}
+
+#[test]
+fn curves_are_laid_by_centre_chord_and_tangent() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.state_mut().layout.parts.truncate(1);
+    h.state_mut().rev += 1;
+    h.run_steps(3);
+    let click = |h: &mut Harness<'_, RailApp>, x: f64, y: f64| {
+        let p = h.state().cam.to_screen(Vec2::new(x, y));
+        click_canvas(h, p);
+    };
+    for (k, (by, pts)) in [
+        (arrange::CurveBy::Center, [(900.0, 700.0), (1100.0, 700.0), (900.0, 860.0)]),
+        (arrange::CurveBy::Chord, [(300.0, 700.0), (700.0, 700.0), (500.0, 800.0)]),
+        (arrange::CurveBy::Tangent, [(300.0, 300.0), (400.0, 300.0), (600.0, 420.0)]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        h.state_mut().start_curve(by);
+        h.run_steps(2);
+        for (i, (x, y)) in pts.into_iter().enumerate() {
+            if i == 2 {
+                h.hover_at(h.state().cam.to_screen(Vec2::new(x, y)));
+                h.run_steps(2);
+                screenshot(&mut h, &format!("curve{k}"));
+            }
+            click(&mut h, x, y);
+        }
+        assert_eq!(h.state().layout.parts.len(), k + 2, "{by:?}");
+        assert!(h.state().arrange.curve.is_some(), "ready for another one");
+    }
+    let l = &h.state().layout;
+    let r = l.def_of(&l.parts[1]).min_radius().unwrap();
+    assert!((r - 200.0).abs() < 2.0, "{r}");
+    press(&mut h, Key::Escape);
+    assert!(h.state().arrange.curve.is_none());
+    command(&mut h, Key::Z);
+    assert_eq!(h.state().layout.parts.len(), 3);
+}
+
+#[test]
+fn names_are_shown_and_moved_and_the_look_changes() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::OvalWithSiding);
+    h.state_mut().settings.show.names = arrange::Names::Length;
+    h.run_steps(4);
+    screenshot(&mut h, "names");
+    let l = &h.state().layout;
+    let id = l.parts[0].id;
+    let home = l.label_pos(&l.parts[0]).unwrap();
+    let cam = h.state().cam;
+    drag(&mut h, cam.to_screen(home), cam.to_screen(home + Vec2::new(0.0, 120.0)));
+    let l = &h.state().layout;
+    let by = l.parts[0].label.expect("the name was moved, not the track");
+    assert!(by.distance(Vec2::new(0.0, 120.0)) < 8.0, "{by:?}");
+    command(&mut h, Key::Z);
+    assert!(h.state().layout.parts[0].label.is_none());
+
+    let before = h.state().layout.clone();
+    h.state_mut().selection = vec![id];
+    h.state_mut().edit(|l| l.set_look(&[id], |x| (x.no_ties, x.bed, x.weight) = (true, Some(0.0), 2)));
+    h.state_mut().settings.show.clearance = true;
+    h.state_mut().settings.show.names = arrange::Names::None;
+    h.run_steps(4);
+    screenshot(&mut h, "looks");
+    let svg = crate::export::layout_svg(&h.state().layout, &h.state().analysis);
+    let stretches = before.world_track(&before.parts[0]).len();
+    let plain = crate::export::layout_svg(&before, &h.state().analysis);
+    let thick = |s: &str| s.matches("stroke-width=\"2.8\"").count();
+    assert_eq!(thick(&svg), thick(&plain) + 2 * stretches, "the rails of that piece are thicker");
+    let l = Layout::from_json(&h.state().layout.to_json()).unwrap();
+    assert!(l.part(id).unwrap().look.no_ties);
+    let back = model::xtc::import_xtc(&model::xtc_export::export_xtc(&l)).0;
+    assert_eq!(back.parts.iter().filter(|p| p.look.no_ties).count(), 1, "kept through XTrackCAD's format");
+}
+
+#[test]
+fn a_selection_is_aligned_with_a_click() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    let first = h.state().layout.parts[0].id;
+    let part = h.state().layout.part(first).unwrap();
+    let def = h.state().layout.defs[&part.def].clone();
+    let loose = h.state_mut().edit(|l| l.add_part(&def, Pose::new(Vec2::new(700.0, 450.0), 0.5)));
+    h.state_mut().selection = vec![loose];
+    h.state_mut().start_align();
+    h.run_steps(2);
+    let on = on_part(&h, first, 90.0);
+    click_canvas(&mut h, on);
+    let l = &h.state().layout;
+    let (a, b) = (l.world_end(first, 0).unwrap().heading, l.world_end(loose, 0).unwrap().heading);
+    let off = geom::angle_diff(a, b);
+    assert!(off < 1e-6 || (off - std::f64::consts::PI).abs() < 1e-6, "{off}");
+    assert!(!h.state().arrange.align);
+}
+
+#[test]
+fn scenery_and_track_are_grouped_with_shift() {
+    use model::decor::{Preset, Shape};
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    decor_mode(&mut h);
+    let house = |x: f64| Shape::Rect {
+        center: Vec2::new(x, 450.0),
+        w: 120.0,
+        h: 80.0,
+        angle: 0.0,
+        preset: Preset::Building,
+        label: String::new(),
+    };
+    let (a, b) = h.state_mut().edit(|l| (l.add_decor(house(800.0), 0), l.add_decor(house(1000.0), 0)));
+    h.run_steps(3);
+    let at = |h: &Harness<'_, RailApp>, x: f64| h.state().cam.to_screen(Vec2::new(x, 450.0));
+    let p = at(&h, 800.0);
+    click_canvas(&mut h, p);
+    let part = h.state().layout.parts[0].id;
+    for on_track in [false, true] {
+        // the side panel grows with what is chosen, and the plan shifts
+        let p = if on_track { on_part(&h, part, 90.0) } else { at(&h, 1000.0) };
+        let shift = egui::Modifiers::SHIFT;
+        h.hover_at(p);
+        h.event_modifiers(egui::Event::PointerMoved(p), shift);
+        for pressed in [true, false] {
+            let button = egui::PointerButton::Primary;
+            h.event_modifiers(egui::Event::PointerButton { pos: p, button, pressed, modifiers: shift }, shift);
+            h.step();
+        }
+        h.run_steps(20);
+    }
+    assert_eq!((h.state().decor_chosen(), h.state().selection.clone()), (vec![a, b], vec![part]));
+    screenshot(&mut h, "group");
+    h.get_by_label("Grouper").click();
+    h.run_steps(3);
+    assert_eq!(h.state().layout.decor_mates(&[part]), [a, b]);
+    // dragging one house takes the other and the track along
+    let was = h.state().layout.world_end(part, 0).unwrap().pos;
+    let (from, to) = (at(&h, 800.0), at(&h, 900.0));
+    drag(&mut h, from, to);
+    let l = &h.state().layout;
+    let moved = l.world_end(part, 0).unwrap().pos - was;
+    assert!((moved.x - 100.0).abs() < 5.0, "{moved:?}");
+    let x = |id| l.decor.iter().find(|d| d.id == id).unwrap().shape.bounds().center().x;
+    assert!((x(b) - x(a) - 200.0).abs() < 1e-6);
+}
+
+#[test]
+fn going_back_to_the_saved_file_can_be_undone() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    let path = std::env::temp_dir().join(format!("railplan-revert-{}.json", std::process::id()));
+    h.state().layout.save(&path).unwrap();
+    h.state_mut().open_path(&path);
+    let n = h.state().layout.parts.len();
+    let id = h.state().layout.parts[0].id;
+    h.state_mut().edit(|l| l.remove(&[id]));
+    assert!(h.state().dirty());
+    h.state_mut().revert();
+    h.run_steps(3);
+    assert!(h.state().layout.parts.len() == n && !h.state().dirty());
+    command(&mut h, Key::Z);
+    assert_eq!(h.state().layout.parts.len(), n - 1);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn pieces_take_the_shape_of_the_catalogue_again() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    let key = h.state().layout.parts[0].def.clone();
+    let good = h.state().layout.defs[&key].clone();
+    let mut old = (*good).clone();
+    old.description = "ancienne version".into();
+    h.state_mut().layout.defs.insert(key.clone(), std::sync::Arc::new(old));
+    h.state_mut().update_from_catalogues();
+    assert_eq!(h.state().layout.defs[&key], good);
+    assert!(h.state().history.can_undo());
+}
+
+#[test]
+fn display_menu_print_window_and_magnet() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.get_by_label("Affichage ▾").click();
+    h.run_steps(3);
+    screenshot(&mut h, "display");
+    h.get_by_label("Gabarit des véhicules").click();
+    h.run_steps(3);
+    assert!(h.state().settings.show.clearance, "the menu stays open for the next choice");
+    h.get_by_label("Aimanter les voies et les tracés").click();
+    h.run_steps(3);
+    assert!(!h.state().settings.show.magnet);
+    press(&mut h, Key::Escape);
+    // without the magnet, a piece moved a little stays where it was put
+    let id = h.state().layout.parts[0].id;
+    let from = on_part(&h, id, 90.0);
+    drag(&mut h, from, from + UVec2::new(6.0, 14.0));
+    assert!(!closed_without_gaps(&mut h));
+    command(&mut h, Key::P);
+    h.run_steps(3);
+    h.get_all_by_label("Papier").last().unwrap().click();
+    h.run_steps(3);
+    h.get_by_label_contains("A3 —").click();
+    h.run_steps(3);
+    assert_eq!(h.state().settings.paper, "A3");
+    screenshot(&mut h, "print");
+}
+
+#[test]
+fn vehicles_and_trains_are_turned_round() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().tool = Tool::PlaceTrain;
+    h.run_steps(2);
+    let id = h.state().layout.parts[0].id;
+    let p = on_part(&h, id, 90.0);
+    click_canvas(&mut h, p);
+    let train = h.state().sim.trains[0].clone();
+    let head = train.point_behind(&h.state().net, 0.0).unwrap().0;
+    h.get_by_label_contains("Retourner Locomotive").click();
+    h.run_steps(3);
+    assert!(h.state().sim.trains[0].consist[0].turned);
+    screenshot(&mut h, "turned");
+    h.get_by_label("Retourner le train").click();
+    h.run_steps(3);
+    let t = &h.state().sim.trains[0];
+    let now = t.point_behind(&h.state().net, 0.0).unwrap().0;
+    let tail = t.point_behind(&h.state().net, t.length()).unwrap().0;
+    assert!(now.distance(head) > 100.0 && tail.distance(head) < 1.0, "same place, other way");
 }

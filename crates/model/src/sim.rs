@@ -106,12 +106,15 @@ pub struct Vehicle {
     /// Its own colour; `None`: the train's colour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,
+    /// Facing the rear of the train.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turned: bool,
 }
 
 impl Vehicle {
     /// The vehicles of a quick train: a locomotive and `cars` coaches, sized for the gauge.
     pub fn quick(gauge: f64, cars: usize) -> Vec<Vehicle> {
-        let v = |kind, length| Vehicle { kind, name: String::new(), length, color: None };
+        let v = |kind, length| Vehicle { kind, name: String::new(), length, color: None, turned: false };
         std::iter::once(v(VehicleKind::Loco, gauge * 11.0))
             .chain((0..cars).map(|_| v(VehicleKind::Coach, gauge * 10.0)))
             .collect()
@@ -301,6 +304,8 @@ impl Train {
     pub fn back_up(&mut self, net: &Network) {
         self.reverse(net);
         self.consist.reverse();
+        // nothing was lifted off the track: what faced the front now faces the rear
+        self.consist.iter_mut().for_each(|v| v.turned = !v.turned);
     }
 
     /// Parts under the train.
@@ -619,6 +624,25 @@ impl Sim {
         self.next_id = new_id;
         self.trains.insert(i + 1, rear);
         Ok(new_id)
+    }
+
+    /// Lift a vehicle off the track and put it back facing the other way; the whole train without `k`.
+    pub fn turn_round(&mut self, net: &Network, id: u32, k: Option<usize>) -> Result<(), &'static str> {
+        let t = self.trains.iter_mut().find(|t| t.id == id).ok_or("train introuvable")?;
+        if t.speed > 0.0 {
+            return Err("Arrêtez le train avant de le retourner");
+        }
+        match k {
+            Some(k) => {
+                let v = t.consist.get_mut(k).ok_or("véhicule introuvable")?;
+                v.turned = !v.turned;
+            }
+            None => {
+                t.reverse(net);
+                (t.set_speed, t.status) = (0.0, Status::Stopped);
+            }
+        }
+        Ok(())
     }
 
     /// A train standing close enough to be coupled to this one.
@@ -1012,7 +1036,7 @@ mod tests {
         let l = layout(Template::Oval);
         let n = net(&l);
         let mut sim = Sim::default();
-        let v = |kind, length, color| Vehicle { kind, name: String::new(), length, color };
+        let v = |kind, length, color| Vehicle { kind, name: String::new(), length, color, turned: false };
         let consist = vec![
             v(VehicleKind::Loco, 200.0, Some([1, 2, 3])),
             v(VehicleKind::Wagon, 100.0, None),
@@ -1063,8 +1087,14 @@ mod tests {
         let n = net(&l);
         let mut sim = Sim::default();
         let consist = vec![
-            Vehicle { kind: VehicleKind::Loco, name: "BR 218".into(), length: 190.0, color: Some([200, 0, 0]) },
-            Vehicle { kind: VehicleKind::Wagon, name: "Tombereau".into(), length: 110.0, color: None },
+            Vehicle {
+                kind: VehicleKind::Loco,
+                name: "BR 218".into(),
+                length: 190.0,
+                color: Some([200, 0, 0]),
+                turned: false,
+            },
+            Vehicle { kind: VehicleKind::Wagon, name: "Tombereau".into(), length: 110.0, color: None, turned: true },
         ];
         sim.place_consist(&n, on_track(&l), consist.clone()).unwrap();
         l.trains = sim.snapshot(&n);

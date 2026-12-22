@@ -5,14 +5,16 @@ use crate::theme::Palette;
 use catalog::PartDef;
 use egui::{Color32, Painter, Pos2, Rect, Stroke};
 use geom::{Pose, Segment, Vec2};
+use model::pieces::TrackLook;
 
 pub struct PartLook {
     pub halo: Option<Color32>,
     pub alpha: f32,
+    pub track: TrackLook,
 }
 
 impl PartLook {
-    pub const NORMAL: PartLook = PartLook { halo: None, alpha: 1.0 };
+    pub const NORMAL: PartLook = PartLook { halo: None, alpha: 1.0, track: TrackLook::NORMAL };
 }
 
 fn polyline(cam: &Camera, seg: &Segment) -> Vec<Pos2> {
@@ -173,15 +175,18 @@ fn draw_track(
     pal: &Palette,
 ) {
     let a = look.alpha;
-    let bed_w = gauge * 2.45;
+    let bed_w = look.track.bed_width(gauge);
     if !bed {
-        return draw_ties_and_rails(painter, cam, segs, gauge, a, pal);
+        return draw_ties_and_rails(painter, cam, segs, gauge, look, pal);
     }
 
     if let Some(h) = look.halo {
         for s in segs {
-            painter.line(polyline(cam, s), Stroke::new(cam.len(bed_w) + 7.0, fade(h, a)));
+            painter.line(polyline(cam, s), Stroke::new(cam.len(bed_w.max(gauge)) + 7.0, fade(h, a)));
         }
+    }
+    if bed_w <= 0.0 {
+        return draw_ties_and_rails(painter, cam, segs, gauge, look, pal);
     }
     // ballast bed with a darker rim
     let bed_px = cam.len(bed_w).max(2.0);
@@ -191,13 +196,14 @@ fn draw_track(
     for s in segs {
         painter.line(polyline(cam, s), Stroke::new(bed_px, fade(pal.ballast, a)));
     }
-    draw_ties_and_rails(painter, cam, segs, gauge, a, pal);
+    draw_ties_and_rails(painter, cam, segs, gauge, look, pal);
 }
 
-fn draw_ties_and_rails(painter: &Painter, cam: &Camera, segs: &[Segment], gauge: f64, a: f32, pal: &Palette) {
+fn draw_ties_and_rails(painter: &Painter, cam: &Camera, segs: &[Segment], gauge: f64, look: &PartLook, pal: &Palette) {
+    let (a, thick) = (look.alpha, look.track.thickness() as f32);
     // sleepers, only when they are big enough to see
     let pitch = gauge * 0.48;
-    if cam.len(pitch) > 3.5 {
+    if cam.len(pitch) > 3.5 && !look.track.no_ties {
         let half_len = gauge * 0.82;
         let width = Stroke::new(cam.len(gauge * 0.16).max(1.0), fade(pal.tie, a));
         for s in segs {
@@ -214,14 +220,14 @@ fn draw_ties_and_rails(painter: &Painter, cam: &Camera, segs: &[Segment], gauge:
 
     // rails
     if cam.len(gauge) > 3.0 {
-        let rail = Stroke::new(cam.len(gauge * 0.09).clamp(1.0, 4.0), fade(pal.rail, a));
+        let rail = Stroke::new(cam.len(gauge * 0.09).clamp(1.0, 4.0) * thick, fade(pal.rail, a));
         for s in segs {
             for side in [gauge / 2.0, -gauge / 2.0] {
                 painter.line(polyline(cam, &s.offset(side)), rail);
             }
         }
     } else {
-        let rail = Stroke::new(1.2, fade(pal.rail, a));
+        let rail = Stroke::new(1.2 * thick, fade(pal.rail, a));
         for s in segs {
             painter.line(polyline(cam, s), rail);
         }

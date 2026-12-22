@@ -25,8 +25,30 @@ pub struct EditUi {
     angle: f64,
     /// Picture being taken: where it goes, and frames drawn without the buttons over the view.
     pub picture: Option<(PathBuf, u8)>,
+    /// A picture larger than the screen: what is asked, then the work.
+    pub picture_form: Option<super::big_picture::Form>,
+    pub big: Option<super::big_picture::Big>,
+    pub poster: Option<(PathBuf, u8)>,
     /// Where the window's image arrives.
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
+}
+
+impl EditUi {
+    /// Ask for the window's image; it comes a frame or two later.
+    pub fn take_shot(&self, ctx: &egui::Context) {
+        let slot = self.shot.clone();
+        slot.lock().unwrap().take();
+        let done = egui::ScreenshotCallback::new(move |image| *slot.lock().unwrap() = Some(image));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(done));
+    }
+
+    pub fn shot(&self) -> Option<Arc<egui::ColorImage>> {
+        self.shot.lock().unwrap().take()
+    }
+
+    pub fn taking_picture(&self) -> bool {
+        self.picture.is_some() || self.big.is_some() || self.poster.is_some()
+    }
 }
 
 impl RailApp {
@@ -93,6 +115,15 @@ impl RailApp {
         let grouped = self.layout.parts.iter().any(|p| p.group.is_some() && self.selection.contains(&p.id));
         if item(ui, some && grouped, "Dégrouper", "⇧⌘G") {
             self.ungroup_selection();
+        }
+        for (label, front) in [("Voie au premier plan", true), ("Voie à l'arrière-plan", false)] {
+            if item(ui, some, label, "") {
+                let ids = self.selection.clone();
+                self.edit(|l| l.restack(&ids, front));
+            }
+        }
+        if item(ui, some, "Aligner la sélection sur…", "") {
+            self.start_align();
         }
         if item(ui, track, "Changer d'échelle…", "") {
             self.start_scale();
@@ -430,34 +461,34 @@ impl RailApp {
         self.edit_ui.prefs &= open;
     }
 
-    pub(super) fn picture_dialog(&mut self) {
+    pub(super) fn picture_path(&self) -> Option<PathBuf> {
         let mut d =
             rfd::FileDialog::new().set_file_name(format!("{}.png", self.layout.name)).add_filter("Image PNG", &["png"]);
         if let Some(dir) = &self.settings.last_dir {
             d = d.set_directory(dir);
         }
-        if let Some(path) = d.save_file() {
-            self.edit_ui.picture = Some((path, 0));
-        }
+        d.save_file()
+    }
+
+    pub(super) fn picture_dialog(&mut self) {
+        self.edit_ui.picture = self.picture_path().map(|p| (p, 0));
     }
 
     /// Take the picture asked for: a frame without buttons, then the window's image cut to the view.
     pub(super) fn picture_step(&mut self, ctx: &egui::Context, view: Rect) {
-        let Some((path, frames)) = &mut self.edit_ui.picture else { return };
+        let Some((_, frames)) = &mut self.edit_ui.picture else { return };
         ctx.request_repaint();
         *frames = frames.saturating_add(1);
         if *frames == 2 {
-            let slot = self.edit_ui.shot.clone();
-            slot.lock().unwrap().take();
-            let done = egui::ScreenshotCallback::new(move |image| *slot.lock().unwrap() = Some(image));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(done));
+            self.edit_ui.take_shot(ctx);
         }
-        let shot = self.edit_ui.shot.lock().unwrap().take();
+        let shot = self.edit_ui.shot();
+        let Some((path, frames)) = &self.edit_ui.picture else { return };
         let result = match shot {
             Some(image) => {
                 let cut = image.region(&view, Some(ctx.pixels_per_point()));
                 let [w, h] = cut.resolution();
-                image::save_buffer(&*path, cut.as_raw(), w as u32, h as u32, image::ColorType::Rgba8)
+                image::save_buffer(path, cut.as_raw(), w as u32, h as u32, image::ColorType::Rgba8)
                     .map_err(|e| e.to_string())
             }
             None if *frames > 120 => Err("le système n'a pas fourni l'image".to_owned()),

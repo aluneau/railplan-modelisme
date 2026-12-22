@@ -117,6 +117,9 @@ pub struct Decor {
     pub shape: Shape,
     #[serde(default, skip_serializing_if = "Style::is_default")]
     pub style: Style,
+    /// Items and track with the same number go together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
 }
 
 /// How a line, or the edge of an area, is drawn.
@@ -574,6 +577,23 @@ impl Shape {
         }
     }
 
+    /// Move and turn the shape.
+    pub fn transform(&mut self, m: &geom::Pose) {
+        match self {
+            Shape::Text { at, angle, .. } => {
+                *at = m.apply(*at);
+                *angle = geom::wrap_angle(*angle + m.heading);
+            }
+            Shape::Dimension { a, b } => (*a, *b) = (m.apply(*a), m.apply(*b)),
+            Shape::Rect { center, angle, .. } => {
+                *center = m.apply(*center);
+                *angle = geom::wrap_angle(*angle + m.heading);
+            }
+            Shape::Circle { center, .. } => *center = m.apply(*center),
+            Shape::Polygon { pts, .. } | Shape::Line { pts, .. } => pts.iter_mut().for_each(|p| *p = m.apply(*p)),
+        }
+    }
+
     pub fn translate(&mut self, d: Vec2) {
         match self {
             Shape::Text { at, .. } => *at = *at + d,
@@ -631,7 +651,7 @@ pub fn inside(poly: &[Vec2], p: Vec2) -> bool {
 impl Layout {
     pub fn add_decor(&mut self, shape: Shape, layer: usize) -> DecorId {
         let id = self.decor.iter().map(|d| d.id + 1).max().unwrap_or(1);
-        self.decor.push(Decor { id, layer, shape, style: Style::default() });
+        self.decor.push(Decor { id, layer, shape, style: Style::default(), group: None });
         id
     }
 

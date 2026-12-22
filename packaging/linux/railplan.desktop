@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=railplan
+GenericName=Model railway planner
+GenericName[fr]=Plan de réseau ferroviaire miniature
+Comment=Design model railway layouts and run trains on them
+Comment[fr]=Dessiner un réseau de trains miniatures et y faire rouler des trains
+Exec=railplan
+Icon=railplan
+Terminal=false
+Categories=Graphics;Engineering;
+StartupWMClass=railplan

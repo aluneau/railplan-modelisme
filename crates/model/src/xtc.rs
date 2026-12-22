@@ -107,6 +107,12 @@ fn structure_of(header: &[String]) -> crate::Structure {
     }
 }
 
+/// Sleepers and ballast, from the same field: 4 without sleepers.
+fn look_of(header: &[String]) -> crate::pieces::TrackLook {
+    let v = header.get(7).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    crate::pieces::TrackLook { no_ties: v & 4 != 0, ..Default::default() }
+}
+
 /// A structure as a building (or a flat area, for what trains run over or along) of the same size.
 fn building(header: &[String], body: &[Vec<String>]) -> Option<Shape> {
     let ti = (8..header.len()).find(|&i| header[i].parse::<f64>().is_err())?;
@@ -435,9 +441,9 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                     *imp.report.skipped.entry("pièces illisibles".into()).or_default() += 1;
                 }
                 let layer = layer_of(&header);
-                let structure = structure_of(&header);
+                let (structure, look) = (structure_of(&header), look_of(&header));
                 for p in &mut imp.layout.parts[before..] {
-                    (p.layer, p.structure) = (layer, structure);
+                    (p.layer, p.structure, p.look) = (layer, structure, look);
                     let marks = body.iter().filter_map(|t| Some((p.id, endpoint(t)?.pos, end_height(t, version)?)));
                     heights.extend(marks);
                 }

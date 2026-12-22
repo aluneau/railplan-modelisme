@@ -272,7 +272,8 @@ impl RailApp {
     fn demo_showcase_trains(&mut self, express_at: PartId, goods_at: PartId) {
         self.set_mode(Mode::Operate);
         let net = self.network().clone();
-        let car = |kind, length, color| Vehicle { kind, name: String::new(), length, color: Some(color) };
+        let car =
+            |kind, length, color| Vehicle { kind, name: String::new(), length, color: Some(color), turned: false };
         let coach = [178, 34, 52];
         let express = vec![
             car(VehicleKind::Loco, 200.0, coach),

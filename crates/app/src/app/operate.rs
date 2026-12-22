@@ -53,6 +53,12 @@ struct Under {
     turnout: Option<PartId>,
 }
 
+/// What was clicked in the row of vehicles.
+enum Chip {
+    Cut(usize),
+    Turn(usize),
+}
+
 impl RailApp {
     /// The track network, rebuilt when the layout changed.
     pub(super) fn network(&mut self) -> &Network {
@@ -233,6 +239,7 @@ impl RailApp {
         let mut remove = None;
         let mut turn = None;
         let mut cut = None;
+        let mut flip = None;
         let mut join = None;
         let partner = self.selected_train.and_then(|id| Some((id, self.sim.coupling_partner(&net, id)?)));
         let system = self.electric();
@@ -266,9 +273,18 @@ impl RailApp {
                         });
                         if selected
                             && t.consist.len() > 1
-                            && let Some(k) = Self::vehicle_chips(ui, &pal, t)
+                            && let Some(chip) = Self::vehicle_chips(ui, &pal, t)
                         {
-                            cut = Some((t.id, k));
+                            match chip {
+                                Chip::Cut(k) => cut = Some((t.id, k)),
+                                Chip::Turn(k) => flip = Some((t.id, Some(k))),
+                            }
+                        }
+                        if selected {
+                            let tip = "Le prendre et le reposer au même endroit, dans l'autre sens";
+                            if ui.button("Retourner le train").on_hover_text(tip).clicked() {
+                                flip = Some((t.id, None));
+                            }
                         }
                         if let Some((_, other)) = partner.filter(|p| p.0 == t.id && t.speed == 0.0) {
                             let tip = "Un autre train est juste à côté : n'en faire qu'un";
@@ -354,6 +370,12 @@ impl RailApp {
         }
         if let Some(id) = remove {
             self.remove_train(id);
+        }
+        if let Some((id, k)) = flip {
+            match self.sim.turn_round(&net, id, k) {
+                Ok(()) => self.rev += 1,
+                Err(e) => self.notify(e, ToastKind::Info),
+            }
         }
         let done = match (cut, join) {
             (Some((id, k)), _) => Some(self.sim.uncouple(&net, id, k).map(|_| (id, "Train dételé"))),
@@ -448,9 +470,9 @@ impl RailApp {
         }
     }
 
-    /// The vehicles of a train, with scissors between them. Returns where it was cut.
-    fn vehicle_chips(ui: &mut Ui, pal: &crate::theme::Palette, t: &model::sim::Train) -> Option<usize> {
-        let mut cut = None;
+    /// The vehicles of a train, with scissors between them. Returns what was clicked.
+    fn vehicle_chips(ui: &mut Ui, pal: &crate::theme::Palette, t: &model::sim::Train) -> Option<Chip> {
+        let mut done = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = UVec2::new(3.0, 4.0);
             ui.spacing_mut().button_padding = UVec2::splat(2.0);
@@ -458,11 +480,21 @@ impl RailApp {
                 let [r, g, b] = t.vehicle_color(k);
                 let engine = v.kind == model::sim::VehicleKind::Loco;
                 let (chip, resp) =
-                    ui.allocate_exact_size(UVec2::new(if engine { 30.0 } else { 24.0 }, 14.0), Sense::hover());
+                    ui.allocate_exact_size(UVec2::new(if engine { 30.0 } else { 24.0 }, 14.0), Sense::click());
                 let round = if engine { 6.0 } else { 2.0 };
                 ui.painter().rect_filled(chip, round, Color32::from_rgb(r, g, b));
                 let name = if v.name.is_empty() { v.kind.label_fr() } else { &v.name };
-                resp.on_hover_text(name);
+                // which way it faces: the front of the train is on the left
+                let (c, s) = (chip.center(), if v.turned { -1.0 } else { 1.0 });
+                let tip = [UVec2::new(-4.0 * s, 0.0), UVec2::new(2.5 * s, -3.5), UVec2::new(2.5 * s, 3.5)];
+                let ink = Color32::from_white_alpha(200);
+                ui.painter().add(egui::Shape::convex_polygon(tip.map(|d| c + d).to_vec(), ink, Stroke::NONE));
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Retourner {name} {}", k + 1))
+                });
+                if resp.on_hover_text(format!("{name} · clic : retourner")).clicked() {
+                    done = Some(Chip::Turn(k));
+                }
                 if k + 1 < t.consist.len() {
                     let b = egui::Button::new(RichText::new("✂").color(pal.text_weak)).min_size(UVec2::splat(22.0));
                     let r = ui
@@ -470,12 +502,12 @@ impl RailApp {
                         .on_hover_text("Dételer ici")
                         .on_disabled_hover_text("Arrêtez d'abord le train pour le dételer");
                     if r.clicked() {
-                        cut = Some(k);
+                        done = Some(Chip::Cut(k));
                     }
                 }
             }
         });
-        cut
+        done
     }
 
     // ------------------------------------------------------------------ canvas
@@ -599,7 +631,7 @@ impl RailApp {
             self.cam.pan(resp.drag_delta());
         }
         let net = self.network().clone();
-        let hover = resp.hover_pos();
+        let hover = resp.hover_pos().filter(|_| !self.edit_ui.taking_picture());
         self.pointer_world = hover.map(|p| self.cam.to_world(p));
         let world = self.pointer_world;
         let Under { signal: signal_under, train: train_under, part: part_under, turnout: turnout_under } =
@@ -619,11 +651,12 @@ impl RailApp {
         painter.rect_filled(resp.rect, 0.0, pal.canvas);
         self.draw_backdrop(&painter);
         self.draw_decor_under(&painter, &ctx);
+        self.draw_clearance(&painter);
         self.draw_blocks(&painter, part_under);
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             let look = if turnout_under == Some(p.id) && self.tool == Tool::Drive && train_under.is_none() {
-                PartLook { halo: Some(pal.accent.gamma_multiply(0.25)), alpha: 1.0 }
+                PartLook { halo: Some(pal.accent.gamma_multiply(0.25)), alpha: 1.0, ..PartLook::NORMAL }
             } else {
                 PartLook::NORMAL
             };
@@ -672,6 +705,8 @@ impl RailApp {
                 self.draw_signal(&painter, p, dir, Aspect::Clear, false, 0.45);
             }
         }
+        self.draw_names(&painter);
+        self.draw_clashes(&painter);
         // signals
         for (i, s) in self.layout.signals.iter().enumerate() {
             if let Some((p, dir)) = signal_marker(&self.layout, s) {
@@ -718,6 +753,13 @@ impl RailApp {
                     Stroke::new(1.0, Color32::from_black_alpha(140))
                 };
                 painter.add(Shape::convex_polygon(quad, fill, outline));
+                if t.consist[k].kind == model::sim::VehicleKind::Loco && half > 3.0 {
+                    // the nose, at the end it faces
+                    let (nose, back) = if t.consist[k].turned { (sb, d) } else { (sa, -d) };
+                    let c = nose + back * (half * 1.1);
+                    let ink = Stroke::new((half * 0.22).max(1.0), Color32::from_black_alpha(120));
+                    painter.line_segment([c + n * 0.7, c - n * 0.7], ink);
+                }
                 if loco {
                     // headlight at the front
                     painter.circle_filled(

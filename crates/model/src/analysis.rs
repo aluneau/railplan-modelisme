@@ -170,6 +170,7 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
 
     // Bill of materials and extents.
     let mut bom: HashMap<&str, BomLine> = HashMap::new();
+    let mut cuts: HashMap<&str, (f64, Vec<f64>)> = HashMap::new();
     for p in &layout.parts {
         let def = layout.def_of(p);
         a.track_length += def.length();
@@ -179,19 +180,30 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
         }
         a.bounds = a.bounds.union(b);
         let flex = def.system == crate::FLEX_SYSTEM;
-        let key: &str = if flex { crate::FLEX_SYSTEM } else { &p.def };
+        let cut = crate::pieces::cut_of(&p.def);
+        let key: &str = if flex { crate::FLEX_SYSTEM } else { cut.map_or(p.def.as_str(), |c| c.0) };
         let line = bom.entry(key).or_insert_with(|| BomLine {
-            def: if flex { crate::FLEX_SYSTEM.into() } else { def.id.clone() },
+            def: key.to_owned(),
             system: def.system.clone(),
             article: def.article.clone(),
             scale: def.scale.clone(),
-            description: if flex { "Voie flexible".into() } else { def.description.clone() },
+            description: if flex {
+                "Voie flexible".into()
+            } else {
+                crate::pieces::whole_description(&def.description).to_owned()
+            },
             kind: if flex { PartKind::Other } else { def.kind },
             count: 0,
             length: 0.0,
         });
-        line.count += 1;
         line.length += def.length();
+        match cut {
+            Some((_, whole, left)) => cuts.entry(key).or_insert((whole, Vec::new())).1.push(left),
+            None => line.count += 1,
+        }
+    }
+    for (key, (whole, lengths)) in cuts {
+        bom.get_mut(key).unwrap().count += crate::pieces::pieces_needed(whole, &lengths);
     }
     a.bom = bom.into_values().collect();
     a.bom.sort_by(|x, y| (x.is_flex(), x.kind as u8, &x.article).cmp(&(y.is_flex(), y.kind as u8, &y.article)));

@@ -15,8 +15,22 @@ impl RailApp {
     /// A placed part, drawn according to what it runs on.
     pub(super) fn draw_track(&self, painter: &egui::Painter, p: &PlacedPart, look: &PartLook) {
         let def = self.layout.def_of(p);
-        let alpha = if p.structure == Structure::Tunnel { look.alpha * 0.35 } else { look.alpha };
-        render::draw_part(painter, &self.cam, def, &p.transform, &PartLook { halo: look.halo, alpha }, &self.pal);
+        let show = &self.settings.show;
+        let tunnel = p.structure == Structure::Tunnel;
+        if tunnel && show.tunnels == super::arrange::Tunnels::Hidden && look.halo.is_none() {
+            return;
+        }
+        let faded = tunnel && show.tunnels != super::arrange::Tunnels::Plain;
+        let alpha = if faded { look.alpha * 0.35 } else { look.alpha };
+        let track = model::pieces::TrackLook { no_ties: p.look.no_ties || !show.ties, ..p.look };
+        render::draw_part(
+            painter,
+            &self.cam,
+            def,
+            &p.transform,
+            &PartLook { halo: look.halo, alpha, track },
+            &self.pal,
+        );
         if p.structure == Structure::Ground {
             return;
         }
@@ -61,6 +75,11 @@ impl RailApp {
             self.straighten_selection(id);
             ui.close();
         }
+        let tip = "Mettre parallèle à une autre voie, un trait du décor ou un bord de table";
+        if ui.button("Aligner sur…").on_hover_text(tip).clicked() {
+            self.start_align();
+            ui.close();
+        }
         if ui.button("Retourner (miroir)").on_hover_text("Échange gauche et droite, aiguillages compris").clicked() {
             self.mirror_selection();
             ui.close();
@@ -98,6 +117,10 @@ impl RailApp {
             }
             if ui.button("Redresser").on_hover_text("Aligne la voie sur les bords de la table").clicked() {
                 self.straighten_selection(id);
+            }
+            let tip = "Mettre parallèle à une autre voie, un trait du décor ou un bord de table";
+            if ui.button("Aligner sur…").on_hover_text(tip).clicked() {
+                self.start_align();
             }
             if ui.button("Miroir").on_hover_text("Échange gauche et droite, aiguillages compris").clicked() {
                 self.mirror_selection();

@@ -231,7 +231,7 @@ impl RailApp {
 
     /// Clicks and drags on the canvas while the table is being edited.
     pub(super) fn table_input(&mut self, resp: &egui::Response, ctx: &egui::Context) {
-        let hover = resp.hover_pos();
+        let hover = resp.hover_pos().filter(|_| !self.edit_ui.taking_picture());
         if resp.clicked()
             && let Some(p) = hover
         {

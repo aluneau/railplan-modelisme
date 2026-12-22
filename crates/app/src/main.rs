@@ -10,10 +10,18 @@ mod render;
 mod scene3d;
 mod theme;
 
+/// The window's icon (X11, Windows) and the one in the Dock.
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon/railplan.png")).unwrap_or_default()
+}
+
 fn options(multisampling: u16, depth_buffer: u8) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("railplan")
+            // the name of the menu entry on Linux, which gives the icon under Wayland
+            .with_app_id("railplan")
+            .with_icon(icon())
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([960.0, 600.0]),
         // for the 3D view
@@ -35,4 +43,13 @@ fn main() -> eframe::Result {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_icon_can_be_read() {
+        let i = super::icon();
+        assert_eq!((i.width, i.height, i.rgba.len()), (512, 512, 512 * 512 * 4));
+    }
 }

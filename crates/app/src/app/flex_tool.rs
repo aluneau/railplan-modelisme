@@ -4,8 +4,8 @@ use super::{RailApp, ToastKind};
 use crate::render::{self, PartLook};
 use egui::{FontId, Rect, Stroke, StrokeKind, Vec2 as UVec2};
 use geom::{Pose, Segment, Vec2};
+use model::EndRef;
 use model::flex;
-use model::{EndRef, PartId};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -103,7 +103,7 @@ impl RailApp {
             &self.cam,
             &def,
             &place,
-            &PartLook { halo: Some(pal.accent.gamma_multiply(0.3)), alpha: 0.6 },
+            &PartLook { halo: Some(pal.accent.gamma_multiply(0.3)), alpha: 0.6, ..PartLook::NORMAL },
             &pal,
         );
         let gauge = catalog::gauge_mm(&plan.scale);
@@ -132,27 +132,5 @@ impl RailApp {
             StrokeKind::Inside,
         );
         painter.galley(rect.min + UVec2::new(8.0, 5.0), g, color);
-    }
-
-    /// Cut a flex piece in two at the point nearest `at`.
-    pub(super) fn split_flex(&mut self, id: PartId, at: Vec2) {
-        let Some(p) = self.layout.part(id) else { return };
-        let def = self.layout.def_of(p).clone();
-        if def.system != model::FLEX_SYSTEM || def.ends.len() != 2 {
-            self.notify("Seule la voie flexible se coupe", ToastKind::Info);
-            return;
-        }
-        let world = self.layout.world_segments(p);
-        let (Some(e0), Some(e1)) = (self.layout.world_end(id, 0), self.layout.world_end(id, 1)) else { return };
-        let Some((a, b, cut)) = flex::split(&world, e0.pos, at) else {
-            self.notify("Coupez un peu plus loin des extrémités", ToastKind::Info);
-            return;
-        };
-        let (da, pa) = flex::flex_part(&def.scale, &a, e0, cut);
-        let (db, pb) = flex::flex_part(&def.scale, &b, Pose::new(cut.pos, cut.heading + PI), e1);
-        // heights, signals, layer and structure stay with the two halves
-        self.edit(|l| l.replace_with(id, vec![(da, pa), (db, pb)], 1));
-        self.selection.clear();
-        self.notify("Voie coupée en deux", ToastKind::Success);
     }
 }

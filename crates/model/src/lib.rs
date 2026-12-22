@@ -2,6 +2,7 @@
 //! and analysis (connections, open ends, gaps, bill of materials).
 
 mod analysis;
+pub mod clearance;
 pub mod control;
 pub mod decor;
 pub mod dxf;
@@ -12,6 +13,7 @@ pub mod handlaid;
 mod history;
 pub mod linework;
 pub mod network;
+pub mod pieces;
 pub mod shaping;
 pub mod sim;
 pub mod table;
@@ -63,6 +65,11 @@ pub struct PlacedPart {
     /// Parts with the same number are picked together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<u32>,
+    #[serde(default, skip_serializing_if = "pieces::TrackLook::is_normal")]
+    pub look: pieces::TrackLook,
+    /// How far its name was moved from the middle of the piece.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<Vec2>,
 }
 
 /// What the track runs on: drawn differently, so hidden track stays readable.
@@ -315,6 +322,8 @@ impl Layout {
             layer: self.current_layer,
             structure: Structure::Ground,
             group: None,
+            look: Default::default(),
+            label: None,
         });
         id
     }
@@ -387,16 +396,27 @@ impl Layout {
         self.defs.retain(|k, _| used.contains(k));
     }
 
+    /// Scenery grouped with some track goes where it goes.
+    fn move_mates(&mut self, ids: &[PartId], motion: &Pose) {
+        for d in self.decor_mates(ids) {
+            if let Some(d) = self.decor_mut(d) {
+                d.shape.transform(motion);
+            }
+        }
+    }
+
     pub fn translate(&mut self, ids: &[PartId], delta: Vec2) {
         for p in self.parts.iter_mut().filter(|p| ids.contains(&p.id)) {
             p.transform.pos = p.transform.pos + delta;
         }
+        self.move_mates(ids, &Pose::new(delta, 0.0));
     }
 
     pub fn rotate(&mut self, ids: &[PartId], pivot: Vec2, angle: f64) {
         for p in self.parts.iter_mut().filter(|p| ids.contains(&p.id)) {
             p.transform = p.transform.rotated_about(pivot, angle);
         }
+        self.move_mates(ids, &Pose::IDENTITY.rotated_about(pivot, angle));
     }
 
     /// Apply a rigid motion to a group of parts.
@@ -404,6 +424,7 @@ impl Layout {
         for p in self.parts.iter_mut().filter(|p| ids.contains(&p.id)) {
             p.transform = motion.compose(&p.transform);
         }
+        self.move_mates(ids, &motion);
     }
 
     /// Find the best snap for a group being moved: one of its free ends close to

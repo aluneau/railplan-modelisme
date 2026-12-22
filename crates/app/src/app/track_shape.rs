@@ -277,7 +277,7 @@ impl RailApp {
         if let Some(t) = &self.shape.turnout {
             match handlaid::turnout_pieces(&self.layout, t.part, t.at, t.shape) {
                 Ok((pieces, _)) => {
-                    let look = PartLook { halo: Some(pal.accent.gamma_multiply(0.45)), alpha: 1.0 };
+                    let look = PartLook { halo: Some(pal.accent.gamma_multiply(0.45)), alpha: 1.0, ..PartLook::NORMAL };
                     for (def, place) in pieces.iter().filter(|(d, _)| d.ends.len() == 3) {
                         render::draw_part(painter, &self.cam, def, place, &look, &pal);
                     }

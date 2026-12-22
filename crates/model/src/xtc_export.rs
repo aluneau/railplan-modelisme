@@ -31,6 +31,12 @@ fn visible(s: crate::Structure) -> u8 {
     }
 }
 
+/// The same with the look of the track: 4 without sleepers, 16 on a roadbed of its own.
+fn shown(p: &crate::PlacedPart) -> u8 {
+    let bed = p.look.bed.is_some_and(|w| w > 0.0);
+    visible(p.structure) | if p.look.no_ties { 4 } else { 0 } | if bed { 16 } else { 0 }
+}
+
 /// Record rotation: degrees clockwise, in [0, 360), of a transform's counter-clockwise heading.
 fn rotation(heading: f64) -> f64 {
     let a = (-heading.to_degrees()).rem_euclid(360.0);
@@ -144,7 +150,7 @@ pub fn export_xtc(layout: &Layout) -> String {
             index[&p.id],
             p.layer,
             def.scale,
-            visible(p.structure),
+            shown(p),
             point(t.pos),
             rotation(t.heading),
             title(def)

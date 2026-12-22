@@ -157,6 +157,9 @@ impl RailApp {
     /// Background image, then areas and lines: everything that goes under the track.
     pub(super) fn draw_decor_under(&mut self, painter: &egui::Painter, ctx: &egui::Context) {
         self.draw_background(painter, ctx);
+        if !self.settings.show.scenery && self.mode != Mode::Decor {
+            return;
+        }
         let dim = if matches!(self.mode, Mode::Decor | Mode::Operate) { 1.0 } else { 0.6 };
         for d in &self.layout.decor {
             if !self.layout.layer_visible(d.layer) || !(d.shape.is_area() || matches!(d.shape, Shape::Line { .. })) {
@@ -168,6 +171,9 @@ impl RailApp {
 
     /// Labels and dimensions, over the track.
     pub(super) fn draw_decor_over(&self, painter: &egui::Painter) {
+        if !self.settings.show.scenery && self.mode != Mode::Decor {
+            return;
+        }
         for d in &self.layout.decor {
             if !self.layout.layer_visible(d.layer) || d.shape.is_area() || matches!(d.shape, Shape::Line { .. }) {
                 continue;
@@ -178,7 +184,7 @@ impl RailApp {
 
     /// A shape being drawn, as it will look.
     fn draw_shape(&self, painter: &egui::Painter, shape: &Shape, alpha: f32) {
-        let d = Decor { id: 0, layer: 0, shape: shape.clone(), style: self.decor_style };
+        let d = Decor { id: 0, layer: 0, shape: shape.clone(), style: self.decor_style, group: None };
         self.draw_decor(painter, &d, alpha);
     }
 
@@ -672,6 +678,7 @@ impl RailApp {
         let mut shape = d.shape.clone();
         let mut layer = d.layer;
         let mut style = d.style;
+        self.group_row(ui);
         let shape_kind = shape.clone();
         ui.label(bold(shape.label_fr()));
         let focus = std::mem::take(&mut self.focus_text);
@@ -779,8 +786,7 @@ impl RailApp {
                 self.duplicate_decor();
             }
             if ui.button("Supprimer").on_hover_text("⌫").clicked() {
-                self.edit(|l| l.remove_decor(&[id]));
-                self.decor_sel = None;
+                self.remove_chosen();
             }
         });
         ui.horizontal(|ui| {
@@ -926,6 +932,15 @@ impl RailApp {
         }
     }
 
+    fn remove_chosen(&mut self) {
+        let (parts, items) = (std::mem::take(&mut self.selection), self.decor_chosen());
+        self.edit(|l| {
+            l.remove(&parts);
+            l.remove_decor(&items);
+        });
+        self.choose_decor(None);
+    }
+
     fn duplicate_decor(&mut self) {
         let Some(id) = self.decor_sel else { return };
         let Some(d) = self.layout.decor.iter().find(|d| d.id == id).cloned() else { return };
@@ -942,7 +957,7 @@ impl RailApp {
             if self.decor_tool != DecorTool::Select || !self.decor_pts.is_empty() {
                 self.set_decor_tool(DecorTool::Select);
             } else {
-                self.decor_sel = None;
+                self.choose_decor(None);
             }
         }
         if take(Key::Enter) {
@@ -953,11 +968,13 @@ impl RailApp {
                 self.set_decor_tool(tool);
             }
         }
-        if (take(Key::Delete) || take(Key::Backspace))
-            && !self.remove_decor_point()
-            && let Some(id) = self.decor_sel.take()
-        {
-            self.edit(|l| l.remove_decor(&[id]));
+        if (take(Key::Delete) || take(Key::Backspace)) && !self.remove_decor_point() && self.decor_sel.is_some() {
+            self.remove_chosen();
+        }
+        for (m, tie) in [(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, false), (egui::Modifiers::COMMAND, true)] {
+            if ctx.input_mut(|i| i.consume_key(m, Key::G)) {
+                self.group_chosen(tie);
+            }
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::D)) {
             self.duplicate_decor();
@@ -966,7 +983,7 @@ impl RailApp {
             self.fit_pending = true;
         }
         // nudge
-        if let Some(id) = self.decor_sel {
+        if self.decor_sel.is_some() {
             let step = if ctx.input(|i| i.modifiers.shift) { 10.0 } else { 1.0 };
             let mut d = Vec2::ZERO;
             ctx.input_mut(|i| {
@@ -982,11 +999,8 @@ impl RailApp {
                 }
             });
             if d.length() > 0.0 {
-                self.edit(|l| {
-                    if let Some(x) = l.decor_mut(id) {
-                        x.shape.translate(d);
-                    }
-                });
+                let (parts, items) = (self.selection.clone(), self.decor_chosen());
+                self.edit(|l| l.move_all(&parts, &items, geom::Pose::new(d, 0.0)));
             }
         }
     }
@@ -1040,6 +1054,9 @@ impl RailApp {
     /// Snap to track ends when close (screen distance).
     pub(super) fn snap_point(&self, w: Vec2) -> Vec2 {
         let mut best = (10.0_f32, self.grid_point(w));
+        if !self.settings.show.magnet {
+            return best.1;
+        }
         for p in &self.layout.parts {
             for e in self.layout.world_ends(p) {
                 let d = self.cam.to_screen(e.pos).distance(self.cam.to_screen(w));
@@ -1071,7 +1088,7 @@ impl RailApp {
                 self.cam.pan(scroll);
             }
         }
-        let hover = resp.hover_pos();
+        let hover = resp.hover_pos().filter(|_| !self.edit_ui.taking_picture());
         let world = hover.map(|p| self.cam.to_world(p));
         self.pointer_world = world;
         let tol = (8.0 / self.cam.scale).max(2.0);
@@ -1097,7 +1114,11 @@ impl RailApp {
                 DecorTool::Select => {
                     self.decor_point = hover.and_then(|p| self.decor_handle_at(p)).filter(|h| !h.1).map(|h| h.0);
                     if self.decor_point.is_none() {
-                        self.decor_sel = hovered;
+                        if shift {
+                            self.choose_more(hovered, w, tol);
+                        } else {
+                            self.choose_decor(hovered);
+                        }
                     }
                 }
                 DecorTool::Text => {
@@ -1169,7 +1190,9 @@ impl RailApp {
                     if self.decor_sel != on_item {
                         self.decor_point = None;
                     }
-                    self.decor_sel = on_item;
+                    if !on_item.is_some_and(|id| self.decor_chosen().contains(&id)) {
+                        self.choose_decor(on_item);
+                    }
                     let corner = on_item.and_then(|id| self.layout.decor_mut(id)).map_or(p, |d| d.shape.bounds().min);
                     super::DecorDrag::Move { moved: false, grab: p - corner }
                 } else {
@@ -1209,7 +1232,8 @@ impl RailApp {
                         && let Some(p) = place
                     {
                         let d = p - x.shape.bounds().min;
-                        x.shape.translate(d);
+                        let (parts, items) = (self.selection.clone(), self.decor_chosen());
+                        self.layout.move_all(&parts, &items, geom::Pose::new(d, 0.0));
                         self.rev += 1;
                     }
                 }
@@ -1245,16 +1269,21 @@ impl RailApp {
         painter.rect_filled(resp.rect, 0.0, pal.canvas);
         self.draw_backdrop(&painter);
         self.draw_decor_under(&painter, &ctx);
+        self.draw_clearance(&painter);
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             if !self.layout.layer_visible(p.layer) {
                 continue;
             }
-            self.draw_track(&painter, p, &PartLook { halo: None, alpha: 0.55 });
+            let halo = self.selection.contains(&p.id).then(|| pal.accent.gamma_multiply(0.45));
+            self.draw_track(&painter, p, &PartLook { halo, alpha: 0.55, ..PartLook::NORMAL });
         }
         self.draw_decor_over(&painter);
+        self.draw_names(&painter);
+        self.draw_clashes(&painter);
         // selection and hover outlines
-        for (id, strong) in [(hovered, false), (self.decor_sel, true)] {
+        let more = self.decor_more.iter().map(|id| (Some(*id), true));
+        for (id, strong) in [(hovered, false), (self.decor_sel, true)].into_iter().chain(more) {
             let Some(d) = id.and_then(|id| self.layout.decor.iter().find(|d| d.id == id)) else { continue };
             let b = d.drawn().bounds();
             let r = Rect::from_two_pos(self.cam.to_screen(b.min), self.cam.to_screen(b.max)).expand(4.0);
@@ -1328,7 +1357,7 @@ impl RailApp {
         self.calibration_popup(&ctx);
     }
 
-    fn tag(&self, painter: &egui::Painter, at: Pos2, text: &str) {
+    pub(super) fn tag(&self, painter: &egui::Painter, at: Pos2, text: &str) {
         let pal = self.pal;
         let g = painter.layout_no_wrap(text.to_owned(), FontId::proportional(12.0), pal.text);
         let r = Rect::from_min_size(at, g.size()).expand2(UVec2::new(8.0, 5.0));

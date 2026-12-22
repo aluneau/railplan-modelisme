@@ -1,0 +1,726 @@
+//! What is shown on the plan (names, sleepers, tunnels, clearances), and work on single pieces of
+//! track: single curves, cutting, lining up, look. Printing and going back to the saved file too.
+
+use super::{Mode, RailApp, ToastKind, bold, keys, plural};
+use crate::library::{Named, fr, small_field};
+use crate::render::{self, PartLook};
+use egui::{Align2, Color32, FontId, Rect, RichText, Stroke, StrokeKind, Ui, Vec2 as UVec2};
+use geom::Vec2;
+use model::clearance::{Car, Envelope};
+use model::pieces::{Curve, along_end};
+use model::{EndRef, Layout, PartId};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Names {
+    #[default]
+    None,
+    Article,
+    Length,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+pub enum Tunnels {
+    #[default]
+    Faded,
+    Plain,
+    Hidden,
+}
+
+/// What the user wants to see.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Show {
+    pub names: Names,
+    /// Size of the names (points).
+    pub name_size: f32,
+    pub ties: bool,
+    pub ends: bool,
+    pub scenery: bool,
+    pub tunnels: Tunnels,
+    /// The room a long car needs.
+    pub clearance: bool,
+    /// Track moved near a free end jumps to it.
+    pub magnet: bool,
+    /// Length and width of that car when typed (mm); the usual coach otherwise.
+    pub car: Option<(f64, f64)>,
+}
+
+impl Default for Show {
+    fn default() -> Self {
+        Show {
+            names: Names::None,
+            name_size: 11.0,
+            ties: true,
+            ends: true,
+            scenery: true,
+            tunnels: Tunnels::Faded,
+            clearance: false,
+            magnet: true,
+            car: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurveBy {
+    Center,
+    Chord,
+    Tangent,
+}
+
+impl CurveBy {
+    pub const ALL: [(CurveBy, &str, &str); 3] = [
+        (CurveBy::Center, "Par le centre", "Le centre, le départ, puis jusqu'où tourner"),
+        (CurveBy::Chord, "Par la corde", "Les deux bouts, puis le bombement"),
+        (CurveBy::Tangent, "Par la tangente", "Le départ, la direction, puis l'arrivée"),
+    ];
+    fn hint(self, clicked: usize) -> &'static str {
+        match (self, clicked) {
+            (CurveBy::Center, 0) => "Courbe : cliquez le centre · Échap : terminer",
+            (CurveBy::Center, 1) => "Cliquez le départ de la courbe : il donne le rayon",
+            (CurveBy::Center, _) => "Cliquez jusqu'où tourner · ⇧ : rayon au centimètre, angle à 5°",
+            (CurveBy::Chord, 0) => "Courbe : cliquez un bout · Échap : terminer",
+            (CurveBy::Chord, 1) => "Cliquez l'autre bout",
+            (CurveBy::Chord, _) => "Écartez la souris pour bomber la courbe, puis cliquez · ⇧ : rayon au centimètre",
+            (CurveBy::Tangent, 0) => {
+                "Courbe : cliquez le départ, ou un point orange pour le prolonger · Échap : terminer"
+            }
+            (CurveBy::Tangent, 1) => "Cliquez dans la direction du départ",
+            (CurveBy::Tangent, _) => "Cliquez l'arrivée · ⇧ : rayon au centimètre, angle à 5°",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Arrange {
+    /// The curve tool, and what was clicked so far.
+    pub curve: Option<(CurveBy, Vec<Vec2>)>,
+    /// Waiting for a click on what to line the selection up with.
+    pub align: bool,
+    /// Name being moved, and from the pointer to it.
+    drag: Option<(PartId, Vec2)>,
+    /// Names as drawn last: what the pointer can take.
+    names: Vec<(PartId, Rect)>,
+    envelope: Option<(u64, Car, Arc<Envelope>)>,
+    pub print: bool,
+}
+
+impl Arrange {
+    pub fn busy(&self) -> bool {
+        self.curve.is_some() || self.align
+    }
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+}
+
+impl RailApp {
+    // ------------------------------------------------------------------ view menu
+
+    pub(super) fn show_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(290.0);
+        let show = &mut self.settings.show;
+        ui.label(bold("Nom des pièces"));
+        ui.horizontal(|ui| {
+            for (n, label) in
+                [(Names::None, "Aucun"), (Names::Article, "Référence"), (Names::Length, "Référence et longueur")]
+            {
+                ui.selectable_value(&mut show.names, n, label);
+            }
+        });
+        if show.names != Names::None {
+            ui.add(egui::Slider::new(&mut show.name_size, 8.0..=20.0).text("Taille").show_value(false));
+            ui.label(RichText::new("Glissez un nom pour le déplacer.").small().color(self.pal.text_weak));
+        }
+        ui.separator();
+        ui.checkbox(&mut show.ties, "Traverses");
+        ui.checkbox(&mut show.ends, "Extrémités libres");
+        ui.checkbox(&mut show.scenery, "Décor");
+        ui.horizontal(|ui| {
+            ui.label("Voies en tunnel");
+            for (t, label) in
+                [(Tunnels::Faded, "estompées"), (Tunnels::Plain, "normales"), (Tunnels::Hidden, "cachées")]
+            {
+                ui.selectable_value(&mut show.tunnels, t, label);
+            }
+        });
+        ui.separator();
+        ui.checkbox(&mut show.clearance, "Gabarit des véhicules")
+            .on_hover_text("La place que prend une longue voiture ; en rouge, là où deux voies sont trop proches");
+        if show.clearance {
+            let usual = Car::coach(self.layout.main_scale().map_or(87.0, |s| catalog::scale_ratio(&s)));
+            let mut car = show.car.unwrap_or((usual.length, usual.width));
+            let was = car;
+            ui.horizontal(|ui| {
+                ui.label("Voiture");
+                ui.add(small_field(&mut car.0, 40.0..=1500.0)).on_hover_text("Longueur");
+                ui.label("×");
+                ui.add(small_field(&mut car.1, 5.0..=200.0)).on_hover_text("Largeur");
+                if show.car.is_some() && ui.small_button("Voiture type").clicked() {
+                    show.car = None;
+                }
+            });
+            if car != was {
+                show.car = Some(car);
+            }
+        }
+        ui.separator();
+        ui.checkbox(&mut show.magnet, "Aimanter les voies et les tracés")
+            .on_hover_text("Ce qu'on approche d'une extrémité s'y raccorde tout seul");
+    }
+
+    // ------------------------------------------------------------------ names of the pieces
+
+    /// The names, over the track.
+    pub(super) fn draw_names(&mut self, painter: &egui::Painter) {
+        self.arrange.names.clear();
+        let show = self.settings.show;
+        if show.names == Names::None {
+            return;
+        }
+        let pal = self.pal;
+        // those placed by hand first
+        let (by_hand, usual): (Vec<_>, Vec<_>) = self.layout.parts.iter().partition(|p| p.label.is_some());
+        for p in by_hand.into_iter().chain(usual) {
+            if !self.layout.layer_visible(p.layer) {
+                continue;
+            }
+            let def = self.layout.def_of(p);
+            let long = model::units::small(def.length());
+            let text = match show.names {
+                Names::Length if !def.article.is_empty() => format!("{} · {long}", def.article),
+                _ if def.article.is_empty() => long,
+                _ => def.article.clone(),
+            };
+            // too far away to be read: only those that were placed by hand
+            if self.cam.len(def.length()) < 24.0 && p.label.is_none() {
+                continue;
+            }
+            let Some(at) = self.layout.label_pos(p) else { continue };
+            let c = self.cam.to_screen(at);
+            let g = painter.layout_no_wrap(text, FontId::proportional(show.name_size), pal.text);
+            let r = Rect::from_center_size(c, g.size()).expand2(UVec2::new(4.0, 1.0));
+            // no name over another: the missing ones come out when zooming in
+            if p.label.is_none() && self.arrange.names.iter().any(|(_, o)| o.intersects(r)) {
+                continue;
+            }
+            if let Some(by) = p.label.filter(|l| self.cam.len(l.length()) > 24.0) {
+                painter.line_segment([c, self.cam.to_screen(at - by)], Stroke::new(1.0, pal.text_weak));
+            }
+            painter.rect_filled(r, 4.0, pal.card.gamma_multiply(0.88));
+            painter.galley(r.min + UVec2::new(4.0, 1.0), g, pal.text);
+            self.arrange.names.push((p.id, r));
+        }
+    }
+
+    /// Moving a name with the mouse. True when it took the pointer.
+    pub(super) fn names_input(&mut self, resp: &egui::Response, ctx: &egui::Context) -> bool {
+        let pos = ctx.input(|i| i.pointer.latest_pos());
+        if resp.drag_started()
+            && let Some(p) = ctx.input(|i| i.pointer.press_origin())
+            && let Some(&(id, r)) = self.arrange.names.iter().rev().find(|(_, r)| r.contains(p))
+        {
+            self.history.record(&self.layout);
+            self.arrange.drag = Some((id, self.cam.to_world(r.center()) - self.cam.to_world(p)));
+        }
+        let Some((id, grab)) = self.arrange.drag else {
+            if resp.hover_pos().is_some_and(|p| self.arrange.names.iter().any(|(_, r)| r.contains(p))) {
+                ctx.set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            return false;
+        };
+        if let Some(w) = pos.map(|p| self.cam.to_world(p) + grab)
+            && let Some(p) = self.layout.parts.iter_mut().find(|p| p.id == id)
+        {
+            let now = p.label.take();
+            let home = self.layout.part(id).and_then(|p| self.layout.label_pos(p));
+            let by = home.map(|h| w - h).or(now);
+            // dropped back home, it is in its usual place again
+            let by = by.filter(|b| self.cam.len(b.length()) > 5.0);
+            self.layout.parts.iter_mut().filter(|p| p.id == id).for_each(|p| p.label = by);
+            self.rev += 1;
+        }
+        if resp.drag_stopped() || !ctx.input(|i| i.pointer.any_down()) {
+            self.arrange.drag = None;
+        }
+        true
+    }
+
+    // ------------------------------------------------------------------ clearances
+
+    /// What a long car sweeps, under the track.
+    pub(super) fn draw_clearance(&mut self, painter: &egui::Painter) {
+        if !self.settings.show.clearance || self.layout.parts.is_empty() {
+            return;
+        }
+        let usual = Car::coach(self.layout.main_scale().map_or(87.0, |s| catalog::scale_ratio(&s)));
+        let car = self.settings.show.car.map_or(usual, |(length, width)| Car { length, width });
+        let fresh = self.arrange.envelope.as_ref().is_some_and(|(r, c, _)| *r == self.rev && *c == car);
+        if !fresh {
+            let heights = self.elevations().clone();
+            let net = self.network().clone();
+            let e = model::clearance::envelope(&self.layout, &net, &heights, &car);
+            self.arrange.envelope = Some((self.rev, car, Arc::new(e)));
+        }
+        let e = self.arrange.envelope.as_ref().unwrap().2.clone();
+        // an opaque tint: the outlines overlap without getting darker
+        let [r, g, b, _] = self.pal.accent.to_array();
+        let [x, y, z, _] = self.pal.canvas.to_array();
+        let mix = |a: u8, b: u8| ((u16::from(a) + 3 * u16::from(b)) / 4) as u8;
+        let tint = Color32::from_rgb(mix(r, x), mix(g, y), mix(b, z));
+        for q in &e.outlines {
+            let pts = q.iter().map(|p| self.cam.to_screen(*p)).collect();
+            painter.add(egui::Shape::convex_polygon(pts, tint, Stroke::NONE));
+        }
+    }
+
+    /// Where two tracks are too close, over the track.
+    pub(super) fn draw_clashes(&self, painter: &egui::Painter) {
+        if !self.settings.show.clearance {
+            return;
+        }
+        let Some((_, _, e)) = &self.arrange.envelope else { return };
+        for c in &e.clashes {
+            let at = self.cam.to_screen(*c);
+            painter.circle(at, 13.0, self.pal.error.gamma_multiply(0.25), Stroke::new(2.5, self.pal.error));
+            painter.text(at, Align2::CENTER_CENTER, "!", FontId::proportional(16.0), self.pal.error);
+        }
+    }
+
+    // ------------------------------------------------------------------ single curves
+
+    pub(super) fn curve_button(&mut self, ui: &mut Ui) {
+        let on = self.arrange.curve.as_ref().map(|c| c.0);
+        ui.menu_button("Courbe libre ▾", |ui| {
+            ui.set_min_width(290.0);
+            for (by, label, tip) in CurveBy::ALL {
+                let text = super::two_tone(&format!("{label}\n"), tip, &self.pal);
+                if ui.add(egui::Button::selectable(on == Some(by), text)).clicked() {
+                    self.start_curve(by);
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Une courbe du rayon voulu, posée n'importe où");
+    }
+
+    pub(super) fn start_curve(&mut self, by: CurveBy) {
+        self.flex_tool = false;
+        self.flex_from = None;
+        self.view3d.on = false;
+        self.arrange.align = false;
+        self.active_end = None;
+        self.arrange.curve = Some((by, Vec::new()));
+    }
+
+    /// The point meant by the pointer: a free end when near one.
+    fn curve_point(&self, over: Option<EndRef>, w: Vec2) -> Vec2 {
+        match over.filter(|_| self.settings.show.magnet).and_then(|e| along_end(&self.layout, e)) {
+            Some((p, _)) => p,
+            None => self.grid_point(w),
+        }
+    }
+
+    fn curve_now(&self, over: Option<EndRef>, w: Vec2, round: bool) -> Option<Curve> {
+        let (by, pts) = self.arrange.curve.as_ref()?;
+        let &[a, b] = &pts[..] else { return None };
+        let c = self.curve_point(over, w);
+        match by {
+            CurveBy::Center => Curve::from_center(a, b, c, round),
+            CurveBy::Chord => Curve::from_chord(a, b, c, round),
+            CurveBy::Tangent => Curve::from_tangent(a, b - a, c, round),
+        }
+    }
+
+    pub(super) fn curve_click(&mut self, over: Option<EndRef>, w: Vec2, round: bool) {
+        let p = self.curve_point(over, w);
+        let onto = over.and_then(|e| along_end(&self.layout, e));
+        let curve = self.curve_now(over, w, round);
+        let Some((by, pts)) = &mut self.arrange.curve else { return };
+        if pts.len() < 2 {
+            if pts.last().is_some_and(|q| q.distance(p) < 1.0) {
+                return;
+            }
+            pts.push(p);
+            // from a free end the direction is known
+            if let (CurveBy::Tangent, 1, Some((p, d))) = (*by, pts.len(), onto) {
+                pts.push(p + d * 100.0);
+            }
+            return;
+        }
+        let Some(curve) = curve else {
+            self.notify("Cette courbe est impossible : cliquez ailleurs", ToastKind::Info);
+            return;
+        };
+        if !self.layer_ready() {
+            return;
+        }
+        pts_clear(&mut self.arrange);
+        let scale = self.current_scale();
+        let (def, place) = curve.part(&scale);
+        let id = self.edit(|l| l.add_part(&Arc::new(def), place));
+        self.selection = vec![id];
+    }
+
+    pub(super) fn curve_hint(&self) -> Option<&'static str> {
+        if self.arrange.align {
+            return Some("Cliquez une voie, un trait du décor ou un bord de table auquel s'aligner · Échap : annuler");
+        }
+        self.arrange.curve.as_ref().map(|(by, pts)| by.hint(pts.len()))
+    }
+
+    /// Escape: forget the points, then put the tool away. False when there was nothing to stop.
+    pub(super) fn stop_arranging(&mut self) -> bool {
+        let busy = self.arrange.busy();
+        self.arrange.align = false;
+        match &mut self.arrange.curve {
+            Some((_, pts)) if !pts.is_empty() => pts.clear(),
+            c => *c = None,
+        }
+        busy
+    }
+
+    pub(super) fn draw_arranging(
+        &mut self,
+        painter: &egui::Painter,
+        over: Option<EndRef>,
+        world: Option<Vec2>,
+        round: bool,
+    ) {
+        let Some(w) = world else { return };
+        let pal = self.pal;
+        let line = Stroke::new(1.5, pal.accent);
+        let at = |p: Vec2| self.cam.to_screen(p);
+        if self.arrange.align {
+            if let Some(turn) = self.align_turn(w) {
+                let dir = self.layout.direction_at(w, self.reach(), &self.selection).unwrap_or(0.0);
+                let u = Vec2::from_angle(dir) * (60.0 / self.cam.scale);
+                painter.line_segment([at(w - u), at(w + u)], Stroke::new(2.5, pal.accent));
+                self.tag(painter, at(w) + UVec2::splat(16.0), &format!("Pivoter de {}°", fr(turn.to_degrees(), 1)));
+            }
+            return;
+        }
+        let Some((by, pts)) = &self.arrange.curve else { return };
+        let now = self.curve_point(over, w);
+        painter.circle_stroke(at(now), 5.0, line);
+        for p in pts {
+            painter.circle_filled(at(*p), 4.0, pal.accent);
+        }
+        match (by, &pts[..]) {
+            (_, []) => {}
+            (CurveBy::Center, [c]) => {
+                painter.line_segment([at(*c), at(now)], line);
+                painter.circle_stroke(
+                    at(*c),
+                    self.cam.len(c.distance(now)),
+                    Stroke::new(1.0, pal.accent.gamma_multiply(0.4)),
+                );
+                let text = format!("Rayon {}", model::units::small(c.distance(now)));
+                self.tag(painter, at(now) + UVec2::splat(16.0), &text);
+            }
+            (_, [a]) => {
+                painter.line_segment([at(*a), at(now)], line);
+            }
+            (_, [a, b, ..]) => {
+                painter.line_segment([at(*a), at(*b)], Stroke::new(1.0, pal.accent.gamma_multiply(0.5)));
+                let Some(curve) = self.curve_now(over, w, round) else { return };
+                let scale = self.layout.main_scale().unwrap_or_else(|| "HO".into());
+                let (def, place) = curve.part(&scale);
+                let look = PartLook { halo: Some(pal.accent.gamma_multiply(0.3)), alpha: 0.6, ..PartLook::NORMAL };
+                render::draw_part(painter, &self.cam, &def, &place, &look, &pal);
+                let long = model::units::small(def.length());
+                let text = match curve.size() {
+                    Some((r, a)) => {
+                        format!("Rayon {} · {}° · {long}", model::units::small(r), fr(a.to_degrees(), 1))
+                    }
+                    None => format!("Droite · {long}"),
+                };
+                self.tag(painter, at(now) + UVec2::splat(16.0), &text);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ lining up, cutting
+
+    fn reach(&self) -> f64 {
+        (16.0 / self.cam.scale).max(8.0)
+    }
+
+    pub(super) fn start_align(&mut self) {
+        self.stop_arranging();
+        self.view3d.on = false;
+        self.arrange.align = true;
+    }
+
+    fn align_turn(&self, w: Vec2) -> Option<f64> {
+        let dir = self.layout.direction_at(w, self.reach(), &self.selection)?;
+        self.layout.turn_to(*self.selection.first()?, dir)
+    }
+
+    pub(super) fn align_click(&mut self, w: Vec2) {
+        match self.align_turn(w) {
+            Some(a) => {
+                self.arrange.align = false;
+                if a.abs() > 1e-9 {
+                    self.rotate_selection(a);
+                }
+                self.notify("Aligné ✔", ToastKind::Success);
+            }
+            None => self.notify("Cliquez sur une voie, un trait ou un bord de table", ToastKind::Info),
+        }
+    }
+
+    pub(super) fn cut_here(&mut self, id: PartId, at: Vec2) {
+        // tried on a copy first: a refusal must leave no undo step
+        let mut l = self.layout.clone();
+        match l.cut_part(id, at) {
+            Ok(_) => {
+                self.edit(|now| *now = l);
+                self.selection.clear();
+                self.last_attach = None;
+                self.notify("Voie coupée en deux", ToastKind::Success);
+            }
+            Err(e) => self.notify(e, ToastKind::Info),
+        }
+    }
+
+    // ------------------------------------------------------------------ look of the track
+
+    pub(super) fn look_section(&mut self, ui: &mut Ui, id: PartId) {
+        let Some(p) = self.layout.part(id) else { return };
+        let gauge = catalog::gauge_mm(&self.layout.def_of(p).scale);
+        let was = p.look;
+        let mut look = was;
+        egui::CollapsingHeader::new("Apparence de la voie").id_salt("look").show(ui, |ui| {
+            let mut ties = !look.no_ties;
+            ui.checkbox(&mut ties, "Traverses")
+                .on_hover_text("Sans traverses : une voie noyée dans une rue ou un dépôt");
+            look.no_ties = !ties;
+            ui.horizontal(|ui| {
+                let mut bed = look.bed != Some(0.0);
+                ui.checkbox(&mut bed, "Ballast");
+                if bed != (look.bed != Some(0.0)) {
+                    look.bed = if bed { None } else { Some(0.0) };
+                }
+                if bed {
+                    let mut w = look.bed_width(gauge);
+                    if ui.add(small_field(&mut w, gauge..=gauge * 12.0)).on_hover_text("Largeur").changed() {
+                        look.bed = Some(w);
+                    }
+                    if look.bed.is_some() && ui.small_button("Normal").clicked() {
+                        look.bed = None;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Trait des rails");
+                for (w, label) in [(0, "fin"), (1, "moyen"), (2, "épais")] {
+                    ui.selectable_value(&mut look.weight, w, label);
+                }
+            });
+        });
+        if look != was {
+            let ids = self.selection.clone();
+            // only what was changed, so that the other pieces keep the rest of theirs
+            self.edit_field(ui.ctx(), "look", |l| {
+                l.set_look(&ids, |x| {
+                    if look.no_ties != was.no_ties {
+                        x.no_ties = look.no_ties;
+                    }
+                    if look.bed != was.bed {
+                        x.bed = look.bed;
+                    }
+                    if look.weight != was.weight {
+                        x.weight = look.weight;
+                    }
+                });
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------ saved file, libraries
+
+    /// Go back to the file as it was saved last. One undo brings the work back.
+    pub(super) fn revert(&mut self) {
+        let Some(path) = self.file.clone() else { return };
+        match Layout::load(&path) {
+            Ok(l) => {
+                self.edit(|now| *now = l);
+                self.sim = Default::default();
+                self.trains_restored = false;
+                self.selection.clear();
+                self.active_end = None;
+                self.last_attach = None;
+                self.decor_sel = None;
+                self.mark_saved();
+                self.notify(
+                    keys("Version enregistrée retrouvée · ⌘Z pour reprendre votre travail"),
+                    ToastKind::Success,
+                );
+            }
+            Err(e) => self.notify(format!("Ouverture impossible : {e}"), ToastKind::Error),
+        }
+    }
+
+    /// Give every piece the shape it has in the catalogues now.
+    pub(super) fn update_from_catalogues(&mut self) {
+        let systems: std::collections::BTreeSet<String> =
+            self.layout.defs.values().map(|d| d.system.clone()).filter(|s| s != model::FLEX_SYSTEM).collect();
+        let user = crate::library::user_parts_path();
+        let mut found: std::collections::HashMap<String, Arc<catalog::PartDef>> = Default::default();
+        for i in 0..self.lib.entries.len() {
+            let e = &self.lib.entries[i];
+            let own = user.as_ref() == Some(&e.path);
+            if !own && !systems.iter().any(|s| e.title.contains(s.as_str()) || s.contains(&e.title)) {
+                continue;
+            }
+            if let Ok(l) = self.lib.get(i) {
+                found.extend(l.parts.iter().map(|p| (p.id.clone(), p.clone())));
+            }
+        }
+        let mut l = self.layout.clone();
+        let (changed, unknown) = l.update_defs(&found);
+        if changed > 0 {
+            self.edit(|now| *now = l);
+        }
+        let mut msg = match changed {
+            0 => "Toutes les pièces sont déjà à jour".to_owned(),
+            n => format!("{n} modèle{0} de pièce mis à jour", plural(n)),
+        };
+        if unknown > 0 {
+            msg += &format!(" · {unknown} introuvable{} dans les catalogues", plural(unknown));
+        }
+        self.notify(msg, if changed > 0 { ToastKind::Success } else { ToastKind::Info });
+    }
+
+    // ------------------------------------------------------------------ printing
+
+    pub(super) fn print_window(&mut self, ctx: &egui::Context) {
+        if !self.arrange.print {
+            return;
+        }
+        let a = self.analysis().clone();
+        let mut open = true;
+        let mut go = false;
+        egui::Window::new("Imprimer à taille réelle")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .pivot(Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.horizontal(|ui| {
+                    ui.label("Papier");
+                    let now = crate::pdf::paper(&self.settings.paper);
+                    egui::ComboBox::from_id_salt("paper").selected_text(now.label()).width(230.0).show_named(
+                        ui,
+                        "Papier",
+                        |ui| {
+                            for p in crate::pdf::PAPERS {
+                                if ui.selectable_label(p.name == now.name, p.label()).clicked() {
+                                    self.settings.paper = p.name.to_owned();
+                                }
+                            }
+                        },
+                    );
+                });
+                let paper = crate::pdf::paper(&self.settings.paper);
+                let n = crate::pdf::sheet_count(&self.layout, &a, paper);
+                ui.add_space(6.0);
+                ui.label(format!(
+                    "{n} feuille{0} à assembler, et une page d'aperçu avec la liste des pièces.",
+                    plural(n)
+                ));
+                ui.label(
+                    RichText::new("À l'impression, choisissez 100 % : ni ajusté, ni réduit.")
+                        .small()
+                        .color(self.pal.text_weak),
+                );
+                ui.add_space(8.0);
+                go = ui.add_enabled(n > 0, egui::Button::new("Enregistrer le PDF…")).clicked();
+            });
+        self.arrange.print &= open && !go;
+        if go {
+            self.export(super::ExportFormat::Pdf);
+        }
+    }
+
+    // ------------------------------------------------------------------ scenery and track together
+
+    /// Outline the scenery that goes with the chosen track.
+    pub(super) fn draw_mates(&self, painter: &egui::Painter) {
+        for id in self.layout.decor_mates(&self.selection) {
+            let Some(d) = self.layout.decor.iter().find(|d| d.id == id) else { continue };
+            let b = d.drawn().bounds();
+            let r = Rect::from_two_pos(self.cam.to_screen(b.min), self.cam.to_screen(b.max)).expand(4.0);
+            painter.rect_stroke(r, 4.0, Stroke::new(1.5, self.pal.accent.gamma_multiply(0.7)), StrokeKind::Outside);
+        }
+    }
+
+    /// Everything chosen in scenery mode.
+    pub(super) fn decor_chosen(&self) -> Vec<model::decor::DecorId> {
+        self.decor_sel.into_iter().chain(self.decor_more.iter().copied()).collect()
+    }
+
+    /// Choose one item, with what it is grouped with.
+    pub(super) fn choose_decor(&mut self, id: Option<model::decor::DecorId>) {
+        self.decor_sel = id;
+        let (parts, decor) = self.layout.with_all_mates(&[], id.as_slice());
+        self.selection = parts;
+        self.decor_more = decor.into_iter().filter(|d| Some(*d) != id).collect();
+    }
+
+    /// Add to what is chosen, or take away: scenery first, else the track under the pointer.
+    pub(super) fn choose_more(&mut self, decor: Option<model::decor::DecorId>, w: Vec2, tol: f64) {
+        let part = if decor.is_none() { self.layout.pick(w, tol) } else { None };
+        let (parts, items) = self.layout.with_all_mates(part.as_slice(), decor.as_slice());
+        let mut all = self.decor_chosen();
+        let on = parts.iter().all(|p| self.selection.contains(p)) && items.iter().all(|d| all.contains(d));
+        self.selection.retain(|p| !parts.contains(p));
+        all.retain(|d| !items.contains(d));
+        if !on {
+            self.selection.extend(parts);
+            all.extend(items);
+        }
+        self.decor_sel = all.first().copied();
+        self.decor_more = all.into_iter().skip(1).collect();
+    }
+
+    pub(super) fn group_chosen(&mut self, tie: bool) {
+        let (parts, decor) = (self.selection.clone(), self.decor_chosen());
+        let n = parts.len() + decor.len();
+        if n < 2 {
+            return;
+        }
+        self.edit(|l| l.group_all(&parts, &decor, tie));
+        let msg = if tie { "groupés : ils se déplacent ensemble" } else { "séparés" };
+        self.notify(format!("{n} éléments {msg}"), ToastKind::Info);
+    }
+
+    pub(super) fn group_row(&mut self, ui: &mut Ui) {
+        let n = self.selection.len() + self.decor_chosen().len();
+        if n < 2 || self.mode != Mode::Decor {
+            return;
+        }
+        let tied = self.layout.decor.iter().any(|d| d.group.is_some() && Some(d.id) == self.decor_sel);
+        ui.horizontal(|ui| {
+            ui.label(format!("{n} éléments choisis"));
+            if !tied && ui.button("Grouper").on_hover_text(keys("⌘G")).clicked() {
+                self.group_chosen(true);
+            }
+            if tied && ui.button("Dégrouper").on_hover_text(keys("⇧⌘G")).clicked() {
+                self.group_chosen(false);
+            }
+        });
+    }
+}
+
+fn pts_clear(a: &mut Arrange) {
+    if let Some((_, pts)) = &mut a.curve {
+        pts.clear();
+    }
+}

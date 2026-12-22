@@ -87,6 +87,12 @@ struct Settings {
     units: model::units::Units,
     #[serde(default)]
     grid: Grid,
+    /// What the plan shows.
+    #[serde(default)]
+    show: arrange::Show,
+    /// Paper to print on, by name; A4 when empty.
+    #[serde(default)]
+    paper: String,
 }
 
 /// The grid that holds what is moved and drawn.
@@ -244,6 +250,9 @@ pub struct RailApp {
     decor_style: model::decor::Style,
     /// Point of the chosen item that was clicked.
     decor_point: Option<usize>,
+    /// More scenery chosen with ⇧.
+    decor_more: Vec<model::decor::DecorId>,
+    arrange: arrange::Arrange,
     /// First of two lines to join.
     line_to_join: Option<model::decor::DecorId>,
     /// Distance of the next parallel line (mm).
@@ -352,6 +361,8 @@ impl RailApp {
             decor_drag: None,
             decor_style: Default::default(),
             decor_point: None,
+            decor_more: Vec::new(),
+            arrange: Default::default(),
             line_to_join: None,
             line_gap: 20.0,
             bg_tex: None,
@@ -417,6 +428,9 @@ impl RailApp {
                 "ruler" => {
                     self.edit_ui.ruler =
                         Some(vec![Vec2::new(500.0, 300.0), Vec2::new(1100.0, 300.0), Vec2::new(1300.0, 650.0)]);
+                }
+                s if s.starts_with("poster:") => {
+                    self.edit_ui.poster = Some((s[7..].into(), 0));
                 }
                 s if s.starts_with("png:") => self.edit_ui.picture = Some((s[4..].into(), 0)),
                 "order" => self.show_order = true,
@@ -695,7 +709,12 @@ impl RailApp {
             (false, true) => Some(*x),
             _ => None,
         });
-        self.edit(|l| l.remove(&sel));
+        self.edit(|l| {
+            // scenery grouped with the track goes with it
+            let mates = l.decor_mates(&sel);
+            l.remove(&sel);
+            l.remove_decor(&mates);
+        });
         self.selection.clear();
         self.last_attach = None;
         self.active_end = reopen;
@@ -958,10 +977,11 @@ impl RailApp {
         let analysis = self.analysis().clone();
         let (bytes, done) = match fmt {
             ExportFormat::Pdf => {
-                let sheets = crate::pdf::sheet_count(&self.layout, &analysis);
+                let paper = crate::pdf::paper(&self.settings.paper);
+                let sheets = crate::pdf::sheet_count(&self.layout, &analysis, paper);
                 (
-                    crate::pdf::layout_pdf(&self.layout, &analysis),
-                    format!("PDF prêt : aperçu + {sheets} feuille{} A4 à imprimer à 100 %", plural(sheets)),
+                    crate::pdf::layout_pdf(&self.layout, &analysis, paper),
+                    format!("PDF prêt : aperçu + {sheets} feuille{} {} à imprimer à 100 %", plural(sheets), paper.name),
                 )
             }
             ExportFormat::Svg => {
@@ -1036,6 +1056,7 @@ impl RailApp {
             &mut self.show_order,
             &mut self.edit_ui.notes,
             &mut self.edit_ui.prefs,
+            &mut self.arrange.print,
             &mut self.show_help,
         ];
         if let Some(w) = open.into_iter().find(|w| **w) {
@@ -1062,7 +1083,7 @@ impl RailApp {
             self.export(ExportFormat::Svg);
         }
         if take(cmd, Key::P) {
-            self.export(ExportFormat::Pdf);
+            self.arrange.print = true;
         }
         if take(cmd, Key::O) {
             self.leave(ctx, Leave::Open);
@@ -1143,7 +1164,9 @@ impl RailApp {
             self.lay_turnout();
         }
         if take(none, Key::Escape) {
-            if self.shaping() {
+            if self.stop_arranging() {
+                // a curve or a direction was being chosen
+            } else if self.shaping() {
                 self.stop_shaping();
             } else if self.edit_ui.ruler.is_some() || self.edit_ui.bring {
                 self.edit_ui.ruler = None;
@@ -1218,6 +1241,12 @@ impl RailApp {
                     self.save(true);
                     ui.close();
                 }
+                let can = self.file.is_some() && self.dirty();
+                let b = egui::Button::new("Revenir à la version enregistrée").min_size(UVec2::new(270.0, 0.0));
+                if ui.add_enabled(can, b).clicked() {
+                    self.revert();
+                    ui.close();
+                }
                 ui.separator();
                 if item(ui, "Préférences…", "⌘,") {
                     self.edit_ui.prefs = true;
@@ -1232,14 +1261,18 @@ impl RailApp {
                     ui.close();
                 }
                 if item(ui, "Imprimer à taille réelle (PDF)…", "⌘P") {
-                    self.export(ExportFormat::Pdf);
+                    self.arrange.print = true;
                     ui.close();
                 }
                 ui.menu_button("Exporter", |ui| {
                     ui.set_min_width(260.0);
-                    let text = two_tone("Image PNG\n", "La vue actuelle, plan ou 3D", &pal);
+                    let text = two_tone(
+                        "Image PNG…\n",
+                        "Tout le réseau ou la vue actuelle, jusqu'à la taille d'une affiche",
+                        &pal,
+                    );
                     if ui.add(egui::Button::new(text)).clicked() {
-                        self.picture_dialog();
+                        self.ask_picture();
                         ui.close();
                     }
                     for (fmt, title, sub) in [
@@ -1258,12 +1291,19 @@ impl RailApp {
                     self.open_part_designer(None);
                     ui.close();
                 }
+                if item(ui, "Mettre les pièces à jour des catalogues", "") {
+                    self.update_from_catalogues();
+                    ui.close();
+                }
                 if item(ui, "Commander les pièces…", "") {
                     self.show_order = true;
                     ui.close();
                 }
             });
             ui.menu_button("Édition ▾", |ui| self.edit_menu(ui));
+            let stay =
+                egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            egui::containers::menu::MenuButton::new("Affichage ▾").config(stay).ui(ui, |ui| self.show_menu(ui));
             ui.menu_button("Modèles ▾", |ui| {
                 ui.set_min_width(300.0);
                 for t in Template::ALL {
@@ -1414,7 +1454,7 @@ impl RailApp {
                 "Règle : cliquez deux points pour la distance, un troisième pour l'angle · Échap : ranger la règle"
             } else if self.edit_ui.bring {
                 "Cliquez le point orange de la voie à amener ici · Échap : annuler"
-            } else if let Some(h) = self.shaping_hint() {
+            } else if let Some(h) = self.curve_hint().or_else(|| self.shaping_hint()) {
                 h
             } else if self.active_end.is_some() {
                 "Cliquez une pièce du catalogue — ou S droite · C courbe · G/D aiguillage · Tab : changer le sens · ⌫ : retirer"
@@ -1507,6 +1547,7 @@ impl RailApp {
             {
                 self.toggle_flex();
             }
+            self.curve_button(ui);
             self.helix_button(ui);
         });
         self.helix_panel(ui);
@@ -1810,6 +1851,7 @@ impl RailApp {
                 self.angle_field(ui);
                 if let Some(&id) = self.selection.first() {
                     self.shaping_buttons(ui, id);
+                    self.look_section(ui, id);
                 }
             }
 
@@ -1832,7 +1874,7 @@ impl RailApp {
         }
 
         // --- navigation: trackpad scroll pans, pinch / ⌘-scroll zooms
-        let hover = resp.hover_pos();
+        let hover = resp.hover_pos().filter(|_| !self.edit_ui.taking_picture());
         self.pointer_world = hover.map(|p| self.cam.to_world(p));
         // Navigate whenever the pointer is over the canvas, even above overlays like the start card.
         let nav_pos = ctx.pointer_hover_pos().filter(|_| resp.contains_pointer());
@@ -1865,8 +1907,16 @@ impl RailApp {
         let edit_table = self.table_editing();
         if edit_table {
             self.table_input(&resp, &ctx);
-        } else if self.shaping_input(&resp, &ctx) {
-            // a handle or a turnout took the pointer
+        } else if self.arrange.busy() {
+            if let Some(w) = world.filter(|_| resp.clicked()) {
+                if self.arrange.align {
+                    self.align_click(w);
+                } else {
+                    self.curve_click(hovered_end, w, shift_now);
+                }
+            }
+        } else if self.shaping_input(&resp, &ctx) || self.names_input(&resp, &ctx) {
+            // a handle, a turnout or a name took the pointer
         } else if resp.clicked() && self.flex_tool {
             self.flex_click(hovered_end, world, shift_now);
         } else if resp.clicked() && self.edit_ui.ruler.is_some() {
@@ -1909,7 +1959,7 @@ impl RailApp {
         }
 
         // --- drags
-        let shaped = self.shape_dragging();
+        let shaped = self.shape_dragging() || self.arrange.dragging();
         if !edit_table && !shaped && resp.drag_started() {
             let shift = ctx.input(|i| i.modifiers.shift);
             let press = ctx.input(|i| i.pointer.press_origin()).or(hover);
@@ -1945,7 +1995,9 @@ impl RailApp {
                     let first = sel.first().and_then(|id| self.layout.world_end(*id, 0)).map(|e| e.pos);
                     let d = place.zip(first).map_or(Vec2::ZERO, |(p, f)| p - f);
                     self.layout.translate(&sel, d);
-                    *snap = self.layout.find_snap(&sel, SNAP_PX / self.cam.scale, SNAP_ANGLE);
+                    *snap = (self.settings.show.magnet)
+                        .then(|| self.layout.find_snap(&sel, SNAP_PX / self.cam.scale, SNAP_ANGLE))
+                        .flatten();
                     self.rev += 1;
                     self.last_attach = None;
                 }
@@ -1978,13 +2030,14 @@ impl RailApp {
         self.draw_backdrop(&painter);
 
         self.draw_decor_under(&painter, &ctx);
+        self.draw_clearance(&painter);
         let hl_part = if self.drag.is_none() && !edit_table { hovered_part } else { None };
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             let look = if self.selection.contains(&p.id) {
-                PartLook { halo: Some(pal.accent.gamma_multiply(0.45)), alpha: 1.0 }
+                PartLook { halo: Some(pal.accent.gamma_multiply(0.45)), alpha: 1.0, ..PartLook::NORMAL }
             } else if hl_part == Some(p.id) {
-                PartLook { halo: Some(pal.accent.gamma_multiply(0.18)), alpha: 1.0 }
+                PartLook { halo: Some(pal.accent.gamma_multiply(0.18)), alpha: 1.0, ..PartLook::NORMAL }
             } else {
                 PartLook::NORMAL
             };
@@ -1999,7 +2052,11 @@ impl RailApp {
         }
 
         self.draw_decor_over(&painter);
+        self.draw_mates(&painter);
+        self.draw_names(&painter);
+        self.draw_clashes(&painter);
         self.shaping_preview(&painter);
+        self.draw_arranging(&painter, hovered_end, world, shift_now);
 
         self.draw_table_overlay(&painter);
         self.draw_ruler(&painter, world);
@@ -2014,7 +2071,7 @@ impl RailApp {
                 &self.cam,
                 def,
                 &t,
-                &PartLook { halo: Some(pal.accent.gamma_multiply(0.25)), alpha: 0.55 },
+                &PartLook { halo: Some(pal.accent.gamma_multiply(0.25)), alpha: 0.55, ..PartLook::NORMAL },
                 &pal,
             );
         }
@@ -2038,7 +2095,7 @@ impl RailApp {
         let pulse = ((t * 2.2).sin() * 0.5 + 0.5) as f32;
         for (r, e) in a.free_ends() {
             let active = self.active_end == Some(*r);
-            if !active {
+            if !active && (self.settings.show.ends || hovered_end == Some(*r)) {
                 render::draw_open_end(&painter, &self.cam, e, false, 0.0, &pal);
                 if hovered_end == Some(*r) {
                     painter.circle_stroke(self.cam.to_screen(e.pos), 9.0, Stroke::new(2.0, pal.accent));
@@ -2132,16 +2189,19 @@ impl RailApp {
                 self.rotate_selection(std::f64::consts::PI);
                 ui.close();
             }
-            let is_flex = ctx_part
+            let cuts = ctx_part
                 .and_then(|id| self.layout.part(id))
-                .is_some_and(|p| self.layout.def_of(p).system == model::FLEX_SYSTEM);
-            if is_flex
+                .is_some_and(|p| self.layout.def_of(p).ends.len() > 1 && self.layout.def_of(p).mover.is_none());
+            if cuts
                 && let (Some(id), Some(w)) = (ctx_part, self.context_world)
                 && ui.button("✂ Couper ici").clicked()
             {
-                self.split_flex(id, w);
+                self.cut_here(id, w);
                 ui.close();
             }
+            let is_flex = ctx_part
+                .and_then(|id| self.layout.part(id))
+                .is_some_and(|p| self.layout.def_of(p).system == model::FLEX_SYSTEM);
             if is_flex && let (Some(id), Some(w)) = (ctx_part, self.context_world) {
                 let tip = "Deux poignées pour donner à la voie la forme voulue";
                 if ui.button("Ajuster la courbe").on_hover_text(tip).clicked() {
@@ -2590,7 +2650,7 @@ impl eframe::App for RailApp {
                 ctx.request_repaint();
             }
         }
-        let picture = self.edit_ui.picture.is_some() || self.bare_view();
+        let picture = self.edit_ui.taking_picture() || self.bare_view();
         if (!self.layout.parts.is_empty() || self.view3d.on) && !picture {
             let canvas = self.cam.viewport;
             if self.view3d.on {
@@ -2604,6 +2664,8 @@ impl eframe::App for RailApp {
 
         self.help_window(&ctx);
         self.order_window(&ctx);
+        self.print_window(&ctx);
+        self.picture_window(&ctx);
         self.part_designer_window(&ctx);
 
         self.stock_window(&ctx);
@@ -2614,6 +2676,7 @@ impl eframe::App for RailApp {
         self.scale_window(&ctx);
         if picture {
             self.picture_step(&ctx, self.cam.viewport);
+            self.big_picture_step(&ctx);
         } else {
             self.toast_area(&ctx, self.cam.viewport);
         }
@@ -2634,6 +2697,8 @@ impl eframe::App for RailApp {
     }
 }
 
+mod arrange;
+mod big_picture;
 mod control_ui;
 mod decor_mode;
 mod edit_ui;

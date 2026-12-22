@@ -1,5 +1,6 @@
 //! Editing whole pieces of a layout: copy and insert, follow the joints, group, bring together.
 
+use crate::decor::DecorId;
 use crate::{EndRef, Layout, PartId};
 use geom::{Pose, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -17,6 +18,8 @@ impl Layout {
         }
         l.heights = self.heights.iter().filter(|h| has(h.part)).cloned().collect();
         l.signals = self.signals.iter().filter(|s| has(s.part)).cloned().collect();
+        let mates = self.decor_mates(ids);
+        l.decor = self.decor.iter().filter(|d| mates.contains(&d.id)).cloned().collect();
         l
     }
 
@@ -51,6 +54,7 @@ impl Layout {
 
         let mut ids: HashMap<PartId, PartId> = HashMap::new();
         let mut groups: HashMap<u32, u32> = HashMap::new();
+        let first_group = self.free_group();
         let mut new = Vec::new();
         for p in &other.parts {
             let mut q = p.clone();
@@ -60,7 +64,7 @@ impl Layout {
             q.transform.pos = q.transform.pos + by;
             q.layer = layer(p.layer);
             q.group = p.group.map(|g| {
-                let next = self.free_group() + groups.len() as u32;
+                let next = first_group + groups.len() as u32;
                 *groups.entry(g).or_insert(next)
             });
             ids.insert(p.id, q.id);
@@ -82,7 +86,12 @@ impl Layout {
         for d in &other.decor {
             let mut shape = d.shape.clone();
             shape.translate(by);
-            self.add_styled(shape, layer(d.layer), d.style);
+            let id = self.add_styled(shape, layer(d.layer), d.style);
+            let group = d.group.map(|g| {
+                let next = first_group + groups.len() as u32;
+                *groups.entry(g).or_insert(next)
+            });
+            self.decor_mut(id).unwrap().group = group;
         }
         for b in &other.control.blocks {
             let id = self.control.add_block();
@@ -149,7 +158,42 @@ impl Layout {
     }
 
     fn free_group(&self) -> u32 {
-        self.parts.iter().filter_map(|p| p.group).max().unwrap_or(0) + 1
+        let track = self.parts.iter().filter_map(|p| p.group);
+        track.chain(self.decor.iter().filter_map(|d| d.group)).max().unwrap_or(0) + 1
+    }
+
+    /// Scenery grouped with some track.
+    pub fn decor_mates(&self, ids: &[PartId]) -> Vec<DecorId> {
+        let groups: HashSet<u32> = self.parts.iter().filter(|p| ids.contains(&p.id)).filter_map(|p| p.group).collect();
+        self.decor.iter().filter(|d| d.group.is_some_and(|g| groups.contains(&g))).map(|d| d.id).collect()
+    }
+
+    /// Everything that goes with some track and scenery, themselves included.
+    pub fn with_all_mates(&self, parts: &[PartId], decor: &[DecorId]) -> (Vec<PartId>, Vec<DecorId>) {
+        let of_track = self.parts.iter().filter(|p| parts.contains(&p.id)).filter_map(|p| p.group);
+        let of_decor = self.decor.iter().filter(|d| decor.contains(&d.id)).filter_map(|d| d.group);
+        let groups: HashSet<u32> = of_track.chain(of_decor).collect();
+        let tied = |g: Option<u32>| g.is_some_and(|g| groups.contains(&g));
+        (
+            self.parts.iter().filter(|p| parts.contains(&p.id) || tied(p.group)).map(|p| p.id).collect(),
+            self.decor.iter().filter(|d| decor.contains(&d.id) || tied(d.group)).map(|d| d.id).collect(),
+        )
+    }
+
+    /// Tie track and scenery together, or untie them.
+    pub fn group_all(&mut self, parts: &[PartId], decor: &[DecorId], tie: bool) {
+        let g = tie.then(|| self.free_group());
+        self.parts.iter_mut().filter(|p| parts.contains(&p.id)).for_each(|p| p.group = g);
+        self.decor.iter_mut().filter(|d| decor.contains(&d.id)).for_each(|d| d.group = g);
+    }
+
+    /// Move track and scenery together. Scenery tied to the track follows it once only.
+    pub fn move_all(&mut self, parts: &[PartId], decor: &[DecorId], motion: Pose) {
+        let done = self.decor_mates(parts);
+        self.transform_group(parts, motion);
+        for d in self.decor.iter_mut().filter(|d| decor.contains(&d.id) && !done.contains(&d.id)) {
+            d.shape.transform(&motion);
+        }
     }
 
     /// Tie parts together: picking one picks them all.
@@ -159,6 +203,9 @@ impl Layout {
     }
 
     pub fn ungroup(&mut self, ids: &[PartId]) {
+        for id in self.decor_mates(ids) {
+            self.decor_mut(id).unwrap().group = None;
+        }
         self.parts.iter_mut().filter(|p| ids.contains(&p.id)).for_each(|p| p.group = None);
     }
 
@@ -246,5 +293,39 @@ mod tests {
         assert_eq!(l.analyze().joints.len(), 1);
         assert!(l.isolated().is_empty());
         assert!(l.bring(EndRef { part: new[0], end: 1 }, EndRef { part: all[0], end: 0 }).is_err());
+    }
+
+    #[test]
+    fn scenery_goes_with_the_track_it_is_grouped_with() {
+        use crate::decor::{Preset, Shape};
+        let mut l = oval();
+        let ids: Vec<PartId> = l.parts.iter().take(2).map(|p| p.id).collect();
+        let rect = |x: f64| Shape::Rect {
+            center: Vec2::new(x, 100.0),
+            w: 40.0,
+            h: 20.0,
+            angle: 0.0,
+            preset: Preset::Building,
+            label: String::new(),
+        };
+        let (house, other) = (l.add_decor(rect(0.0), 0), l.add_decor(rect(300.0), 0));
+        l.group_all(&ids, &[house], true);
+        assert_eq!(l.with_all_mates(&[], &[house]), (ids.clone(), vec![house]));
+        // how the house stands from the track must not change
+        let seen = |l: &Layout| {
+            let t = l.part(ids[0]).unwrap().transform;
+            let b = l.decor.iter().find(|d| d.id == house).unwrap().shape.bounds();
+            t.inverse_apply(b.center())
+        };
+        let was = seen(&l);
+        l.translate(&ids, Vec2::new(30.0, 40.0));
+        l.rotate(&ids, Vec2::new(5.0, 5.0), 0.7);
+        l.move_all(&ids, &[house], Pose::new(Vec2::new(-9.0, 3.0), 0.2));
+        assert!(seen(&l).distance(was) < 1e-6);
+        assert_eq!(l.decor.iter().find(|d| d.id == other).unwrap().shape, rect(300.0));
+        let new = l.insert(&l.extract(&ids), Vec2::new(500.0, 0.0));
+        assert_eq!((l.decor.len(), l.decor_mates(&new).len(), l.decor_mates(&ids).len()), (3, 1, 1));
+        l.ungroup(&ids);
+        assert!(l.decor_mates(&ids).is_empty() && l.decor_mates(&new).len() == 1);
     }
 }
