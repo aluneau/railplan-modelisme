@@ -370,9 +370,20 @@ impl Power {
         sim.trains.iter().filter(|t| t.powered).map(train_amps).sum()
     }
 
-    /// Close the breakers again.
+    /// Turn the knob of a circuit. Back at zero, its breaker closes again.
+    pub fn turn(&mut self, zone: ZoneId, volts: f64) {
+        self.volts.insert(zone, volts);
+        if volts == 0.0 {
+            self.tripped.remove(&zone);
+        }
+    }
+
+    /// Close the breakers again, with the knobs of the circuits that tripped at zero: left where they
+    /// were, a train still across the cut would trip them again at once.
     pub fn reset(&mut self) {
-        self.tripped.clear();
+        for z in std::mem::take(&mut self.tripped) {
+            self.volts.insert(z, 0.0);
+        }
         self.on = true;
     }
 
@@ -386,7 +397,7 @@ impl Power {
         let mut trips: BTreeSet<ZoneId> = BTreeSet::new();
         // rails that touch
         let fed = |p: &Power, z: ZoneId| match set.system {
-            System::Analog => p.volts_of(z).abs() > 0.1,
+            System::Analog => p.volts_of(z).abs() > 0.1 && !p.tripped.contains(&z),
             _ => p.on,
         };
         trips.extend(w.zones.iter().filter(|z| z.shorted && fed(self, z.id)).map(|z| z.id));
@@ -752,6 +763,45 @@ mod tests {
             }
             assert_eq!(!p.tripped.is_empty(), trips, "{other} V beyond the cut");
             assert_eq!(sim.trains[0].speed == 0.0, trips);
+        }
+    }
+
+    #[test]
+    fn a_tripped_circuit_can_be_reset_with_the_train_still_across_the_cut() {
+        let mut l = layout(Template::Oval);
+        l.power.system = System::Analog;
+        let ids: Vec<PartId> = l.parts.iter().map(|p| p.id).collect();
+        let b = l.control.add_block();
+        ids[..10].iter().for_each(|&p| {
+            l.control.toggle_block_part(b, p);
+        });
+        let net = net(&l);
+        let w = Wiring::build(&l, &net);
+        let mut sim = Sim::default();
+        sim.place(&net, l.part_bounds(&l.parts[4]).center(), 1).unwrap();
+        let mut p = Power::default();
+        let run = |p: &mut Power, sim: &mut Sim| {
+            for _ in 0..1500 {
+                p.drive(&l.power, &w, &net, sim);
+                sim.step(&net, &[], 0.02);
+            }
+        };
+        for by_knob in [false, true] {
+            p.turn(ZoneId::Block(b), 6.0);
+            w.zones.iter().filter(|z| z.id != ZoneId::Block(b)).for_each(|z| p.turn(z.id, -6.0));
+            run(&mut p, &mut sim);
+            assert_eq!(p.tripped.len(), 2);
+            if by_knob {
+                w.zones.iter().for_each(|z| p.turn(z.id, 0.0));
+            } else {
+                p.reset();
+            }
+            run(&mut p, &mut sim);
+            assert!(p.tripped.is_empty(), "stays closed, by knob: {by_knob}");
+            // both circuits the same way: the train leaves
+            w.zones.iter().for_each(|z| p.turn(z.id, 6.0));
+            run(&mut p, &mut sim);
+            assert!(p.tripped.is_empty() && sim.trains[0].speed > 50.0, "runs again, by knob: {by_knob}");
         }
     }
 

@@ -104,7 +104,7 @@ impl RailApp {
 
     fn set_knob(&mut self, id: ZoneId, volts: f64) {
         for z in self.elec.wiring.zones.iter().map(|z| z.id).filter(|z| *z == id || self.elec.linked) {
-            self.elec.power.volts.insert(z, volts);
+            self.elec.power.turn(z, volts);
         }
         // turning the knob is what starts the trains
         self.playing |= volts != 0.0;
@@ -276,7 +276,17 @@ impl RailApp {
                 self.elec.glow = z.parts.to_vec();
             }
         }
-        if !self.elec.power.tripped.is_empty() && ui.button(lang::tr!("Réarmer", "Reset")).clicked() {
+        if !self.elec.power.tripped.is_empty()
+            && ui
+                .button(lang::tr!("Réarmer", "Reset"))
+                .on_hover_text(lang::tr!(
+                    "Remet à zéro les circuits disjonctés. Avant de repartir, donnez le même sens aux deux \
+                     circuits sous le train.",
+                    "Sets the tripped circuits back to zero. Before starting again, give both circuits under the \
+                     train the same direction."
+                ))
+                .clicked()
+        {
             self.elec.power.reset();
         }
     }

@@ -1240,6 +1240,26 @@ fn electricity_is_optional_and_analog_drives_the_whole_circuit() {
 }
 
 #[test]
+fn a_tripped_circuit_is_reset_from_the_panel() {
+    use model::power::System;
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().edit(|l| l.power.system = System::Analog);
+    h.run_steps(3);
+    let z = h.state().elec.wiring.zones[0].id;
+    for button in ["Réarmer", "0"] {
+        h.state_mut().elec.power.volts.insert(z, 6.0);
+        h.state_mut().elec.power.tripped.insert(z);
+        h.run_steps(2);
+        h.get_by_label("disjoncté");
+        h.get_by_label(button).click();
+        h.run_steps(3);
+        assert!(h.query_by_label("disjoncté").is_none(), "{button}");
+        assert_eq!(h.state().elec.power.volts_of(z), 0.0, "{button}");
+    }
+}
+
+#[test]
 fn dcc_sends_packets_and_diagrams_throw_turnouts() {
     let mut h = harness();
     operate(&mut h, Template::OvalWithPassingLoop);
