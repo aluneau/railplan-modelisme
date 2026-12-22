@@ -1093,3 +1093,87 @@ fn a_turntable_is_built_from_the_form_attached_and_turned() {
 fn p_center(h: &Harness<'_, RailApp>, id: PartId) -> geom::Vec2 {
     h.state().layout.part(id).unwrap().transform.pos
 }
+
+// ---------------------------------------------------------------- 3D view
+
+/// Where a point of the layout shows in the 3D view.
+fn in_3d(h: &Harness<'_, RailApp>, w: Vec2, z: f64) -> Pos2 {
+    let app = h.state();
+    app.view3d.shot().project(crate::scene3d::V3::on(w, z), app.cam.viewport).expect("in view").0
+}
+
+#[test]
+fn m_switches_to_3d_and_the_whole_layout_is_in_view() {
+    let mut h = harness();
+    oval(&mut h);
+    press(&mut h, Key::M);
+    assert!(h.state().view3d.on);
+    let r = canvas_rect(&h);
+    let b = h.state().layout.table.bounds();
+    for c in [b.min, b.max, Vec2::new(b.min.x, b.max.y), Vec2::new(b.max.x, b.min.y)] {
+        assert!(r.contains(in_3d(&h, c, 0.0)), "a corner of the table is cut off");
+    }
+    // dragging turns, F frames everything again
+    let before = in_3d(&h, b.min, 0.0);
+    h.drag_at(r.center());
+    h.run_steps(1);
+    h.hover_at(r.center() + UVec2::new(150.0, 40.0));
+    h.run_steps(1);
+    h.drop_at(r.center() + UVec2::new(150.0, 40.0));
+    h.run_steps(2);
+    assert!(in_3d(&h, b.min, 0.0).distance(before) > 20.0, "the view turned");
+    press(&mut h, Key::F);
+    assert!(in_3d(&h, b.min, 0.0).distance(before) < 1.0, "F shows everything again");
+    // a drawing tool needs the plan
+    press(&mut h, Key::V);
+    assert!(!h.state().view3d.on, "the flex tool goes back to the plan");
+}
+
+#[test]
+fn clicking_in_3d_selects_a_piece_and_throws_a_turnout() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::OvalWithPassingLoop);
+    h.run_steps(2);
+    press(&mut h, Key::M);
+    let net = h.state_mut().network().clone();
+    let id = *net.nodes.iter().find(|(_, n)| n.positions > 1).unwrap().0;
+    let w = net.nodes[&id].point_at(0, true, 60.0).0;
+    let at = in_3d(&h, w, 0.0);
+    click_canvas(&mut h, at);
+    assert_eq!(h.state().selection, vec![id]);
+    operate(&mut h, Template::OvalWithPassingLoop);
+    assert!(h.state().view3d.on, "changing mode keeps the 3D view");
+    let net = h.state_mut().network().clone();
+    let id = *net.nodes.iter().find(|(_, n)| n.positions > 1).unwrap().0;
+    let at = in_3d(&h, net.nodes[&id].point_at(0, true, 60.0).0, 0.0);
+    click_canvas(&mut h, at);
+    assert_eq!(h.state().sim.position(id), 1);
+}
+
+#[test]
+fn the_camera_rides_with_a_train() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().demo_trains();
+    press(&mut h, Key::M);
+    h.get_by_label("Suivre le train").click();
+    h.run_steps(60);
+    let head = |h: &mut Harness<'_, RailApp>| {
+        let net = h.state_mut().network().clone();
+        let app = h.state();
+        let t = app.sim.trains.iter().find(|t| Some(t.id) == app.selected_train).unwrap_or(&app.sim.trains[0]);
+        t.point_behind(&net, 0.0).unwrap().0
+    };
+    let p = head(&mut h);
+    let centre = canvas_rect(&h).center();
+    assert!(in_3d(&h, p, 20.0).distance(centre) < 260.0, "the train stays in the middle");
+    h.get_by_label("En cabine").click();
+    h.run_steps(10);
+    let p = head(&mut h);
+    let eye = h.state().view3d.shot().eye;
+    assert!(eye.xy().distance(p) < 60.0 && eye.z > 20.0, "the eye is in the cab: {eye:?}");
+    // the train is taken away: back to the free view
+    h.state_mut().sim.trains.clear();
+    h.run_steps(2);
+    assert_eq!(h.state().view3d.view, view3d::View::Free);
+}

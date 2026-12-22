@@ -43,6 +43,14 @@ pub fn aspect_color(a: Aspect) -> Color32 {
     }
 }
 
+/// What stands at a point of the plan: a signal (index), a train, a part, a turnout or bridge.
+struct Under {
+    signal: Option<usize>,
+    train: Option<u32>,
+    part: Option<PartId>,
+    turnout: Option<PartId>,
+}
+
 impl RailApp {
     /// The track network, rebuilt when the layout changed.
     pub(super) fn network(&mut self) -> &Network {
@@ -111,7 +119,7 @@ impl RailApp {
             self.tool = Tool::Drive;
         }
         if take(egui::Key::F) {
-            self.fit_pending = true;
+            self.see_all();
         }
         let Some(id) = self.selected_train else { return };
         let net = self.network().clone();
@@ -313,6 +321,103 @@ impl RailApp {
 
     // ------------------------------------------------------------------ canvas
 
+    /// The side of the joint nearest a point, if close enough.
+    fn joint_under(&self, w: Vec2) -> Option<EndRef> {
+        let max = 30.0 / self.cam.scale;
+        let (a, b, at) = self
+            .analysis
+            .joints
+            .iter()
+            .map(|j| (j, j.2.distance(w)))
+            .filter(|(_, d)| *d < max.max(15.0))
+            .min_by(|x, y| x.1.total_cmp(&y.1))?
+            .0;
+        // the side of the joint that was clicked is where trains come from
+        let ea = self.layout.world_end(a.part, a.end)?;
+        Some(if (w - *at).dot(Vec2::from_angle(ea.heading)) < 0.0 { *a } else { *b })
+    }
+
+    /// What stands at a point of the plan.
+    fn under(&self, net: &Network, hover: Option<Pos2>, world: Option<Vec2>) -> Under {
+        let pick_tol = (14.0 / self.cam.scale).max(8.0);
+        // what is under the pointer
+        let signal_under = hover.and_then(|h| {
+            self.layout
+                .signals
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| {
+                    signal_marker(&self.layout, s).map(|(p, _)| (i, self.cam.to_screen(p).distance(h)))
+                })
+                .filter(|(_, d)| *d < 12.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i)
+        });
+        let train_under = world.and_then(|w| {
+            self.sim.trains.iter().find_map(|t| {
+                let hit = t
+                    .vehicles(net)
+                    .iter()
+                    .any(|&(a, b, _)| geom::Segment::Line { a, b }.distance_to(w) < t.gauge * 1.5);
+                hit.then_some(t.id)
+            })
+        });
+        let part_under = world.and_then(|w| self.layout.pick(w, pick_tol));
+        let turnout_under = part_under.filter(|id| net.nodes.get(id).is_some_and(|n| n.positions > 1));
+        Under { signal: signal_under, train: train_under, part: part_under, turnout: turnout_under }
+    }
+
+    /// A click on a point of the layout, from the plan or from the 3D view.
+    pub(super) fn operate_click(&mut self, net: &Network, w: Vec2, now: f64) {
+        let hover = Some(self.cam.to_screen(w));
+        let Under { signal: signal_under, train: train_under, part: part_under, turnout: turnout_under } =
+            self.under(net, hover, Some(w));
+
+        match self.tool {
+            Tool::Blocks | Tool::Sensors => self.control_click(net, w, part_under, hover),
+            Tool::PlaceTrain => match self.place_next_train(net, w) {
+                Ok(id) => {
+                    self.selected_train = Some(id);
+                    self.tool = Tool::Drive;
+                    self.notify("Train posé — réglez sa vitesse à gauche, puis ▶ Démarrer", ToastKind::Success);
+                }
+                Err(e) => self.notify(e, ToastKind::Error),
+            },
+            Tool::Signals => {
+                if let Some(i) = signal_under {
+                    let s = self.layout.signals[i].clone();
+                    self.edit(|l| l.toggle_signal(s.part, s.end));
+                    self.notify("Signal retiré", ToastKind::Info);
+                } else if let Some(e) = self.joint_under(w) {
+                    self.edit(|l| l.toggle_signal(e.part, e.end));
+                    self.notify("Signal posé", ToastKind::Success);
+                } else {
+                    self.notify("Cliquez près d'un raccord entre deux rails", ToastKind::Info);
+                }
+            }
+            Tool::Drive => {
+                if let Some(id) = train_under {
+                    self.selected_train = Some(id);
+                } else if let Some(i) = signal_under {
+                    let s = &mut self.layout.signals[i];
+                    s.closed = !s.closed;
+                    let msg = if s.closed { "Signal fermé (arrêt imposé)" } else { "Signal rendu automatique" };
+                    self.notify(msg, ToastKind::Info);
+                } else if let Some(id) = turnout_under.filter(|id| net.nodes[id].bridge) {
+                    self.click_table(net, id, w, now);
+                } else if let Some(id) = turnout_under {
+                    match self.sim.throw(net, id) {
+                        Ok(_) => {}
+                        Err(e) => self.notify(e, ToastKind::Error),
+                    }
+                } else {
+                    self.selected_train = None;
+                }
+            }
+        }
+        self.sim.update_signals(net, &self.layout.signals);
+    }
+
     pub(super) fn operate_canvas(&mut self, ui: &mut Ui) {
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.cam.viewport = resp.rect;
@@ -339,94 +444,13 @@ impl RailApp {
         let hover = resp.hover_pos();
         self.pointer_world = hover.map(|p| self.cam.to_world(p));
         let world = self.pointer_world;
-        let pick_tol = (14.0 / self.cam.scale).max(8.0);
+        let Under { signal: signal_under, train: train_under, part: part_under, turnout: turnout_under } =
+            self.under(&net, hover, world);
 
-        // what is under the pointer
-        let signal_under = hover.and_then(|h| {
-            self.layout
-                .signals
-                .iter()
-                .enumerate()
-                .filter_map(|(i, s)| {
-                    signal_marker(&self.layout, s).map(|(p, _)| (i, self.cam.to_screen(p).distance(h)))
-                })
-                .filter(|(_, d)| *d < 12.0)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(i, _)| i)
-        });
-        let train_under = world.and_then(|w| {
-            self.sim.trains.iter().find_map(|t| {
-                let hit = t
-                    .vehicles(&net)
-                    .iter()
-                    .any(|&(a, b, _)| geom::Segment::Line { a, b }.distance_to(w) < t.gauge * 1.5);
-                hit.then_some(t.id)
-            })
-        });
-        let part_under = world.and_then(|w| self.layout.pick(w, pick_tol));
-        let turnout_under = part_under.filter(|id| net.nodes.get(id).is_some_and(|n| n.positions > 1));
-        let joint_under = |me: &Self, w: Vec2| -> Option<EndRef> {
-            let max = 30.0 / me.cam.scale;
-            let (a, b, at) = me
-                .analysis
-                .joints
-                .iter()
-                .map(|j| (j, j.2.distance(w)))
-                .filter(|(_, d)| *d < max.max(15.0))
-                .min_by(|x, y| x.1.total_cmp(&y.1))?
-                .0;
-            // the side of the joint that was clicked is where trains come from
-            let ea = me.layout.world_end(a.part, a.end)?;
-            Some(if (w - *at).dot(Vec2::from_angle(ea.heading)) < 0.0 { *a } else { *b })
-        };
-
-        // clicks
         if resp.clicked()
             && let Some(w) = world
         {
-            match self.tool {
-                Tool::Blocks | Tool::Sensors => self.control_click(&net, w, part_under, hover),
-                Tool::PlaceTrain => match self.place_next_train(&net, w) {
-                    Ok(id) => {
-                        self.selected_train = Some(id);
-                        self.tool = Tool::Drive;
-                        self.notify("Train posé — réglez sa vitesse à gauche, puis ▶ Démarrer", ToastKind::Success);
-                    }
-                    Err(e) => self.notify(e, ToastKind::Error),
-                },
-                Tool::Signals => {
-                    if let Some(i) = signal_under {
-                        let s = self.layout.signals[i].clone();
-                        self.edit(|l| l.toggle_signal(s.part, s.end));
-                        self.notify("Signal retiré", ToastKind::Info);
-                    } else if let Some(e) = joint_under(self, w) {
-                        self.edit(|l| l.toggle_signal(e.part, e.end));
-                        self.notify("Signal posé", ToastKind::Success);
-                    } else {
-                        self.notify("Cliquez près d'un raccord entre deux rails", ToastKind::Info);
-                    }
-                }
-                Tool::Drive => {
-                    if let Some(id) = train_under {
-                        self.selected_train = Some(id);
-                    } else if let Some(i) = signal_under {
-                        let s = &mut self.layout.signals[i];
-                        s.closed = !s.closed;
-                        let msg = if s.closed { "Signal fermé (arrêt imposé)" } else { "Signal rendu automatique" };
-                        self.notify(msg, ToastKind::Info);
-                    } else if let Some(id) = turnout_under.filter(|id| net.nodes[id].bridge) {
-                        self.click_table(&net, id, w, ctx.input(|i| i.time));
-                    } else if let Some(id) = turnout_under {
-                        match self.sim.throw(&net, id) {
-                            Ok(_) => {}
-                            Err(e) => self.notify(e, ToastKind::Error),
-                        }
-                    } else {
-                        self.selected_train = None;
-                    }
-                }
-            }
-            self.sim.update_signals(&net, &self.layout.signals);
+            self.operate_click(&net, w, ctx.input(|i| i.time));
         }
 
         // ---- drawing
@@ -473,7 +497,7 @@ impl RailApp {
         }
         // joints where a signal can go, while editing signals
         if self.tool == Tool::Signals {
-            let tip = world.and_then(|w| joint_under(self, w));
+            let tip = world.and_then(|w| self.joint_under(w));
             for (a, b, at) in &self.analysis.joints {
                 let c = self.cam.to_screen(*at);
                 let hot = tip == Some(*a) || tip == Some(*b);

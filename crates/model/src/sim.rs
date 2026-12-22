@@ -158,30 +158,40 @@ impl Train {
 
     /// World position and direction of travel at `d` mm behind the head.
     pub fn point_behind(&self, net: &Network, d: f64) -> Option<(Vec2, Vec2)> {
+        let (st, s) = self.step_behind(net, d)?;
+        Some(net.nodes.get(&st.part)?.point_at(st.path, st.forward, s))
+    }
+
+    /// The step standing `d` mm behind the head, and the distance into it (in the direction of travel).
+    pub fn step_behind(&self, net: &Network, d: f64) -> Option<(Step, f64)> {
         let mut left = d;
         for (i, &st) in self.trail.iter().enumerate() {
             let avail = if i == 0 { self.head_s } else { net.length(st) };
             if left <= avail || i + 1 == self.trail.len() {
-                let s = (avail - left).max(0.0);
-                let node = net.nodes.get(&st.part)?;
-                return Some(node.point_at(st.path, st.forward, s));
+                return Some((st, (avail - left).max(0.0)));
             }
             left -= avail;
         }
         None
     }
 
+    /// Distances behind the head of the front and rear of each vehicle.
+    pub fn spans(&self) -> Vec<(f64, f64)> {
+        let mut d = 0.0;
+        self.consist
+            .iter()
+            .map(|v| {
+                let span = (d, d + v.length);
+                d = span.1 + self.coupling();
+                span
+            })
+            .collect()
+    }
+
     /// Each vehicle as (front point, rear point, index in the consist).
     pub fn vehicles(&self, net: &Network) -> Vec<(Vec2, Vec2, usize)> {
-        let mut out = Vec::new();
-        let mut d = 0.0;
-        for (k, v) in self.consist.iter().enumerate() {
-            if let (Some((a, _)), Some((b, _))) = (self.point_behind(net, d), self.point_behind(net, d + v.length)) {
-                out.push((a, b, k));
-            }
-            d += v.length + self.coupling();
-        }
-        out
+        let at = |d: f64| self.point_behind(net, d).map(|(p, _)| p);
+        self.spans().into_iter().enumerate().filter_map(|(k, (a, b))| Some((at(a)?, at(b)?, k))).collect()
     }
 
     /// Colour a vehicle is drawn in.

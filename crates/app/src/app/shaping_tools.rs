@@ -20,7 +20,12 @@ impl RailApp {
         if p.structure == Structure::Ground {
             return;
         }
-        // a tunnel's mouths: ends that do not continue into another tunnel piece
+        let mouths = self.structure_mouths(p);
+        render::draw_structure(painter, &self.cam, def, &p.transform, p.structure, &mouths, &self.pal);
+    }
+
+    /// Ends of a part that do not continue into another piece of the same structure.
+    pub(super) fn structure_mouths(&self, p: &PlacedPart) -> Vec<usize> {
         let inside = |end: usize| {
             let me = EndRef { part: p.id, end };
             self.analysis.joints.iter().any(|(a, b, _)| {
@@ -34,8 +39,7 @@ impl RailApp {
                 self.layout.part(other.part).is_some_and(|q| q.structure == p.structure)
             })
         };
-        let mouths: Vec<usize> = (0..def.ends.len()).filter(|e| !inside(*e)).collect();
-        render::draw_structure(painter, &self.cam, def, &p.transform, p.structure, &mouths, &self.pal);
+        (0..self.layout.def_of(p).ends.len()).filter(|e| !inside(*e)).collect()
     }
 
     fn current_scale(&mut self) -> String {

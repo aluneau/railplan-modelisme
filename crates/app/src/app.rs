@@ -108,6 +108,7 @@ pub struct RailApp {
 
     cam: Camera,
     fit_pending: bool,
+    view3d: view3d::View3d,
     /// The view as last fitted, until it is moved.
     fitted: Option<Camera>,
     selection: Vec<PartId>,
@@ -203,6 +204,7 @@ impl RailApp {
             file: None,
             cam: Camera::new(),
             fit_pending: true,
+            view3d: Default::default(),
             fitted: None,
             selection: Vec::new(),
             active_end: None,
@@ -300,6 +302,14 @@ impl RailApp {
                         Some(model::shaping::Helix { radius: 250.0, turns: 2.25, rise: 90.0, left: true });
                 }
 
+                "3d" => self.toggle_3d(),
+                "close" => self.view3d.zoom(3.2),
+                "follow" | "cab" => {
+                    if !self.view3d.on {
+                        self.toggle_3d();
+                    }
+                    self.set_camera(if step.trim() == "cab" { view3d::View::Cab } else { view3d::View::Follow });
+                }
                 "stock" => self.demo_stock(),
                 "stockwin" => self.stock.open = true,
                 "control" => self.demo_control(),
@@ -812,6 +822,9 @@ impl RailApp {
             return;
         }
         let none = Modifiers::NONE;
+        if take(none, Key::M) {
+            self.toggle_3d();
+        }
         if self.mode == Mode::Decor {
             self.decor_shortcuts(ctx);
             if take(none, Key::Questionmark) || take(none, Key::H) {
@@ -1018,7 +1031,7 @@ impl RailApp {
     fn zoom_overlay(&mut self, ctx: &egui::Context, canvas: Rect) {
         let pal = self.pal;
         egui::Area::new(egui::Id::unique("zoom"))
-            .fixed_pos(canvas.right_bottom() + UVec2::new(-176.0, -52.0))
+            .fixed_pos(canvas.right_bottom() + UVec2::new(-262.0, -52.0))
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 egui::Frame::new()
@@ -1029,14 +1042,25 @@ impl RailApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let anchor = canvas.center();
+                            let on = self.view3d.on;
+                            for (v, label, tip) in
+                                [(false, "2D", "Le plan, vu de dessus (M)"), (true, "3D", "La maquette en relief (M)")]
+                            {
+                                if ui.add(egui::Button::selectable(on == v, label)).on_hover_text(tip).clicked()
+                                    && on != v
+                                {
+                                    self.toggle_3d();
+                                }
+                            }
+                            ui.separator();
                             if ui.button(RichText::new("−").size(15.0)).on_hover_text("Dézoomer").clicked() {
-                                self.cam.zoom_at(anchor, 0.8);
+                                if on { self.view3d.zoom(0.8) } else { self.cam.zoom_at(anchor, 0.8) }
                             }
                             if ui.button(RichText::new("+").size(15.0)).on_hover_text("Zoomer").clicked() {
-                                self.cam.zoom_at(anchor, 1.25);
+                                if on { self.view3d.zoom(1.25) } else { self.cam.zoom_at(anchor, 1.25) }
                             }
                             if ui.button("Ajuster").on_hover_text("Voir tout le réseau (F)").clicked() {
-                                self.fit_pending = true;
+                                self.see_all();
                             }
                         });
                     });
@@ -1048,6 +1072,7 @@ impl RailApp {
         let empty = self.layout.parts.is_empty();
         ui.horizontal_centered(|ui| {
             let operate_hint = match self.mode {
+                _ if self.view3d.on => Some(self.status_3d().to_owned()),
                 Mode::Operate => Some(self.operate_status()),
                 Mode::Relief => Some(
                     "Cliquez un raccord pour fixer sa hauteur · cliquez une voie pour son profil · F : tout voir".to_owned(),
@@ -1867,6 +1892,7 @@ impl RailApp {
                         ("R / ⇧R", "Pivoter de 15°"),
                         ("Échap", "Tout désélectionner"),
                         ("F", "Voir tout le réseau"),
+                        ("M", "Plan 2D / maquette 3D"),
                         ("⌘Z / ⇧⌘Z", "Annuler / rétablir"),
                         ("⌘S / ⌘O / ⌘N", "Enregistrer / ouvrir / nouveau"),
                         ("⌘P", "Imprimer à taille réelle (PDF, feuilles A4)"),
@@ -1989,7 +2015,9 @@ impl eframe::App for RailApp {
                 .show(ui, |ui| self.relief_profile(ui));
         }
         let fitting = self.fit_pending;
+        self.leave_3d_for_tools();
         egui::CentralPanel::no_frame().show(ui, |ui| match self.mode {
+            _ if self.view3d.on => self.canvas_3d(ui),
             Mode::Build => self.canvas(ui),
             Mode::Relief => self.relief_canvas(ui),
             Mode::Decor => self.decor_canvas(ui),
@@ -2000,15 +2028,18 @@ impl eframe::App for RailApp {
         if fitting && !self.fit_pending {
             self.fitted = Some(self.cam);
         } else if let Some(f) = self.fitted {
-            if f.center != self.cam.center || f.scale != self.cam.scale {
+            if self.view3d.on || f.center != self.cam.center || f.scale != self.cam.scale {
                 self.fitted = None;
             } else if (f.viewport.size() - self.cam.viewport.size()).length() > 1.0 {
                 self.fit_pending = true;
                 ctx.request_repaint();
             }
         }
-        if !self.layout.parts.is_empty() {
+        if !self.layout.parts.is_empty() || self.view3d.on {
             let canvas = self.cam.viewport;
+            if self.view3d.on {
+                self.camera_overlay(&ctx, canvas);
+            }
             self.zoom_overlay(&ctx, canvas);
         }
 
@@ -2034,6 +2065,7 @@ mod relief;
 mod shaping_tools;
 
 mod table_edit;
+mod view3d;
 
 mod stock_ui;
 mod tables;

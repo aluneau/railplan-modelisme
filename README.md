@@ -23,6 +23,10 @@ cargo run --release -p railplan
 - **▶ Exploiter** switches to operating mode: add trains (click on the track), set their speed in
   scale km/h, throw turnouts by clicking them, place automatic block signals on joints (red: block
   occupied, yellow: next signal red; click a signal to hold it at red). Space starts/pauses.
+- **2D / 3D** (bottom right, or `M`): the layout as a scale model, with its table, heights, tunnels,
+  bridges, buildings, signals and trains. Drag to turn, `⇧` + drag to slide, scroll to zoom; clicks
+  select pieces, throw turnouts and hold signals as on the plan. With trains running, the camera can
+  also follow one or ride in its cab.
 - **▲ Altitudes**: click a joint to fix its rail height; heights in between are computed for an
   even grade. Track is coloured by grade, crossings are checked for clearance, and clicking a
   track shows its profile. Heights are printed on the PDF sheets.
