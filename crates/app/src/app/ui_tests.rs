@@ -1177,3 +1177,70 @@ fn the_camera_rides_with_a_train() {
     h.run_steps(2);
     assert_eq!(h.state().view3d.view, view3d::View::Free);
 }
+
+// ---------------------------------------------------------------- electricity
+
+#[test]
+fn electricity_is_optional_and_analog_drives_the_whole_circuit() {
+    use model::power::System;
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().demo_trains();
+    h.run_steps(2);
+    assert!(h.query_by_label("Schémas de câblage…").is_none(), "nothing electrical until asked for");
+    h.get_by_label("Analogique").click();
+    h.run_steps(30);
+    assert_eq!(h.state().layout.power.system, System::Analog);
+    assert!(h.state().sim.trains.iter().all(|t| !t.powered), "no voltage yet");
+    h.get_by_label_contains("Un seul circuit");
+    let z = h.state().elec.wiring.zones[0].id;
+    for v in [9.0, -9.0] {
+        h.state_mut().elec.power.volts.insert(z, v);
+        h.state_mut().playing = true;
+        h.run_steps(400);
+        assert!(h.state().sim.trains.iter().any(|t| t.speed > 10.0), "running at {v} V");
+        let app = h.state();
+        assert!(
+            app.sim
+                .trains
+                .iter()
+                .filter(|t| t.speed > 10.0)
+                .all(|t| { f64::from(app.elec.wiring.along(t.trail[0])) * v > 0.0 }),
+            "all the same way at {v} V"
+        );
+    }
+    h.get_by_label("Sans").click();
+    h.run_steps(3);
+    assert!(h.state().sim.trains.iter().all(|t| t.powered));
+}
+
+#[test]
+fn dcc_sends_packets_and_diagrams_throw_turnouts() {
+    let mut h = harness();
+    operate(&mut h, Template::OvalWithPassingLoop);
+    h.state_mut().demo_trains();
+    h.run_steps(2);
+    h.get_by_label("DCC").click();
+    h.run_steps(3);
+    let net = h.state_mut().network().clone();
+    let id = h.state().layout.parts.iter().find(|p| net.nodes[&p.id].positions > 1).unwrap().id;
+    h.state_mut().edit(|l| l.control.motor_mut(id).address = 12);
+    h.get_by_label("Schémas de câblage…").click();
+    h.state_mut().elec.sheet = power_ui::Sheet::Turnout(id);
+    h.run_steps(4);
+    h.get_by_label("Dévié").click();
+    h.run_steps(3);
+    assert_eq!(h.state().sim.position(id), 1);
+    let sent = h.state().elec.power.sent[0].clone();
+    assert_eq!(sent.packet, model::dcc::Packet::accessory(12, false));
+    // emergency stop
+    h.state_mut().elec.sheets = false;
+    h.run_steps(2);
+    h.get_by_label("■ Couper le courant").click();
+    h.run_steps(200);
+    assert!(h.state().sim.trains.iter().all(|t| t.speed == 0.0));
+    // the choice is saved with the layout, and an ordinary layout says nothing of it
+    let json = serde_json::to_string(&h.state().layout).unwrap();
+    assert!(json.contains("Dcc"));
+    assert!(!serde_json::to_string(&Layout::default()).unwrap().contains("power"));
+}

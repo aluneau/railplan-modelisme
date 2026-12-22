@@ -1,0 +1,611 @@
+//! The electrical side, for those who want it: off unless chosen in operating
+//! mode. Circuits and their controllers (analog), command station and decoders
+//! (DCC), what to insulate and where to connect wires, and wiring diagrams.
+
+use super::{RailApp, ToastKind, plural};
+use crate::fonts::bold;
+use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2 as UVec2};
+use geom::Vec2;
+use model::PartId;
+use model::dcc::{MAX_LOCO, Steps};
+use model::network::Network;
+use model::power::{MAX_VOLTS, Power, System, Wiring, ZoneId, advice};
+use model::sim::Train;
+use model::wiring::{self, Action, Diagram, Ink, Item};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sheet {
+    #[default]
+    Supply,
+    Loop,
+    Turnout(PartId),
+    Signal(usize),
+}
+
+#[derive(Default)]
+pub struct PowerUi {
+    pub power: Power,
+    pub wiring: Wiring,
+    key: Option<u64>,
+    pub sheets: bool,
+    pub sheet: Sheet,
+    /// Turnout just thrown, until when its coil carries current.
+    pulse: Option<(PartId, f64)>,
+    /// One knob for every circuit.
+    linked: bool,
+}
+
+fn color(i: Ink) -> Color32 {
+    let [r, g, b] = i.rgb();
+    Color32::from_rgb(r, g, b)
+}
+
+impl RailApp {
+    pub(super) fn electric(&self) -> System {
+        self.layout.power.system
+    }
+
+    /// Give trains their current and orders; called at each frame of the operating mode.
+    pub(super) fn drive_power(&mut self) {
+        if self.electric() != System::Off && self.elec.key != Some(self.rev) {
+            self.elec.wiring = Wiring::build(&self.layout, &self.net);
+            self.elec.key = Some(self.rev);
+        }
+        let news = self.elec.power.drive(&self.layout.power, &self.elec.wiring, &self.net, &mut self.sim);
+        if !news.is_empty() {
+            let what = if self.electric() == System::Dcc {
+                "Court-circuit ou surcharge : la centrale a coupé le courant".to_owned()
+            } else {
+                format!("Court-circuit : {} hors tension", news.join(", "))
+            };
+            self.notify(what, ToastKind::Error);
+        }
+    }
+
+    /// Change a train's direction, the way its supply allows.
+    pub(super) fn reverse_train(&mut self, id: u32, net: &Network) {
+        let system = self.electric();
+        let Some(address) = self.sim.trains.iter().find(|t| t.id == id).map(|t| t.decoder.address) else { return };
+        match system {
+            System::Off => {
+                if let Some(t) = self.sim.train_mut(id) {
+                    t.reverse(net);
+                }
+            }
+            System::Analog => {
+                self.notify("En analogique, le sens se change au régulateur du circuit", ToastKind::Info);
+            }
+            System::Dcc => {
+                for t in self.sim.trains.iter_mut().filter(|t| t.decoder.address == address) {
+                    t.back_up(net);
+                    t.decoder.forward = !t.decoder.forward;
+                }
+            }
+        }
+    }
+
+    /// Throw a turnout, telling its decoder in DCC.
+    pub(super) fn throw_turnout(&mut self, net: &Network, id: PartId) {
+        match self.sim.throw(net, id) {
+            Ok(pos) => {
+                if self.electric() == System::Dcc
+                    && let Some(m) = self.layout.control.motor(id)
+                {
+                    let way = if pos == 0 { "direct" } else { "dévié" };
+                    self.elec.power.send_accessory(m.address, pos == 0, format!("Aiguillage {} : {way}", m.address));
+                }
+            }
+            Err(e) => self.notify(e, ToastKind::Error),
+        }
+    }
+
+    // ------------------------------------------------------------------ panel
+
+    pub(super) fn power_panel(&mut self, ui: &mut Ui, net: &Network) {
+        let pal = self.pal;
+        Self::section(ui, &pal, "Électricité");
+        let system = self.electric();
+        ui.horizontal(|ui| {
+            for (s, label, tip) in [
+                (System::Off, "Sans", "Les trains roulent sans s'occuper de l'électricité"),
+                (
+                    System::Analog,
+                    "Analogique",
+                    "Courant continu : la tension dans les rails règle la vitesse et le sens",
+                ),
+                (System::Dcc, "DCC", "Numérique : chaque locomotive et chaque aiguillage a son adresse"),
+            ] {
+                if ui.add(egui::Button::selectable(system == s, label)).on_hover_text(tip).clicked() && system != s {
+                    self.edit(|l| l.power.system = s);
+                    self.elec.power = Power::default();
+                }
+            }
+        });
+        if self.electric() == System::Off {
+            ui.label(
+                RichText::new("Facultatif : simuler l'alimentation de la voie et voir les schémas de câblage.")
+                    .small()
+                    .color(pal.text_weak),
+            );
+            return;
+        }
+        self.drive_power();
+        let system = self.electric();
+        for a in advice(&self.layout, &self.elec.wiring, net, &self.sim) {
+            let c = if a.serious { pal.error } else { pal.warn };
+            ui.label(RichText::new(a.text).small().color(c));
+        }
+        match system {
+            System::Analog => self.analog_panel(ui),
+            _ => self.dcc_panel(ui),
+        }
+        let (cuts, feeds) =
+            (self.elec.wiring.cuts.len(), self.elec.wiring.zones.iter().map(|z| z.feeds.len()).sum::<usize>());
+        ui.label(
+            RichText::new(format!(
+                "Sur le plan : {feeds} raccordement{} (points rouge et bleu), {cuts} joint{} à isoler (double trait).",
+                plural(feeds),
+                plural(cuts)
+            ))
+            .small()
+            .color(pal.text_weak),
+        );
+        if ui.button("Schémas de câblage…").clicked() {
+            self.elec.sheets = true;
+        }
+    }
+
+    fn analog_panel(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let zones: Vec<(ZoneId, String)> = self.elec.wiring.zones.iter().map(|z| (z.id, z.name.clone())).collect();
+        if zones.len() > 1 {
+            ui.checkbox(&mut self.elec.linked, "Régler tous les circuits ensemble");
+        }
+        for (id, name) in zones {
+            let tripped = self.elec.power.tripped.contains(&id);
+            let mut v = self.elec.power.volts_of(id);
+            ui.horizontal(|ui| {
+                ui.label(bold(&name).small());
+                let state = if tripped {
+                    ("disjoncté", pal.error)
+                } else if v.abs() < 0.1 {
+                    ("hors tension", pal.text_weak)
+                } else if v > 0.0 {
+                    ("sens +", pal.ok)
+                } else {
+                    ("sens −", pal.ok)
+                };
+                ui.label(RichText::new(state.0).small().color(state.1));
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().slider_width = (ui.available_width() - 120.0).max(70.0);
+                ui.visuals_mut().widgets.inactive.bg_fill = pal.border;
+                let s = egui::Slider::new(&mut v, -MAX_VOLTS..=MAX_VOLTS)
+                    .step_by(0.5)
+                    .custom_formatter(|v, _| format!("{v:+.1} V").replace('.', ","));
+                let r = ui.add(s).on_hover_text("Régulateur : au milieu, l'arrêt ; de chaque côté, un sens de marche");
+                let stop = ui.small_button("0").on_hover_text("Arrêt").clicked();
+                if stop {
+                    v = 0.0;
+                }
+                if r.changed() || stop {
+                    let all: Vec<ZoneId> = self.elec.wiring.zones.iter().map(|z| z.id).collect();
+                    for z in all.into_iter().filter(|z| *z == id || self.elec.linked) {
+                        self.elec.power.volts.insert(z, v);
+                    }
+                    // turning the knob is what starts the trains
+                    self.playing |= v != 0.0;
+                }
+            });
+        }
+        if !self.elec.power.tripped.is_empty() && ui.button("Réarmer").clicked() {
+            self.elec.power.reset();
+        }
+    }
+
+    fn dcc_panel(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let on = self.elec.power.on;
+        ui.horizontal(|ui| {
+            let label = if on { "■ Couper le courant" } else { "Remettre le courant" };
+            if ui.button(label).on_hover_text("Arrêt d'urgence : toute la voie hors tension").clicked() {
+                if on {
+                    self.elec.power.on = false;
+                } else {
+                    self.elec.power.reset();
+                }
+            }
+            let (now, max) = (self.elec.power.amps(&self.sim), self.layout.power.booster_amps);
+            let c = if now > max * 0.8 { pal.warn } else { pal.text_weak };
+            ui.label(RichText::new(format!("≈ {now:.1} A sur").replace('.', ",")).small().color(c))
+                .on_hover_text("Estimation : 0,15 à 0,5 A par locomotive H0 en marche");
+            let mut m = max;
+            if ui
+                .add(crate::library::num(&mut m).range(0.5..=10.0).speed(0.1).suffix(" A"))
+                .on_hover_text("Courant maximal de votre centrale ou booster")
+                .changed()
+            {
+                self.edit(|l| l.power.booster_amps = m);
+            }
+        });
+        let crossed = self.elec.wiring.crossed_zones();
+        for z in &self.elec.wiring.zones.clone() {
+            let ZoneId::Block(b) = z.id else { continue };
+            let mut module = self.layout.power.reversers.contains(&b);
+            if (module || crossed.contains(&z.id))
+                && ui.checkbox(&mut module, format!("Module de boucle sur « {} »", z.name)).changed()
+            {
+                self.edit(|l| {
+                    if module {
+                        l.power.reversers.insert(b);
+                    } else {
+                        l.power.reversers.remove(&b);
+                    }
+                });
+            }
+        }
+        egui::CollapsingHeader::new(RichText::new("Ordres envoyés sur la voie").small()).id_salt("dcc-log").show(
+            ui,
+            |ui| {
+                if self.elec.power.sent.is_empty() {
+                    ui.label(
+                        RichText::new("Rien encore : changez une vitesse ou un aiguillage.")
+                            .small()
+                            .color(pal.text_weak),
+                    );
+                }
+                for s in self.elec.power.sent.iter().take(8) {
+                    ui.label(RichText::new(&s.what).small());
+                    ui.label(RichText::new(s.packet.binary()).monospace().size(9.5).color(pal.text_weak))
+                        .on_hover_text(
+                            format!(
+                                "{} octets, le dernier vérifie les autres · {:.1} ms sur la voie",
+                                s.packet.0.len(),
+                                f64::from(s.packet.micros()) / 1000.0
+                            )
+                            .replace('.', ","),
+                        );
+                }
+            },
+        );
+    }
+
+    /// The decoder of a train, in its card.
+    pub(super) fn decoder_row(ui: &mut Ui, t: &mut Train) {
+        ui.horizontal(|ui| {
+            ui.add(crate::library::num(&mut t.decoder.address).range(1..=MAX_LOCO).prefix("adr. "))
+                .on_hover_text("Adresse du décodeur (3 à la sortie d'usine)");
+            egui::ComboBox::from_id_salt(("steps", t.id))
+                .width(52.0)
+                .selected_text(t.decoder.steps.label())
+                .show_ui(ui, |ui| {
+                    for s in Steps::ALL {
+                        ui.selectable_value(&mut t.decoder.steps, s, s.label());
+                    }
+                })
+                .response
+                .on_hover_text("Nombre de crans de vitesse");
+            for (i, f) in t.decoder.functions.iter_mut().enumerate() {
+                let tip = if i == 0 { "Feux" } else { "Fonction du décodeur (son, éclairage…)" };
+                if ui.add(egui::Button::selectable(*f, format!("F{i}")).small()).on_hover_text(tip).clicked() {
+                    *f = !*f;
+                }
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ plan
+
+    /// Feeds, joints to insulate and dead circuits, over the track.
+    pub(super) fn draw_power(&self, painter: &egui::Painter, net: &Network) {
+        if self.electric() == System::Off {
+            return;
+        }
+        let w = &self.elec.wiring;
+        let s = |p: Vec2| self.cam.to_screen(p);
+        for z in w.zones.iter().filter(|z| z.shorted || self.elec.power.tripped.contains(&z.id)) {
+            for node in z.parts.iter().filter_map(|p| net.nodes.get(p)) {
+                for pi in 0..node.paths.len() {
+                    for seg in node.path_segments(pi) {
+                        let pts: Vec<Pos2> = seg.points(0.5).into_iter().map(s).collect();
+                        painter.add(egui::Shape::line(pts, Stroke::new(3.0, self.pal.error)));
+                    }
+                }
+            }
+        }
+        for z in &w.zones {
+            for node in z.feeds.iter().filter_map(|p| net.nodes.get(p)) {
+                let (p, t) = node.point_at(0, true, node.paths[0].length / 2.0);
+                let side = t.perp() * (node.gauge / 2.0);
+                for (q, ink) in [(p - side, Ink::Red), (p + side, Ink::Blue)] {
+                    painter.circle(s(q), 4.0, color(ink), Stroke::new(1.2, Color32::WHITE));
+                }
+            }
+        }
+        for c in &w.cuts {
+            let Some(end) = self.layout.world_end(c.ends.0.part, c.ends.0.end) else { continue };
+            let gauge = net.nodes.get(&c.ends.0.part).map_or(16.5, |n| n.gauge);
+            let along = Vec2::from_angle(end.heading);
+            let across = along.perp() * (gauge * 1.5);
+            let ink = if c.crossed { self.pal.warn } else { self.pal.text };
+            for k in [-1.0, 1.0] {
+                let q = c.at + along * (k * (2.0 / self.cam.scale));
+                painter.line_segment([s(q - across), s(q + across)], Stroke::new(3.5, Color32::WHITE));
+                painter.line_segment([s(q - across), s(q + across)], Stroke::new(1.8, ink));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ diagrams
+
+    fn turnout_names(&self) -> Vec<(PartId, String)> {
+        let mut out: Vec<(PartId, String)> = Vec::new();
+        for p in &self.layout.parts {
+            let def = self.layout.def_of(p);
+            if def.routes.len() < 2 || def.mover.is_some() {
+                continue;
+            }
+            let name = match self.layout.control.motor(p.id) {
+                Some(m) if !m.name.is_empty() => format!("{} ({})", m.name, m.address),
+                Some(m) => format!("Aiguillage {}", m.address),
+                None => format!("Aiguillage n° {} · {}", out.len() + 1, def.article),
+            };
+            out.push((p.id, name));
+        }
+        out
+    }
+
+    fn diagram(&self, net: &Network, sheet: Sheet) -> Diagram {
+        match sheet {
+            Sheet::Supply => wiring::supply(&self.layout, &self.elec.wiring, &self.elec.power, &self.sim),
+            Sheet::Loop => wiring::reversing_loop(self.electric()),
+            Sheet::Turnout(id) => {
+                let name = self.turnout_names().into_iter().find(|t| t.0 == id).map_or(String::new(), |t| t.1);
+                let pulse = self.elec.pulse.is_some_and(|p| p.0 == id);
+                wiring::turnout(&self.layout, net, &self.sim, id, &name, pulse)
+            }
+            Sheet::Signal(i) => wiring::signal(&self.layout, &self.sim, i),
+        }
+    }
+
+    pub(super) fn sheets_window(&mut self, ctx: &egui::Context) {
+        use super::operate::Mode;
+        if !self.elec.sheets || self.mode != Mode::Operate || self.electric() == System::Off {
+            return;
+        }
+        let pal = self.pal;
+        let net = self.network().clone();
+        self.drive_power();
+        let turnouts = self.turnout_names();
+        let gone = match self.elec.sheet {
+            Sheet::Turnout(id) => !turnouts.iter().any(|t| t.0 == id),
+            Sheet::Signal(i) => i >= self.layout.signals.len(),
+            _ => false,
+        };
+        if gone {
+            self.elec.sheet = Sheet::Supply;
+        }
+        let mut open = true;
+        let mut action = None;
+        let mut save = false;
+        let sheet = self.elec.sheet;
+        let d = self.diagram(&net, sheet);
+        egui::Window::new("Schémas de câblage")
+            .open(&mut open)
+            .default_size([940.0, 520.0])
+            .pivot(Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(180.0);
+                        egui::ScrollArea::vertical().id_salt("sheets").max_height(440.0).show(ui, |ui| {
+                            let mut pick = |ui: &mut Ui, s: Sheet, label: &str| {
+                                if ui.add(egui::Button::selectable(sheet == s, label)).clicked() {
+                                    self.elec.sheet = s;
+                                }
+                            };
+                            pick(ui, Sheet::Supply, "Alimentation de la voie");
+                            pick(ui, Sheet::Loop, "Boucle de retournement");
+                            if !turnouts.is_empty() {
+                                Self::section(ui, &pal, "Aiguillages");
+                                turnouts.iter().for_each(|(id, n)| pick(ui, Sheet::Turnout(*id), n));
+                            }
+                            if !self.layout.signals.is_empty() {
+                                Self::section(ui, &pal, "Signaux");
+                                (0..self.layout.signals.len())
+                                    .for_each(|i| pick(ui, Sheet::Signal(i), &format!("Signal {}", i + 1)));
+                            }
+                        });
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(bold(&d.title).size(16.0));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                save = ui.button("Enregistrer en SVG…").clicked();
+                            });
+                        });
+                        egui::ScrollArea::vertical().id_salt("sheet").max_height(410.0).show(ui, |ui| {
+                            action = self.draw_diagram(ui, &d);
+                            for n in &d.notes {
+                                ui.label(RichText::new(format!("• {n}")).small());
+                            }
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(
+                                    "Schéma de principe (NEM 630 et 631, RCN-210 à 213, notices Märklin 74491, Viessmann 4011, \
+                                     Roco 10767). Suivez la notice de votre matériel, et n'ouvrez jamais un transformateur.",
+                                )
+                                .small()
+                                .color(pal.text_weak),
+                            );
+                        });
+                    });
+                });
+            });
+        self.elec.sheets = open;
+        let now = ctx.input(|i| i.time);
+        if self.elec.pulse.is_some_and(|p| p.1 < now) {
+            self.elec.pulse = None;
+        }
+        let dcc = self.electric() == System::Dcc;
+        match action {
+            Some(Action::Throw(id, _)) if dcc && self.layout.control.motor(id).is_none() => {
+                self.notify("Donnez d'abord une adresse à cet aiguillage", ToastKind::Info);
+            }
+            Some(Action::Throw(..)) if dcc && !self.elec.power.on => {
+                self.notify("Le courant est coupé : la centrale ne peut rien commander", ToastKind::Info);
+            }
+            Some(Action::Throw(id, route)) => {
+                self.elec.pulse = Some((id, now + 0.8));
+                ctx.request_repaint_after(std::time::Duration::from_millis(850));
+                for _ in 0..net.nodes.get(&id).map_or(0, |n| n.positions) {
+                    if self.sim.position(id) != route {
+                        self.throw_turnout(&net, id);
+                    }
+                }
+            }
+            Some(Action::Signal(i)) => {
+                if let Some(s) = self.layout.signals.get_mut(i) {
+                    s.closed = !s.closed;
+                }
+            }
+            None => {}
+        }
+        if save {
+            let name = format!("{} - {}.svg", self.layout.name, d.title);
+            if let Some(path) = rfd::FileDialog::new().set_file_name(name).add_filter("SVG", &["svg"]).save_file() {
+                match std::fs::write(&path, wiring::to_svg(&d)) {
+                    Ok(()) => self.notify("Schéma enregistré", ToastKind::Info),
+                    Err(e) => self.notify(format!("Enregistrement impossible : {e}"), ToastKind::Error),
+                }
+            }
+        }
+    }
+
+    fn draw_diagram(&self, ui: &mut Ui, d: &Diagram) -> Option<Action> {
+        let pal = self.pal;
+        let k = (ui.available_width() / d.size.0).clamp(0.5, 1.2);
+        let (rect, _) = ui.allocate_exact_size(UVec2::new(d.size.0, d.size.1) * k, Sense::hover());
+        let p = ui.painter_at(rect);
+        let at = |(x, y): (f32, f32)| rect.min + UVec2::new(x, y) * k;
+        let boxed = |a: (f32, f32), s: (f32, f32)| Rect::from_min_size(at(a), UVec2::new(s.0, s.1) * k);
+        let font = |s: f32| FontId::proportional(s * k);
+        let mut action = None;
+        // a pulse runs along the wires that carry current
+        let time = ui.input(|i| i.time) as f32;
+        let mut moving = false;
+        for it in &d.items {
+            match it {
+                Item::Wire { pts, ink, live, width } => {
+                    let line: Vec<Pos2> = pts.iter().map(|q| at(*q)).collect();
+                    let c = color(*ink);
+                    let c = if *live || *ink == Ink::Rail { c } else { c.gamma_multiply(0.45) };
+                    p.add(egui::Shape::line(line.clone(), Stroke::new(width * k, c)));
+                    if *live {
+                        moving = true;
+                        let total: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
+                        let mut s = (time * 40.0) % 28.0;
+                        while s < total {
+                            let mut left = s;
+                            for w in line.windows(2) {
+                                let l = w[0].distance(w[1]);
+                                if left <= l {
+                                    p.circle_filled(w[0].lerp(w[1], left / l.max(0.01)), 3.2 * k, c);
+                                    break;
+                                }
+                                left -= l;
+                            }
+                            s += 28.0;
+                        }
+                    }
+                }
+                Item::Case { at: a, size, title, lines } => {
+                    let r = boxed(*a, *size);
+                    p.rect(r, 6.0, pal.panel, Stroke::new(1.2, pal.border), StrokeKind::Inside);
+                    p.text(
+                        r.center_top() + UVec2::new(0.0, 14.0 * k),
+                        Align2::CENTER_CENTER,
+                        title,
+                        font(13.0),
+                        pal.text,
+                    );
+                    for (i, l) in lines.iter().enumerate() {
+                        let q = r.center_top() + UVec2::new(0.0, (32.0 + i as f32 * 15.0) * k);
+                        p.text(q, Align2::CENTER_CENTER, l, font(10.5), pal.text_weak);
+                    }
+                }
+                Item::Lamp { at: a, ink, lit } => {
+                    if *lit {
+                        p.circle_filled(at(*a), 16.0 * k, color(*ink).gamma_multiply(0.3));
+                    }
+                    let fill = if *lit { color(*ink) } else { pal.card };
+                    p.circle(at(*a), 9.0 * k, fill, Stroke::new(2.0, color(*ink)));
+                }
+                Item::Resistor { at: (x, y) } => {
+                    let r = boxed((x - 16.0, y - 6.0), (32.0, 12.0));
+                    p.rect(r, 1.0, pal.card, Stroke::new(1.3, pal.text), StrokeKind::Inside);
+                }
+                Item::Diode { at: (x, y) } => {
+                    let q = |dx: f32, dy: f32| at((x + dx, y + dy));
+                    p.add(egui::Shape::convex_polygon(
+                        vec![q(-7.0, -7.0), q(7.0, 0.0), q(-7.0, 7.0)],
+                        pal.text,
+                        Stroke::NONE,
+                    ));
+                    p.line_segment([q(7.0, -7.0), q(7.0, 7.0)], Stroke::new(2.0, pal.text));
+                }
+                Item::Contact { from, to, closed } => {
+                    let tip = if *closed { *to } else { (to.0 - 6.0, to.1 - 14.0) };
+                    p.line_segment([at(*from), at(tip)], Stroke::new(2.5 * k, pal.text));
+                    for q in [from, to] {
+                        p.circle_filled(at(*q), 3.0 * k, pal.text);
+                    }
+                }
+                Item::Coil { at: a, size, live } => {
+                    let fill = if *live { Color32::from_rgb(0xFF, 0xD9, 0x66) } else { pal.card };
+                    p.rect(boxed(*a, *size), 2.0, fill, Stroke::new(1.3, pal.text), StrokeKind::Inside);
+                }
+                Item::Dot { at: a, ink } => {
+                    p.circle_filled(at(*a), 4.0 * k, color(*ink));
+                }
+                Item::Text { at: a, size, anchor, text } => {
+                    let al = match anchor {
+                        a if *a < 0.25 => Align2::LEFT_CENTER,
+                        a if *a > 0.75 => Align2::RIGHT_CENTER,
+                        _ => Align2::CENTER_CENTER,
+                    };
+                    p.text(at(*a), al, text, font(*size), pal.text);
+                }
+                Item::Button { at: a, size, label, on, action: act } => {
+                    let b = egui::Button::selectable(*on, RichText::new(label).size(11.0 * k));
+                    // a child of its own: buttons must not move what follows the drawing
+                    let mut spot = ui.new_child(egui::UiBuilder::new().max_rect(boxed(*a, *size)));
+                    if spot.put(boxed(*a, *size), b.stroke(Stroke::new(1.0, pal.accent))).clicked() {
+                        action = Some(*act);
+                    }
+                }
+            }
+        }
+        if moving {
+            ui.ctx().request_repaint();
+        }
+        action
+    }
+
+    /// Demo state of the electrical side.
+    pub(super) fn demo_power(&mut self, system: System) {
+        self.layout.power.system = system;
+        self.rev += 1;
+        self.network();
+        self.drive_power();
+        for z in self.elec.wiring.zones.clone() {
+            self.elec.power.volts.insert(z.id, 7.0);
+        }
+        for (i, t) in self.sim.trains.iter_mut().enumerate() {
+            t.decoder.address = 3 + i as u16;
+        }
+        self.playing = true;
+    }
+}

@@ -6,6 +6,7 @@ use crate::render::{self, PartLook};
 use egui::{Align2, Color32, FontId, Pos2, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2 as UVec2};
 use geom::Vec2;
 use model::network::Network;
+use model::power::System;
 use model::sim::{Aspect, Status, signal_marker};
 use model::{EndRef, PartId};
 
@@ -99,11 +100,13 @@ impl RailApp {
             let dt = (ctx.input(|i| i.stable_dt) as f64).min(0.1) * self.time_factor;
             let n = (dt / 0.02).ceil().max(1.0) as usize;
             for _ in 0..n {
+                self.drive_power();
                 self.sim.step(&self.net, &self.layout.signals, dt / n as f64);
                 self.ctl.watch.update(&self.layout.control, &self.net, &self.sim, true);
             }
             ctx.request_repaint();
         } else {
+            self.drive_power();
             self.sim.update_signals(&self.net, &self.layout.signals);
             self.ctl.watch.update(&self.layout.control, &self.net, &self.sim, false);
         }
@@ -123,15 +126,15 @@ impl RailApp {
         }
         let Some(id) = self.selected_train else { return };
         let net = self.network().clone();
+        if take(egui::Key::R) {
+            self.reverse_train(id, &net);
+        }
         let Some(t) = self.sim.train_mut(id) else { return };
         if take(egui::Key::ArrowUp) {
             t.set_speed = t.mm_s((t.kmh(t.set_speed) + SPEED_STEP_KMH).min(MAX_KMH));
         }
         if take(egui::Key::ArrowDown) {
             t.set_speed = t.mm_s((t.kmh(t.set_speed) - SPEED_STEP_KMH).max(0.0));
-        }
-        if take(egui::Key::R) {
-            t.reverse(&net);
         }
         if take(egui::Key::Delete) || take(egui::Key::Backspace) {
             self.sim.remove(id);
@@ -182,6 +185,8 @@ impl RailApp {
         super::RailApp::section(ui, &pal, "Trains");
         let net = self.network().clone();
         let mut remove = None;
+        let mut turn = None;
+        let system = self.electric();
         // fixed width: the cards must not push the panel wider
         let card_w = ui.available_width() - 18.0;
         for t in &mut self.sim.trains {
@@ -208,13 +213,25 @@ impl RailApp {
                         Status::Running => pal.ok,
                         Status::Stopped => pal.text_weak,
                         Status::AtSignal | Status::Blocked => pal.warn,
-                        Status::AtBuffer => pal.error,
+                        Status::AtBuffer | Status::NoPower => pal.error,
                     };
                     ui.label(
                         RichText::new(format!("{} · vitesse actuelle {:.0} km/h", t.status.label_fr(), t.speed_kmh()))
                             .small()
                             .color(color),
                     );
+                    if system == System::Analog {
+                        // the track decides, not the driver
+                        ui.label(
+                            RichText::new("Vitesse et sens : au régulateur du circuit (à droite).")
+                                .small()
+                                .color(pal.text_weak),
+                        );
+                        if ui.button("Retirer").clicked() {
+                            remove = Some(t.id);
+                        }
+                        return;
+                    }
                     let mut kmh = t.kmh(t.set_speed);
                     ui.spacing_mut().slider_width = (card_w - 90.0).max(60.0);
                     // make the rail visible on the card background
@@ -227,7 +244,7 @@ impl RailApp {
                     }
                     ui.horizontal(|ui| {
                         if ui.button("⇄ Inverser").on_hover_text("Changer de sens (R)").clicked() {
-                            t.reverse(&net);
+                            turn = Some(t.id);
                         }
                         if ui.button("■ Arrêt").clicked() {
                             t.set_speed = 0.0;
@@ -236,12 +253,18 @@ impl RailApp {
                             remove = Some(t.id);
                         }
                     });
+                    if system == System::Dcc {
+                        Self::decoder_row(ui, t);
+                    }
                 })
                 .response;
             if r.interact(Sense::click()).clicked() {
                 self.selected_train = Some(t.id);
             }
             ui.add_space(4.0);
+        }
+        if let Some(id) = turn {
+            self.reverse_train(id, &net);
         }
         if let Some(id) = remove {
             self.sim.remove(id);
@@ -406,10 +429,7 @@ impl RailApp {
                 } else if let Some(id) = turnout_under.filter(|id| net.nodes[id].bridge) {
                     self.click_table(net, id, w, now);
                 } else if let Some(id) = turnout_under {
-                    match self.sim.throw(net, id) {
-                        Ok(_) => {}
-                        Err(e) => self.notify(e, ToastKind::Error),
-                    }
+                    self.throw_turnout(net, id);
                 } else {
                     self.selected_train = None;
                 }
@@ -531,6 +551,7 @@ impl RailApp {
                 }
             }
         }
+        self.draw_power(&painter, &net);
         self.draw_control_marks(&painter, &net, hover);
         // trains
         for t in &self.sim.trains {
@@ -718,6 +739,12 @@ impl RailApp {
             }
             Tool::Drive | Tool::Blocks | Tool::Sensors => {
                 let n = self.sim.trains.len();
+                if self.electric() == System::Analog {
+                    return format!(
+                        "{n} train{} · Espace : marche/pause · vitesse et sens aux régulateurs, à droite · clic : aiguillage ou signal",
+                        plural(n)
+                    );
+                }
                 format!(
                     "{n} train{} · Espace : marche/pause · ↑/↓ : vitesse · R : inverser · clic : aiguillage ou signal",
                     plural(n)

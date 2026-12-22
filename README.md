@@ -53,6 +53,11 @@ cargo run --release -p railplan
   up trains in operating mode.
 - **Commande du réseau** (operating mode): named blocks with live occupancy, sensors that count trains,
   and turnout motor addresses.
+- **Électricité** (operating mode, optional): simulate the supply of the track. *Analogique*: a knob per
+  circuit sets voltage and direction for every train on it, as NEM 631 defines it. *DCC*: addresses, speed
+  steps and functions, with the packets actually sent (RCN-211 to 213). Both show where to connect wires and
+  which joints to insulate, detect short circuits (reversing loops, opposite polarities) and draw the wiring
+  of the supply, each turnout and each signal, live, with SVG export.
 - **Fichier → Commander les pièces…**: search links per article and a ready-made request for an AI
   assistant to compare shops and fill a basket (it stops before payment).
 - `⌘O` opens railplan layouts (`.json`) and imports XTrackCAD layouts (`.xtc`): library parts,

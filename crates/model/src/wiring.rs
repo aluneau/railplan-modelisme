@@ -1,0 +1,626 @@
+//! Wiring diagrams of the layout's own circuits, turnouts and signals, in their
+//! present state. Drawn by the app, or written as SVG to print.
+//!
+//! After the Märklin 74491 leaflet (one yellow common wire at 16 V, a blue wire
+//! per coil through the control box, limit switches), the Viessmann 4011 leaflet
+//! (LED signals: common positive wire with its diode, one resistor per LED) and
+//! the Roco 10767 manual (reversing loops).
+
+use crate::dcc::Packet;
+use crate::network::Network;
+use crate::power::{Power, System, Wiring, ZoneId};
+use crate::sim::{Aspect, Sim};
+use crate::{Layout, PartId};
+use std::fmt::Write;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ink {
+    /// Rail on the right, positive when driving forwards; DCC wire J.
+    Red,
+    /// The other rail; DCC wire K. Also the control wires of turnouts.
+    Blue,
+    /// 16 V supply of accessories, and their return.
+    Yellow,
+    Brown,
+    Green,
+    Rail,
+    Grey,
+}
+
+impl Ink {
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Ink::Red => [0xD9, 0x2D, 0x20],
+            Ink::Blue => [0x2B, 0x6C, 0xD9],
+            Ink::Yellow => [0xE0, 0xA8, 0x00],
+            Ink::Brown => [0x8A, 0x55, 0x2C],
+            Ink::Green => [0x16, 0xA3, 0x4A],
+            Ink::Rail => [0x8A, 0x90, 0x98],
+            Ink::Grey => [0x8A, 0x90, 0x98],
+        }
+    }
+}
+
+/// What a button of a diagram does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Throw(PartId, usize),
+    /// Hold a signal at stop, or give it back.
+    Signal(usize),
+}
+
+type P = (f32, f32);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item {
+    /// A wire; `live` when current can flow in it now.
+    Wire {
+        pts: Vec<P>,
+        ink: Ink,
+        live: bool,
+        width: f32,
+    },
+    Case {
+        at: P,
+        size: P,
+        title: String,
+        lines: Vec<String>,
+    },
+    Lamp {
+        at: P,
+        ink: Ink,
+        lit: bool,
+    },
+    Resistor {
+        at: P,
+    },
+    Diode {
+        at: P,
+    },
+    /// A contact on a horizontal wire, `from` to `to`.
+    Contact {
+        from: P,
+        to: P,
+        closed: bool,
+    },
+    Coil {
+        at: P,
+        size: P,
+        live: bool,
+    },
+    Dot {
+        at: P,
+        ink: Ink,
+    },
+    /// `anchor`: 0 left, 0.5 centred, 1 right.
+    Text {
+        at: P,
+        size: f32,
+        anchor: f32,
+        text: String,
+    },
+    Button {
+        at: P,
+        size: P,
+        label: String,
+        on: bool,
+        action: Action,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Diagram {
+    pub title: String,
+    pub size: P,
+    pub items: Vec<Item>,
+    pub notes: Vec<String>,
+}
+
+impl Diagram {
+    fn wire(&mut self, ink: Ink, live: bool, pts: &[P]) {
+        self.items.push(Item::Wire { pts: pts.to_vec(), ink, live, width: 2.0 });
+    }
+    fn rail(&mut self, a: P, b: P) {
+        self.items.push(Item::Wire { pts: vec![a, b], ink: Ink::Rail, live: false, width: 5.0 });
+    }
+    fn case(&mut self, at: P, size: P, title: &str, lines: &[String]) {
+        self.items.push(Item::Case { at, size, title: title.into(), lines: lines.to_vec() });
+    }
+    fn text(&mut self, at: P, size: f32, anchor: f32, text: impl Into<String>) {
+        self.items.push(Item::Text { at, size, anchor, text: text.into() });
+    }
+    fn dot(&mut self, at: P, ink: Ink) {
+        self.items.push(Item::Dot { at, ink });
+    }
+}
+
+fn volts(v: f64) -> String {
+    format!("{v:+.1} V").replace('.', ",")
+}
+
+/// Supply of the track, circuit by circuit.
+pub fn supply(layout: &Layout, w: &Wiring, power: &Power, sim: &Sim) -> Diagram {
+    const ROW: f32 = 96.0;
+    let dcc = layout.power.system == System::Dcc;
+    let n = w.zones.len().max(1) as f32;
+    let height = 40.0 + n * ROW;
+    let mut d = Diagram { title: "Alimentation de la voie".into(), size: (800.0, height), ..Default::default() };
+    let on = |z: ZoneId| !power.tripped.contains(&z) && if dcc { power.on } else { power.volts_of(z).abs() > 0.1 };
+    if dcc {
+        let state = if power.on { "sous tension" } else { "courant coupé" };
+        d.case((10.0, 30.0), (150.0, height - 60.0), "Centrale DCC", &["et son booster".into(), state.into()]);
+        let end = 30.0 + (n - 1.0) * ROW + 62.0;
+        d.wire(Ink::Red, power.on, &[(160.0, 46.0), (190.0, 46.0), (190.0, end - 26.0)]);
+        d.wire(Ink::Blue, power.on, &[(160.0, 72.0), (210.0, 72.0), (210.0, end)]);
+    } else {
+        d.case(
+            (10.0, 30.0),
+            (150.0, height - 60.0),
+            "Transformateur",
+            &["230 V → basse tension".into(), "un seul, ou un par régulateur".into()],
+        );
+    }
+    for (i, z) in w.zones.iter().enumerate() {
+        let y = 30.0 + i as f32 * ROW;
+        let (top, low) = (y + 36.0, y + 62.0);
+        let live = on(z.id);
+        let has_module = matches!(z.id, ZoneId::Block(b) if layout.power.reversers.contains(&b));
+        let (title, lines) = if dcc {
+            if has_module {
+                ("Module de boucle", vec!["inverse la polarité seul".to_owned()])
+            } else {
+                ("Détecteur", vec!["d'occupation (facultatif)".to_owned()])
+            }
+        } else {
+            let v = power.volts_of(z.id);
+            let way = if v.abs() < 0.1 {
+                "arrêt"
+            } else if v > 0.0 {
+                "sens +"
+            } else {
+                "sens −"
+            };
+            ("Régulateur", vec![format!("{} · {way}", volts(v))])
+        };
+        d.case((250.0, y + 14.0), (150.0, 62.0), title, &lines);
+        if dcc {
+            d.dot((190.0, top), Ink::Red);
+            d.dot((210.0, low), Ink::Blue);
+            d.wire(Ink::Red, power.on, &[(190.0, top), (250.0, top)]);
+            d.wire(Ink::Blue, power.on, &[(210.0, low), (250.0, low)]);
+        } else {
+            d.wire(Ink::Grey, false, &[(160.0, y + 45.0), (250.0, y + 45.0)]);
+        }
+        d.rail((500.0, top), (780.0, top));
+        d.rail((500.0, low), (780.0, low));
+        d.wire(Ink::Red, live, &[(400.0, top), (560.0, top)]);
+        d.wire(Ink::Blue, live, &[(400.0, low), (560.0, low)]);
+        d.dot((560.0, top), Ink::Red);
+        d.dot((560.0, low), Ink::Blue);
+        let state = if power.tripped.contains(&z.id) {
+            " · COURT-CIRCUIT".to_owned()
+        } else {
+            let on: Vec<&str> = sim
+                .trains
+                .iter()
+                .filter(|t| t.parts().any(|p| z.parts.contains(&p)))
+                .map(|t| t.name.as_str())
+                .collect();
+            if on.is_empty() { String::new() } else { format!(" · {}", on.join(", ")) }
+        };
+        d.text((500.0, y + 14.0), 13.0, 0.0, format!("{}{state}", z.name));
+        d.text(
+            (500.0, y + 80.0),
+            11.0,
+            0.0,
+            format!("{:.1} m · {} raccordement(s)", z.length / 1000.0, z.feeds.len()).replace('.', ","),
+        );
+    }
+    if !w.cuts.is_empty() {
+        d.notes.push(format!(
+            "Entre deux circuits, isolez les deux rails : {} joint(s) à préparer, marqués d'un double trait sur le plan.",
+            w.cuts.len()
+        ));
+    }
+    d.notes.push("Un raccordement tous les 2 m environ garde une tension régulière.".into());
+    if dcc {
+        d.notes.push(
+            "La voie porte en permanence le courant et les ordres ; chaque décodeur ne suit que son adresse.".into(),
+        );
+    } else {
+        d.notes.push(
+            "Le rail de droite dans le sens de la marche est positif : inverser la tension inverse tous les trains du circuit."
+                .into(),
+        );
+    }
+    d
+}
+
+/// Motor of a turnout. `pulse`: it has just been thrown, current runs through its coil.
+pub fn turnout(layout: &Layout, net: &Network, sim: &Sim, part: PartId, name: &str, pulse: bool) -> Diagram {
+    let positions = net.nodes.get(&part).map_or(2, |n| n.positions.max(2));
+    let pos = sim.position(part);
+    let dcc = layout.power.system == System::Dcc;
+    let rows = positions as f32;
+    let height = 120.0 + rows * 50.0;
+    let mut d = Diagram { title: name.to_owned(), size: (760.0, height), ..Default::default() };
+    let label = |k: usize| match (k, positions) {
+        (0, _) => "Direct".to_owned(),
+        (_, 2) => "Dévié".to_owned(),
+        _ => format!("Dévié {k}"),
+    };
+    let row = |k: usize| 76.0 + k as f32 * 50.0;
+    d.case((560.0, 20.0), (190.0, height - 40.0), "Moteur d'aiguillage", &[]);
+    let coil = |d: &mut Diagram, k: usize| {
+        d.items.push(Item::Coil { at: (600.0, row(k) - 9.0), size: (70.0, 18.0), live: pulse && k == pos });
+        d.text((710.0, row(k)), 11.0, 0.5, label(k));
+    };
+    if dcc {
+        let motor = layout.control.motor(part);
+        let on = motor.is_some();
+        let address = motor.map_or("sans adresse".to_owned(), |m| format!("adresse {}", m.address));
+        d.case((10.0, 20.0), (170.0, height - 40.0), "Centrale DCC", &[]);
+        d.wire(Ink::Red, on, &[(180.0, 60.0), (270.0, 60.0)]);
+        d.wire(Ink::Blue, on, &[(180.0, 84.0), (270.0, 84.0)]);
+        d.case((270.0, 20.0), (170.0, height - 40.0), "Décodeur d'accessoires", &[address]);
+        for k in 0..positions {
+            d.items.push(Item::Button {
+                at: (25.0, row(k) + 14.0),
+                size: (140.0, 26.0),
+                label: label(k),
+                on: k == pos,
+                action: Action::Throw(part, k),
+            });
+            d.wire(Ink::Blue, pulse && k == pos, &[(440.0, row(k)), (600.0, row(k))]);
+            coil(&mut d, k);
+        }
+        if let Some(m) = motor {
+            let p = Packet::accessory(m.address.min(2048) as u16, pos == 0);
+            d.notes.push(format!("Dernier ordre pour cette position : {} (dernier octet : contrôle).", p.binary()));
+        }
+        d.notes.push(
+            "Le décodeur se branche sur la voie ou sur le bus de la centrale : aucun fil jusqu'au pupitre.".into(),
+        );
+    } else {
+        d.case((10.0, 20.0), (130.0, height - 40.0), "Alimentation", &["16 V accessoires".into()]);
+        d.text((132.0, 60.0), 11.0, 1.0, "L");
+        d.text((132.0, height - 30.0), 11.0, 1.0, "0");
+        d.case((250.0, 54.0), (180.0, height - 104.0), "", &[]);
+        d.text((340.0, 70.0 - 26.0), 13.0, 0.5, "Pupitre (poussoirs)");
+        let common = 40.0;
+        d.wire(
+            Ink::Yellow,
+            pulse,
+            &[(140.0, 60.0), (200.0, 60.0), (200.0, 20.0 - 8.0), (585.0, 12.0), (585.0, common + 10.0)],
+        );
+        d.wire(Ink::Yellow, pulse, &[(585.0, common + 10.0), (585.0, row(positions - 1)), (600.0, row(positions - 1))]);
+        for k in 0..positions {
+            let y = row(k);
+            if k + 1 < positions {
+                d.wire(Ink::Yellow, pulse, &[(585.0, y), (600.0, y)]);
+                d.dot((585.0, y), Ink::Yellow);
+            }
+            coil(&mut d, k);
+            // out of the coil, round to the control box
+            d.wire(Ink::Blue, pulse && k == pos, &[(670.0, y), (680.0, y), (680.0, y + 17.0), (430.0, y + 17.0)]);
+            d.items.push(Item::Button {
+                at: (300.0, y + 4.0),
+                size: (90.0, 26.0),
+                label: label(k),
+                on: k == pos,
+                action: Action::Throw(part, k),
+            });
+            d.wire(Ink::Blue, pulse && k == pos, &[(390.0, y + 17.0), (430.0, y + 17.0)]);
+            d.wire(Ink::Brown, pulse && k == pos, &[(300.0, y + 17.0), (225.0, y + 17.0)]);
+        }
+        d.wire(Ink::Brown, pulse, &[(225.0, row(0) + 17.0), (225.0, height - 30.0), (140.0, height - 30.0)]);
+        d.notes
+            .push("Fil jaune : 16 V commun. Un fil bleu par sens, relié au 0 (brun) le temps d'une pression.".into());
+        d.notes.push(
+            "Le moteur a des contacts de fin de course : le courant se coupe une fois l'aiguille arrivée.".into(),
+        );
+    }
+    if positions > 2 {
+        d.notes.push("Un aiguillage triple a en réalité deux moteurs, donc deux paires de commandes.".into());
+    }
+    d
+}
+
+/// A light signal, and the stop section before it.
+pub fn signal(layout: &Layout, sim: &Sim, index: usize) -> Diagram {
+    let dcc = layout.power.system == System::Dcc;
+    let mut d = Diagram { title: format!("Signal {}", index + 1), size: (760.0, 340.0), ..Default::default() };
+    let Some(s) = layout.signals.get(index) else { return d };
+    let aspect = sim.aspect(s.part, s.end);
+    let (feed, what) =
+        if dcc { ("Décodeur de signaux", "branché sur la voie") } else { ("Alimentation", "16 V accessoires") };
+    d.case((10.0, 20.0), (150.0, 180.0), feed, &[what.into()]);
+    d.case((560.0, 20.0), (130.0, 180.0), "Signal", &[]);
+    let lamps = [(Aspect::Clear, Ink::Green), (Aspect::Caution, Ink::Yellow), (Aspect::Stop, Ink::Red)];
+    // common positive wire
+    d.wire(Ink::Grey, true, &[(160.0, 60.0), (660.0, 60.0), (660.0, 170.0)]);
+    d.items.push(Item::Diode { at: (480.0, 60.0) });
+    d.text((165.0, 50.0), 11.0, 0.0, "+ commun");
+    for (k, (a, ink)) in lamps.into_iter().enumerate() {
+        let y = 98.0 + k as f32 * 36.0;
+        let lit = a == aspect;
+        d.wire(ink, lit, &[(160.0, y), (240.0, y)]);
+        d.items.push(Item::Contact { from: (240.0, y), to: (290.0, y), closed: lit });
+        d.wire(ink, lit, &[(290.0, y), (625.0, y)]);
+        d.items.push(Item::Resistor { at: (480.0, y) });
+        d.wire(Ink::Grey, lit, &[(625.0, y), (660.0, y)]);
+        d.dot((660.0, y), Ink::Grey);
+        d.items.push(Item::Lamp { at: (625.0, y), ink, lit });
+    }
+    d.items.push(Item::Button {
+        at: (25.0, 160.0),
+        size: (120.0, 26.0),
+        label: if s.closed { "Rendre automatique" } else { "Mettre à l'arrêt" }.into(),
+        on: s.closed,
+        action: Action::Signal(index),
+    });
+    // the track in front of it
+    let stop = aspect == Aspect::Stop;
+    let (top, low) = (270.0, 300.0);
+    d.rail((20.0, low), (740.0, low));
+    if dcc {
+        d.rail((20.0, top), (740.0, top));
+        d.text((380.0, 240.0), 12.0, 0.5, "La voie reste alimentée");
+        d.notes.push(
+            "En DCC on ne coupe pas la voie : c'est la centrale ou un ordinateur qui arrête la locomotive par un ordre."
+                .into(),
+        );
+    } else {
+        d.rail((20.0, top), (290.0, top));
+        d.rail((310.0, top), (560.0, top));
+        d.rail((580.0, top), (740.0, top));
+        d.wire(Ink::Red, true, &[(250.0, top), (250.0, 235.0), (290.0, 235.0)]);
+        d.items.push(Item::Contact { from: (290.0, 235.0), to: (340.0, 235.0), closed: !stop });
+        d.wire(Ink::Red, !stop, &[(340.0, 235.0), (380.0, 235.0), (380.0, top)]);
+        d.dot((250.0, top), Ink::Red);
+        d.dot((380.0, top), Ink::Red);
+        d.text(
+            (480.0, 252.0),
+            12.0,
+            0.5,
+            if stop { "Section d'arrêt : coupée" } else { "Section d'arrêt : alimentée" },
+        );
+        d.notes.push(
+            "Un relais, commandé avec le feu rouge, coupe un rail devant le signal : la locomotive s'y arrête faute de courant."
+                .into(),
+        );
+    }
+    d.notes.push("Une résistance par DEL, fournie avec le signal : ne branchez jamais une DEL sans elle.".into());
+    d
+}
+
+/// How a reversing loop is wired.
+pub fn reversing_loop(system: System) -> Diagram {
+    let dcc = system == System::Dcc;
+    let mut d = Diagram { title: "Boucle de retournement".into(), size: (760.0, 260.0), ..Default::default() };
+    let (top, low) = (70.0, 100.0);
+    for y in [top, low] {
+        d.rail((20.0, y), (250.0, y));
+        d.rail((270.0, y), (560.0, y));
+        d.rail((580.0, y), (740.0, y));
+    }
+    d.text((130.0, 45.0), 13.0, 0.5, "Voie principale");
+    d.text((415.0, 45.0), 13.0, 0.5, "Boucle, isolée aux deux bouts");
+    d.text((660.0, 45.0), 13.0, 0.5, "Retour à l'aiguillage");
+    let (title, line) = if dcc {
+        ("Module de boucle", "inverse au passage du train")
+    } else {
+        ("Inverseur double", "à basculer pendant que le train est dans la boucle")
+    };
+    d.case((250.0, 170.0), (330.0, 64.0), title, &[line.into()]);
+    d.wire(Ink::Red, true, &[(100.0, top), (100.0, 190.0), (250.0, 190.0)]);
+    d.wire(Ink::Blue, true, &[(140.0, low), (140.0, 214.0), (250.0, 214.0)]);
+    d.wire(Ink::Red, true, &[(380.0, 170.0), (380.0, top)]);
+    d.wire(Ink::Blue, true, &[(440.0, 170.0), (440.0, low)]);
+    for (at, ink) in
+        [((100.0, top), Ink::Red), ((140.0, low), Ink::Blue), ((380.0, top), Ink::Red), ((440.0, low), Ink::Blue)]
+    {
+        d.dot(at, ink);
+    }
+    d.notes.push(
+        "En revenant sur elle-même, la voie met le rail + en face du rail − : sans coupure, court-circuit.".into(),
+    );
+    d.notes.push(
+        "La partie isolée doit être plus longue que le plus long train : une roue métallique relie les deux côtés."
+            .into(),
+    );
+    if !dcc {
+        d.notes.push("Ici, la boucle est un canton : son régulateur fait office d'inverseur. Réglez-le pour l'entrée, puis inversez la voie principale avant la sortie.".into());
+    }
+    d
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// The diagram as an SVG file, notes included.
+pub fn to_svg(d: &Diagram) -> String {
+    let (w, h) = d.size;
+    let total = h + 50.0 + d.notes.len() as f32 * 18.0;
+    let hex = |i: Ink| {
+        let [r, g, b] = i.rgb();
+        format!("#{r:02x}{g:02x}{b:02x}")
+    };
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {total}" font-family="Helvetica, Arial, sans-serif" fill="#1f2328"><rect width="{w}" height="{total}" fill="#ffffff"/>"##
+    );
+    let _ = writeln!(
+        s,
+        r#"<text x="10" y="22" font-size="16" font-weight="bold">{}</text><g transform="translate(0 30)">"#,
+        esc(&d.title)
+    );
+    let text = |s: &mut String, (x, y): P, size: f32, anchor: f32, t: &str| {
+        let a = if anchor < 0.25 {
+            "start"
+        } else if anchor > 0.75 {
+            "end"
+        } else {
+            "middle"
+        };
+        let _ = writeln!(
+            s,
+            r#"<text x="{x}" y="{y}" font-size="{size}" text-anchor="{a}" dominant-baseline="central">{}</text>"#,
+            esc(t)
+        );
+    };
+    for it in &d.items {
+        match it {
+            Item::Wire { pts, ink, width, .. } => {
+                let p: Vec<String> = pts.iter().map(|(x, y)| format!("{x},{y}")).collect();
+                let _ = writeln!(
+                    s,
+                    r#"<polyline points="{}" fill="none" stroke="{}" stroke-width="{width}"/>"#,
+                    p.join(" "),
+                    hex(*ink)
+                );
+            }
+            Item::Case { at: (x, y), size: (cw, ch), title, lines } => {
+                let _ = writeln!(
+                    s,
+                    r##"<rect x="{x}" y="{y}" width="{cw}" height="{ch}" rx="6" fill="#f6f7f9" stroke="#8a9098"/>"##
+                );
+                text(&mut s, (x + cw / 2.0, y + 14.0), 13.0, 0.5, title);
+                for (i, l) in lines.iter().enumerate() {
+                    text(&mut s, (x + cw / 2.0, y + 32.0 + i as f32 * 15.0), 10.5, 0.5, l);
+                }
+            }
+            Item::Lamp { at: (x, y), ink, lit } => {
+                let fill = if *lit { hex(*ink) } else { "#ffffff".into() };
+                let _ = writeln!(
+                    s,
+                    r#"<circle cx="{x}" cy="{y}" r="9" fill="{fill}" stroke="{}" stroke-width="2"/>"#,
+                    hex(*ink)
+                );
+            }
+            Item::Resistor { at: (x, y) } => {
+                let _ = writeln!(
+                    s,
+                    r##"<rect x="{}" y="{}" width="32" height="12" fill="#ffffff" stroke="#1f2328"/>"##,
+                    x - 16.0,
+                    y - 6.0
+                );
+            }
+            Item::Diode { at: (x, y) } => {
+                let _ = writeln!(
+                    s,
+                    r##"<path d="M{0} {1} L{0} {2} L{3} {y} Z M{3} {1} L{3} {2}" fill="#1f2328" stroke="#1f2328" stroke-width="2"/>"##,
+                    x - 7.0,
+                    y - 7.0,
+                    y + 7.0,
+                    x + 7.0
+                );
+            }
+            Item::Contact { from, to, closed } => {
+                let tip = if *closed { *to } else { (to.0 - 6.0, to.1 - 14.0) };
+                let _ = writeln!(
+                    s,
+                    r##"<path d="M{} {} L{} {}" stroke="#1f2328" stroke-width="2.5"/>"##,
+                    from.0, from.1, tip.0, tip.1
+                );
+            }
+            Item::Coil { at: (x, y), size: (cw, ch), live } => {
+                let fill = if *live { "#ffe9a8" } else { "#ffffff" };
+                let _ = writeln!(
+                    s,
+                    r##"<rect x="{x}" y="{y}" width="{cw}" height="{ch}" fill="{fill}" stroke="#1f2328"/>"##
+                );
+            }
+            Item::Dot { at: (x, y), ink } => {
+                let _ = writeln!(s, r#"<circle cx="{x}" cy="{y}" r="4" fill="{}"/>"#, hex(*ink));
+            }
+            Item::Text { at, size, anchor, text: t } => text(&mut s, *at, *size, *anchor, t),
+            Item::Button { at: (x, y), size: (cw, ch), label, on, .. } => {
+                let fill = if *on { "#dbeafe" } else { "#ffffff" };
+                let _ = writeln!(
+                    s,
+                    r##"<rect x="{x}" y="{y}" width="{cw}" height="{ch}" rx="5" fill="{fill}" stroke="#2563eb"/>"##
+                );
+                text(&mut s, (x + cw / 2.0, y + ch / 2.0), 11.0, 0.5, label);
+            }
+        }
+    }
+    s.push_str("</g>\n");
+    for (i, n) in d.notes.iter().enumerate() {
+        text(&mut s, (10.0, h + 44.0 + i as f32 * 18.0), 11.0, 0.0, n);
+    }
+    s.push_str("</svg>\n");
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::templates::{Template, build};
+
+    #[test]
+    fn every_diagram_fits_its_sheet_and_writes_svg() {
+        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/params/HO-Trix C-Track.xtp");
+        let cat = catalog::Catalog::load(&p).unwrap();
+        let mut l = Layout::default();
+        build(&mut l, Template::OvalWithPassingLoop, |k| {
+            cat.parts.iter().find(|p| p.article.ends_with(k)).cloned().map(std::sync::Arc::new)
+        })
+        .unwrap();
+        let ids: Vec<PartId> = l.parts.iter().map(|p| p.id).collect();
+        let b = l.control.add_block();
+        l.control.block_mut(b).unwrap().name = "Gare <A> & B".into();
+        l.control.toggle_block_part(b, ids[3]);
+        l.signals.push(crate::Signal { part: ids[3], end: 1, closed: true });
+        let turnout_id = l.parts.iter().find(|p| l.def_of(p).routes.len() > 1).unwrap().id;
+        l.control.motor_mut(turnout_id);
+        let net = Network::build(&l, &l.analyze());
+        let mut sim = Sim::default();
+        sim.update_signals(&net, &l.signals);
+        for system in [System::Analog, System::Dcc] {
+            l.power.system = system;
+            let w = Wiring::build(&l, &net);
+            let all = [
+                supply(&l, &w, &Power::default(), &sim),
+                reversing_loop(system),
+                turnout(&l, &net, &sim, turnout_id, "Entrée", true),
+                signal(&l, &sim, 0),
+            ];
+            for d in &all {
+                let inside = |(x, y): P| (0.0..=d.size.0).contains(&x) && (0.0..=d.size.1).contains(&y);
+                for it in &d.items {
+                    let ok = match it {
+                        Item::Wire { pts, .. } => pts.iter().all(|p| inside(*p)),
+                        Item::Case { at, size, .. } | Item::Coil { at, size, .. } | Item::Button { at, size, .. } => {
+                            inside(*at) && inside((at.0 + size.0, at.1 + size.1))
+                        }
+                        Item::Contact { from, to, .. } => inside(*from) && inside(*to),
+                        Item::Lamp { at, .. }
+                        | Item::Resistor { at }
+                        | Item::Diode { at }
+                        | Item::Dot { at, .. }
+                        | Item::Text { at, .. } => inside(*at),
+                    };
+                    assert!(ok, "{}: {it:?} leaves the sheet", d.title);
+                }
+                let svg = to_svg(d);
+                assert!(svg.ends_with("</svg>\n") && !svg.contains("<A>"));
+                assert_eq!(svg.matches("<text").count(), svg.matches("</text>").count());
+            }
+            // one red lamp lit, and the stop section dead in analog only
+            let lit: Vec<Ink> = all[3]
+                .items
+                .iter()
+                .filter_map(|i| if let Item::Lamp { ink, lit: true, .. } = i { Some(*ink) } else { None })
+                .collect();
+            assert_eq!(lit, [Ink::Red]);
+            let relay = all[3]
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Contact { from: (_, y), closed: false, .. } if *y > 220.0));
+            assert_eq!(relay, system == System::Analog);
+        }
+    }
+}

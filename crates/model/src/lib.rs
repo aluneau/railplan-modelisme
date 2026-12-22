@@ -13,8 +13,11 @@ pub mod shaping;
 pub mod sim;
 pub mod table;
 
+pub mod dcc;
+pub mod power;
 pub mod stock;
 pub mod templates;
+pub mod wiring;
 pub mod xtc;
 mod xtc_draw;
 pub mod xtc_export;
@@ -118,6 +121,9 @@ pub struct Layout {
     /// Blocks, sensors and switch motors.
     #[serde(default, skip_serializing_if = "control::Control::is_empty")]
     pub control: control::Control,
+    /// Electrical side, when the user wants it.
+    #[serde(default, skip_serializing_if = "power::PowerSettings::is_default")]
+    pub power: power::PowerSettings,
     next_id: PartId,
 }
 
@@ -138,6 +144,7 @@ impl Default for Layout {
             current_layer: 0,
             background: None,
             control: control::Control::default(),
+            power: Default::default(),
             next_id: 1,
         }
     }

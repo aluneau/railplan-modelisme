@@ -133,6 +133,7 @@ pub struct RailApp {
     selected_train: Option<u32>,
     stock: stock_ui::StockUi,
     ctl: control_ui::ControlUi,
+    elec: power_ui::PowerUi,
 
     // heights mode
     elev: Elevations,
@@ -226,6 +227,7 @@ impl RailApp {
             selected_train: None,
             stock: Default::default(),
             ctl: Default::default(),
+            elec: Default::default(),
             elev: Elevations::default(),
             elev_rev: u64::MAX,
             height_edit: None,
@@ -309,6 +311,17 @@ impl RailApp {
                         self.toggle_3d();
                     }
                     self.set_camera(if step.trim() == "cab" { view3d::View::Cab } else { view3d::View::Follow });
+                }
+                "analog" => self.demo_power(model::power::System::Analog),
+                "dcc" => self.demo_power(model::power::System::Dcc),
+                "sheet" => self.elec.sheets = true,
+                "sheet-turnout" | "sheet-signal" => {
+                    self.elec.sheets = true;
+                    let t = self.layout.parts.iter().find(|p| self.layout.def_of(p).routes.len() > 1).map(|p| p.id);
+                    self.elec.sheet = match t {
+                        Some(id) if step.trim() == "sheet-turnout" => power_ui::Sheet::Turnout(id),
+                        _ => power_ui::Sheet::Signal(0),
+                    };
                 }
                 "stock" => self.demo_stock(),
                 "stockwin" => self.stock.open = true,
@@ -600,6 +613,7 @@ impl RailApp {
         self.layout = Layout::default();
         self.layout.table = table;
         self.sim = Default::default();
+        self.elec = Default::default();
         self.trains_restored = false;
         self.history.clear();
         self.file = None;
@@ -655,6 +669,7 @@ impl RailApp {
         }
         self.layout = layout;
         self.sim = Default::default();
+        self.elec = Default::default();
         self.trains_restored = false;
         self.history.clear();
         self.rev += 1;
@@ -2048,6 +2063,7 @@ impl eframe::App for RailApp {
         self.part_designer_window(&ctx);
 
         self.stock_window(&ctx);
+        self.sheets_window(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -2061,6 +2077,7 @@ mod flex_tool;
 mod operate;
 mod order;
 mod part_designer;
+mod power_ui;
 mod relief;
 mod shaping_tools;
 

@@ -51,6 +51,8 @@ pub enum Status {
     AtBuffer,
     /// Waiting behind another train.
     Blocked,
+    /// No current in the rails.
+    NoPower,
 }
 
 impl Status {
@@ -61,6 +63,7 @@ impl Status {
             Status::AtSignal => "arrêté au signal",
             Status::AtBuffer => "en bout de voie",
             Status::Blocked => "attend le train qui précède",
+            Status::NoPower => "sans courant",
         }
     }
 }
@@ -132,6 +135,10 @@ pub struct Train {
     pub status: Status,
     /// Distance run since placed (mm).
     pub odometer: f64,
+    /// Current reaches the motor.
+    pub powered: bool,
+    /// Digital decoder, used when the layout runs in DCC.
+    pub decoder: crate::power::Decoder,
 }
 
 impl Train {
@@ -258,6 +265,12 @@ impl Train {
         self.trim(net);
     }
 
+    /// Leave the other way without turning round: the last vehicle now leads.
+    pub fn back_up(&mut self, net: &Network) {
+        self.reverse(net);
+        self.consist.reverse();
+    }
+
     /// Parts under the train.
     pub fn parts(&self) -> impl Iterator<Item = PartId> + '_ {
         self.trail.iter().map(|s| s.part)
@@ -293,6 +306,9 @@ pub struct SavedTrain {
     /// The vehicles, front first; empty for a quick train of `cars` coaches.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub consist: Vec<Vehicle>,
+    /// Digital decoder, when it was set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoder: Option<crate::power::Decoder>,
 }
 
 /// Everything that moves: trains, turnout positions, signal aspects.
@@ -420,6 +436,8 @@ impl Sim {
             head_s: net.length(step) - s,
             status: Status::Stopped,
             odometer: 0.0,
+            powered: true,
+            decoder: crate::power::Decoder::default(),
         };
         // lay the train out behind the clicked point, then face it forward
         let len = train.length();
@@ -454,6 +472,7 @@ impl Sim {
                     head: t.point_behind(net, 0.0)?.0,
                     tail: t.point_behind(net, t.length())?.0,
                     consist: t.consist.clone(),
+                    decoder: (t.decoder != Default::default()).then_some(t.decoder),
                 })
             })
             .collect()
@@ -492,6 +511,7 @@ impl Sim {
             let t = self.trains.last_mut().unwrap();
             t.name = st.name.clone();
             t.color = st.color;
+            t.decoder = st.decoder.unwrap_or_default();
         }
         lost
     }
@@ -579,7 +599,7 @@ impl Sim {
             let (limit, why) = look_ahead(&self.trains[i], net, &self.positions, &self.aspects, &occ);
             let t = &mut self.trains[i];
             let cap = (2.0 * BRAKE * limit.max(0.0)).sqrt();
-            let target = t.set_speed.min(cap);
+            let target = if t.powered { t.set_speed.min(cap) } else { 0.0 };
             t.speed = if t.speed < target {
                 (t.speed + ACCEL * dt).min(target)
             } else {
@@ -593,7 +613,9 @@ impl Sim {
             let run = advance(t, net, &mut positions, dist);
             self.positions = positions;
             t.odometer += run;
-            t.status = if t.set_speed <= 0.0 {
+            t.status = if !t.powered {
+                Status::NoPower
+            } else if t.set_speed <= 0.0 {
                 Status::Stopped
             } else if t.speed < 1.0 && limit < 60.0 {
                 why

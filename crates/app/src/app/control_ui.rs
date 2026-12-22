@@ -182,6 +182,7 @@ impl RailApp {
             return;
         }
         let net = self.network().clone();
+        self.power_panel(ui, &net);
 
         // ---- blocks
         super::RailApp::section(ui, &pal, "Cantons");

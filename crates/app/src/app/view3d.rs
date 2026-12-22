@@ -660,7 +660,9 @@ impl RailApp {
                 if in_cab == Some(t.id) && k == 0 {
                     continue;
                 }
-                build_vehicle(&mut m, t.consist[k].kind, a, b, t.gauge, rgb(t.vehicle_color(k)), k == 0, k == last);
+                let lit = t.powered && (self.electric() != model::power::System::Dcc || t.decoder.functions[0]);
+                let (first, end) = (lit && k == 0, lit && k == last);
+                build_vehicle(&mut m, t.consist[k].kind, a, b, t.gauge, rgb(t.vehicle_color(k)), first, end);
             }
         }
         m
