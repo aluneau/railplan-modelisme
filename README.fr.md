@@ -9,7 +9,7 @@ il lit les mêmes 337 bibliothèques de voies et les mêmes fichiers.
 
 ![Deux trains sur une ligne de montagne qui passe au-dessus d'elle-même](docs/images/trains.gif)
 
-[English](README.md) · [Guide d'utilisation](docs/guide.fr.md) · [Assistants IA (MCP)](docs/mcp.fr.md) · [Comparé à XTrackCAD](docs/parity.fr.md) · [Feuille de route (en anglais)](PLAN.md)
+**[Site et film](https://aluneau.github.io/railplan-modelisme/fr/)** · [Télécharger](https://github.com/aluneau/railplan-modelisme/releases/latest) · [English](README.md) · [Guide d'utilisation](docs/guide.fr.md) · [Assistants IA (MCP)](docs/mcp.fr.md) · [Comparé à XTrackCAD](docs/parity.fr.md) · [Feuille de route (en anglais)](PLAN.md)
 
 </div>
 

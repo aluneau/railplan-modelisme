@@ -9,7 +9,7 @@ it reads the same 337 track libraries and the same files.
 
 ![Two trains on a mountain line that climbs over itself](docs/images/trains.gif)
 
-[Français](README.fr.md) · [User guide](docs/guide.md) · [AI assistants (MCP)](docs/mcp.md) · [Compared with XTrackCAD](docs/parity.md) · [Roadmap](PLAN.md)
+**[Website and film](https://aluneau.github.io/railplan-modelisme/)** · [Download](https://github.com/aluneau/railplan-modelisme/releases/latest) · [Français](README.fr.md) · [User guide](docs/guide.md) · [AI assistants (MCP)](docs/mcp.md) · [Compared with XTrackCAD](docs/parity.md) · [Roadmap](PLAN.md)
 
 </div>
 
