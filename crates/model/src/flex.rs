@@ -110,10 +110,10 @@ impl Ease {
 
     pub fn label(self) -> &'static str {
         match self {
-            Ease::None => lang::tr!("Sans", "None"),
-            Ease::Short => lang::tr!("Courtes", "Short"),
-            Ease::Normal => lang::tr!("Normales", "Normal"),
-            Ease::Long => lang::tr!("Longues", "Long"),
+            Ease::None => lang::tr!("Sans", "None", "Ohne"),
+            Ease::Short => lang::tr!("Courtes", "Short", "Kurz"),
+            Ease::Normal => lang::tr!("Normales", "Normal", "Normal"),
+            Ease::Long => lang::tr!("Longues", "Long", "Lang"),
         }
     }
 
@@ -234,16 +234,19 @@ pub fn flex_part(scale: &str, world: &[Segment], start: Pose, end: Pose) -> (Par
             h = (h ^ ((x * 100.0).round() as i64 as u64)).wrapping_mul(1099511628211);
         }
     }
-    let description = lang::trf!("Voie flexible {len:.0} mm", "Flexible track {len:.0} mm");
+    let description = lang::trf!("Voie flexible {len:.0} mm", "Flexible track {len:.0} mm", "Flexgleis {len:.0} mm");
     let def = PartDef {
         id: format!("{FLEX_SYSTEM}/{len:.1}mm-{:08x}", h as u32),
         scale: scale.to_owned(),
         system: FLEX_SYSTEM.into(),
         description,
         article: String::new(),
-        category: lang::tr!("Voie flexible", "Flexible track").into(),
+        category: lang::tr!("Voie flexible", "Flexible track", "Flexgleis").into(),
         kind: catalog::classify(2, &segments),
-        routes: vec![Route { name: lang::tr!("Normal", "Normal").into(), segments: (0..segments.len()).collect() }],
+        routes: vec![Route {
+            name: lang::tr!("Normal", "Normal", "Normal").into(),
+            segments: (0..segments.len()).collect(),
+        }],
         segments,
         ends,
         mover: None,

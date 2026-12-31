@@ -82,18 +82,20 @@ impl RailApp {
             for (kind, label, tip) in [
                 (
                     TableKind::Turntable,
-                    lang::tr!("↻ Plaque tournante", "↻ Turntable"),
+                    lang::tr!("↻ Plaque tournante", "↻ Turntable", "↻ Drehscheibe"),
                     lang::tr!(
                         "Une fosse ronde et un pont qui tourne vers ses voies",
-                        "A round pit and a bridge that turns to its tracks"
+                        "A round pit and a bridge that turns to its tracks",
+                        "Eine runde Grube und eine Bühne, die sich zu ihren Gleisen dreht"
                     ),
                 ),
                 (
                     TableKind::Traverser,
-                    lang::tr!("Pont transbordeur", "Traverser"),
+                    lang::tr!("Pont transbordeur", "Traverser", "Schiebebühne"),
                     lang::tr!(
                         "Un pont qui glisse d'une voie parallèle à l'autre",
-                        "A bridge that slides from one parallel track to another"
+                        "A bridge that slides from one parallel track to another",
+                        "Eine Bühne, die von einem Parallelgleis zum anderen gleitet"
                     ),
                 ),
             ] {
@@ -122,7 +124,7 @@ impl RailApp {
             let f = &mut self.table_form;
             egui::Grid::new("table_form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| match kind {
                 TableKind::Turntable => {
-                    ui.label(lang::tr!("Diamètre", "Diameter"));
+                    ui.label(lang::tr!("Diamètre", "Diameter", "Durchmesser"));
                     ui.horizontal(|ui| {
                         cm_field(ui, &mut f.diameter, 10.0..=150.0);
                         for (name, d) in TURNTABLE_PRESETS {
@@ -136,10 +138,10 @@ impl RailApp {
                         }
                     });
                     ui.end_row();
-                    ui.label(lang::tr!("Voies", "Tracks"));
+                    ui.label(lang::tr!("Voies", "Tracks", "Gleise"));
                     ui.add(crate::library::num(&mut f.exits).range(1..=48).speed(0.1));
                     ui.end_row();
-                    ui.label(lang::tr!("Écart", "Spacing"));
+                    ui.label(lang::tr!("Écart", "Spacing", "Abstand"));
                     ui.add(
                         crate::library::num(&mut f.step)
                             .range(1.0..=180.0)
@@ -151,33 +153,41 @@ impl RailApp {
                     )
                     .on_hover_text(lang::tr!(
                         "Angle entre deux voies voisines (7,5° sur la 7286)",
-                        "Angle between two neighbouring tracks (7.5° on the 7286)"
+                        "Angle between two neighbouring tracks (7.5° on the 7286)",
+                        "Winkel zwischen zwei benachbarten Gleisen (7,5° bei der 7286)"
                     ));
                     ui.end_row();
                     ui.label("");
-                    ui.checkbox(&mut f.through, lang::tr!("Voies aussi en face", "Tracks opposite too")).on_hover_text(
-                        lang::tr!(
-                            "Ajoute une voie de l'autre côté de la fosse, en face de chaque voie",
-                            "Adds a track on the other side of the pit, opposite each one"
-                        ),
-                    );
+                    ui.checkbox(
+                        &mut f.through,
+                        lang::tr!("Voies aussi en face", "Tracks opposite too", "Auch Gleise gegenüber"),
+                    )
+                    .on_hover_text(lang::tr!(
+                        "Ajoute une voie de l'autre côté de la fosse, en face de chaque voie",
+                        "Adds a track on the other side of the pit, opposite each one",
+                        "Fügt auf der anderen Seite der Grube gegenüber jedem Gleis eines hinzu"
+                    ));
                     ui.end_row();
                 }
                 TableKind::Traverser => {
-                    ui.label(lang::tr!("Longueur du pont", "Length of the bridge"));
+                    ui.label(lang::tr!("Longueur du pont", "Length of the bridge", "Länge der Bühne"));
                     cm_field(ui, &mut f.length, 5.0..=150.0);
                     ui.end_row();
-                    ui.label(lang::tr!("Voies", "Tracks"));
+                    ui.label(lang::tr!("Voies", "Tracks", "Gleise"));
                     ui.add(crate::library::num(&mut f.tracks).range(1..=16).speed(0.1));
                     ui.end_row();
-                    ui.label(lang::tr!("Entraxe", "Spacing"));
+                    ui.label(lang::tr!("Entraxe", "Spacing", "Gleisabstand"));
                     cm_field(ui, &mut f.spacing, 3.0..=30.0).on_hover_text(lang::tr!(
                         "Distance entre deux voies voisines",
-                        "Distance between two neighbouring tracks"
+                        "Distance between two neighbouring tracks",
+                        "Abstand zwischen zwei benachbarten Gleisen"
                     ));
                     ui.end_row();
                     ui.label("");
-                    ui.checkbox(&mut f.both_sides, lang::tr!("Voies des deux côtés", "Tracks on both sides"));
+                    ui.checkbox(
+                        &mut f.both_sides,
+                        lang::tr!("Voies des deux côtés", "Tracks on both sides", "Gleise auf beiden Seiten"),
+                    );
                     ui.end_row();
                 }
             });
@@ -196,6 +206,7 @@ impl RailApp {
             let summary = lang::trf!(
                 "{} · {n} position{} du pont",
                 "{} · {n} bridge position{}",
+                "{0} · {n} [[Stellung|Stellungen]] der Bühne{1:.0}",
                 crate::library::describe(&def.description),
                 super::plural(n)
             );
@@ -204,7 +215,8 @@ impl RailApp {
                 ui.label(
                     RichText::new(lang::tr!(
                         "Trop de voies pour cet écart : le tour est complet.",
-                        "Too many tracks for this spacing: the circle is full."
+                        "Too many tracks for this spacing: the circle is full.",
+                        "Zu viele Gleise für diesen Abstand: Der Kreis ist voll."
                     ))
                     .small()
                     .color(pal.warn),
@@ -212,16 +224,17 @@ impl RailApp {
             }
             ui.add_space(4.0);
             let label = if self.build.active_end.is_some() {
-                lang::tr!("Ajouter à l'extrémité active", "Add to the active end")
+                lang::tr!("Ajouter à l'extrémité active", "Add to the active end", "Am aktiven Ende anfügen")
             } else {
-                lang::tr!("Poser", "Lay")
+                lang::tr!("Poser", "Lay", "Verlegen")
             };
             let b = egui::Button::new(bold(label).color(Color32::WHITE)).fill(pal.accent);
             place = ui.add(b).clicked();
             ui.label(
                 RichText::new(lang::tr!(
                     "Ses voies se raccordent comme les autres pièces · Tab : changer de voie",
-                    "Its tracks connect like any other piece · Tab: change track"
+                    "Its tracks connect like any other piece · Tab: change track",
+                    "Die Gleise lassen sich wie jedes andere Teil verbinden · Tab: Gleis wechseln"
                 ))
                 .small()
                 .color(pal.text_weak),
@@ -234,7 +247,8 @@ impl RailApp {
             self.notify(
                 lang::tr!(
                     "C'est posé — en mode Exploiter, cliquez une voie de la fosse pour y amener le pont",
-                    "Done — in Run mode, click a track of the pit to bring the bridge there"
+                    "Done — in Run mode, click a track of the pit to bring the bridge there",
+                    "Fertig — klicken Sie im Modus Fahren ein Gleis der Grube an, um die Bühne dorthin zu bringen"
                 ),
                 ToastKind::Success,
             );
@@ -279,7 +293,11 @@ impl RailApp {
         };
         match r {
             Ok(m) if m.motion == Pose::IDENTITY => self.notify(
-                lang::tr!("Le pont est déjà sur cette voie", "The bridge is already on this track"),
+                lang::tr!(
+                    "Le pont est déjà sur cette voie",
+                    "The bridge is already on this track",
+                    "Die Bühne steht schon an diesem Gleis"
+                ),
                 ToastKind::Info,
             ),
             Ok(m) => {
@@ -289,7 +307,8 @@ impl RailApp {
                     self.notify(
                         lang::tr!(
                             "Demi-tour : la locomotive repartira dans l'autre sens",
-                            "Half a turn: the locomotive will leave the other way"
+                            "Half a turn: the locomotive will leave the other way",
+                            "Halbe Drehung: Die Lokomotive fährt andersherum weiter"
                         ),
                         ToastKind::Info,
                     );

@@ -56,15 +56,12 @@ pub const FLEX_SYSTEM: &str = "Voie flexible";
 
 /// The name of a range of pieces as shown. Ours are kept in French in the files, whatever the language.
 pub fn system_name(system: &str) -> &str {
-    if !lang::en() {
-        return system;
-    }
     match system {
-        FLEX_SYSTEM => "Flexible track",
-        handlaid::HANDLAID_SYSTEM => "Hand-laid track",
-        catalog::TURNTABLE_SYSTEM => "Turntable",
-        catalog::TRAVERSER_SYSTEM => "Traverser",
-        catalog::custom::TITLE => "My pieces",
+        FLEX_SYSTEM => lang::tr!(FLEX_SYSTEM, "Flexible track", "Flexgleis"),
+        handlaid::HANDLAID_SYSTEM => lang::tr!(handlaid::HANDLAID_SYSTEM, "Hand-laid track", "Selbstbaugleis"),
+        catalog::TURNTABLE_SYSTEM => lang::tr!(catalog::TURNTABLE_SYSTEM, "Turntable", "Drehscheibe"),
+        catalog::TRAVERSER_SYSTEM => lang::tr!(catalog::TRAVERSER_SYSTEM, "Traverser", "Schiebebühne"),
+        catalog::custom::TITLE => lang::tr!(catalog::custom::TITLE, "My pieces", "Meine Teile"),
         _ => system,
     }
 }
@@ -105,9 +102,9 @@ impl Structure {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Structure::Ground => lang::tr!("Au sol", "On the ground"),
-            Structure::Tunnel => lang::tr!("En tunnel", "In a tunnel"),
-            Structure::Bridge => lang::tr!("Sur un pont", "On a bridge"),
+            Structure::Ground => lang::tr!("Au sol", "On the ground", "Auf dem Boden"),
+            Structure::Tunnel => lang::tr!("En tunnel", "In a tunnel", "Im Tunnel"),
+            Structure::Bridge => lang::tr!("Sur un pont", "On a bridge", "Auf einer Brücke"),
         }
     }
 }
@@ -187,7 +184,7 @@ impl Default for Layout {
     fn default() -> Self {
         Layout {
             format: FORMAT_VERSION,
-            name: lang::tr!("Nouveau réseau", "New layout").into(),
+            name: lang::tr!("Nouveau réseau", "New layout", "Neue Anlage").into(),
             table: Table::default(),
             parts: Vec::new(),
             defs: BTreeMap::new(),
@@ -223,13 +220,16 @@ impl std::fmt::Display for FileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             FileError::Io(e) => write!(f, "{e}"),
-            FileError::Format(e) => write!(f, "{}", lang::trf!("fichier invalide : {e}", "not a valid file: {e}")),
+            FileError::Format(e) => {
+                write!(f, "{}", lang::trf!("fichier invalide : {e}", "not a valid file: {e}", "ungültige Datei: {e}"))
+            }
             FileError::TooNew(v) => write!(
                 f,
                 "{}",
                 lang::trf!(
                     "fichier créé par une version plus récente (format {v})",
-                    "file made by a newer version (format {v})"
+                    "file made by a newer version (format {v})",
+                    "Datei aus einer neueren Version (Format {v})"
                 )
             ),
         }
@@ -252,7 +252,11 @@ impl Layout {
         }
         let last = l.parts.iter().map(|p| p.id).max().unwrap_or(0);
         if last.max(l.next_id) > MAX_ID {
-            let why = lang::tr!("numéro de pièce hors limites", "piece number out of range");
+            let why = lang::tr!(
+                "numéro de pièce hors limites",
+                "piece number out of range",
+                "Teilenummer außerhalb des Bereichs"
+            );
             return Err(FileError::Format(serde::de::Error::custom(why)));
         }
         l.next_id = l.next_id.max(last + 1);

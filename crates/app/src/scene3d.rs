@@ -375,7 +375,7 @@ impl Gpu {
         unsafe {
             let version = ShaderVersion::get(gl);
             if !version.is_new_shader_interface() {
-                return Err(lang::tr!("OpenGL trop ancien", "OpenGL is too old").into());
+                return Err(lang::tr!("OpenGL trop ancien", "OpenGL is too old", "OpenGL ist zu alt").into());
             }
             let head = if version.is_embedded() {
                 "#version 300 es\nprecision highp float;\nprecision highp sampler2DShadow;\n"

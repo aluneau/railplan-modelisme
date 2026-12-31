@@ -4,7 +4,7 @@
 
 Les noms en **gras** sont ceux que vous voyez à l'écran. Sous Linux et Windows, lisez `Ctrl` au lieu de `⌘` et `Maj` au lieu de `⇧`.
 
-railplan parle français et anglais. Il démarre dans la langue de l'ordinateur ; **Fichier → Préférences…** (`⌘,`) en change.
+railplan parle français, anglais et allemand. Il démarre dans la langue de l'ordinateur ; **Fichier → Préférences…** (`⌘,`) en change.
 
 - [Un premier réseau en cinq minutes](#un-premier-réseau-en-cinq-minutes)
 - [La fenêtre](#la-fenêtre)
@@ -251,6 +251,7 @@ Dans le menu **?** :
 | `⌘P` | PDF à taille réelle, de l'A4 à l'A0 ou aux formats américains : une vue d'ensemble, puis seulement les feuilles qui portent de la voie, avec des repères. Imprimez à 100 % et vérifiez la barre de 10 cm. |
 | `⌘S` / `⌘O` | fichiers railplan (`.json`) |
 | `⌘O` sur un `.xtc` | ouvre un réseau XTrackCAD : voie, tunnels, ponts, hauteurs, textes, zones, calques, bâtiments avec leur dessin, boutons de commande. |
+| **Fichier → Nouvelle fenêtre** (`⇧⌘N`) | un second railplan à côté du premier, pour comparer deux réseaux ou copier de la voie de l'un à l'autre. Chaque fenêtre garde son propre travail non enregistré ; les préférences, le matériel roulant et vos voies sont communs. Un réseau ouvert dans deux fenêtres est signalé : le dernier enregistrement remplace l'autre. |
 | **Fichier → Exporter** | PNG du plan entier jusqu'à la taille d'une affiche (ou de la vue 3D), SVG à taille réelle, DXF, `.xtc` (sans les signaux ni les itinéraires des boutons, que ce format ne connaît pas). Les calques cachés ne sont ni imprimés, ni dans le SVG, ni dans le DXF. |
 | **Fichier → Revenir à la version enregistrée** | revient au dernier enregistrement ; `⌘Z` rend votre travail |
 | **Fichier → Mettre les pièces à jour des catalogues** | donne aux pièces et aux bâtiments la forme des bibliothèques installées |

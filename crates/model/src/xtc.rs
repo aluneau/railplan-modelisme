@@ -203,7 +203,10 @@ impl Importer {
         routes.iter_mut().for_each(|r| r.segments.retain(|&i| i < segments.len()));
         routes.retain(|r| !r.segments.is_empty());
         if routes.is_empty() {
-            routes.push(Route { name: lang::tr!("Normal", "Normal").into(), segments: (0..segments.len()).collect() });
+            routes.push(Route {
+                name: lang::tr!("Normal", "Normal", "Normal").into(),
+                segments: (0..segments.len()).collect(),
+            });
         }
         let mut fields = title.split('\t').map(str::trim);
         let system = fields.next().unwrap_or_default().to_owned();
@@ -260,7 +263,7 @@ impl Importer {
             Segment::Arc { sweep, .. } => vec![Pose::new(Vec2::ZERO, PI), Pose::new(local.end_point(), sweep)],
         };
         let def = self.intern(PartDef {
-            id: lang::trf!("Voie flexible/{description}", "Flexible track/{description}"),
+            id: lang::trf!("Voie flexible/{description}", "Flexible track/{description}", "Flexgleis/{description}"),
             scale: scale.to_owned(),
             system: FLEX.into(),
             description,
@@ -268,7 +271,7 @@ impl Importer {
             category: "Import XTrackCAD".into(),
             kind,
             segments: vec![local],
-            routes: vec![Route { name: lang::tr!("Normal", "Normal").into(), segments: vec![0] }],
+            routes: vec![Route { name: lang::tr!("Normal", "Normal", "Normal").into(), segments: vec![0] }],
             ends,
             mover: None,
         });
@@ -284,14 +287,17 @@ impl Importer {
         let ends = vec![Pose::new(Vec2::ZERO, PI), inv.apply_pose(e1)];
         let kind = catalog::classify(2, &segments);
         let def = self.intern(PartDef {
-            id: lang::trf!("Voie flexible/{description}", "Flexible track/{description}"),
+            id: lang::trf!("Voie flexible/{description}", "Flexible track/{description}", "Flexgleis/{description}"),
             scale: scale.to_owned(),
             system: FLEX.into(),
             description,
             article: String::new(),
             category: "Import XTrackCAD".into(),
             kind,
-            routes: vec![Route { name: lang::tr!("Normal", "Normal").into(), segments: (0..segments.len()).collect() }],
+            routes: vec![Route {
+                name: lang::tr!("Normal", "Normal", "Normal").into(),
+                segments: (0..segments.len()).collect(),
+            }],
             segments,
             ends,
             mover: None,
@@ -310,7 +316,13 @@ impl Importer {
             return self.joint(header, body);
         }
         let len: f64 = world.iter().map(Segment::length).sum();
-        self.flex_world(&scale, &world, e0, e1, lang::trf!("Courbe libre {len:.1}mm", "Single curve {len:.1}mm"));
+        self.flex_world(
+            &scale,
+            &world,
+            e0,
+            e1,
+            lang::trf!("Courbe libre {len:.1}mm", "Single curve {len:.1}mm", "Freier Bogen {len:.1}mm"),
+        );
         Some(())
     }
 
@@ -322,7 +334,13 @@ impl Importer {
         let [e0, e1] = ends[..] else { return None };
         let world = hermite(e0, e1, 24);
         let len: f64 = world.iter().map(Segment::length).sum();
-        self.flex_world(&scale, &world, e0, e1, lang::trf!("Transition {len:.1}mm", "Transition {len:.1}mm"));
+        self.flex_world(
+            &scale,
+            &world,
+            e0,
+            e1,
+            lang::trf!("Transition {len:.1}mm", "Transition {len:.1}mm", "Übergangsbogen {len:.1}mm"),
+        );
         self.report.approximated += 1;
         Some(())
     }
@@ -337,7 +355,13 @@ impl Importer {
         }
         let local = Segment::Line { a: Vec2::ZERO, b: Vec2::new(len, 0.0) };
         let place = Pose::new(a.pos, (b.pos - a.pos).angle());
-        self.flex(&scale, local, lang::trf!("Droite {len:.1}mm", "Straight {len:.1}mm"), PartKind::Straight, place);
+        self.flex(
+            &scale,
+            local,
+            lang::trf!("Droite {len:.1}mm", "Straight {len:.1}mm", "Gerade {len:.1}mm"),
+            PartKind::Straight,
+            place,
+        );
         Some(())
     }
 
@@ -357,7 +381,12 @@ impl Importer {
         }
         let local = Segment::Arc { center: Vec2::new(0.0, radius), radius, start: -FRAC_PI_2, sweep };
         let place = Pose::mating_transform(Pose::new(Vec2::ZERO, PI), a.reversed());
-        let desc = lang::trf!("Courbe R={radius:.1}mm {:.1}°", "Curve R={radius:.1}mm {:.1}°", sweep.to_degrees());
+        let desc = lang::trf!(
+            "Courbe R={radius:.1}mm {:.1}°",
+            "Curve R={radius:.1}mm {:.1}°",
+            "Bogen R={radius:.1}mm {0:.1}°",
+            sweep.to_degrees()
+        );
         self.flex(&scale, local, desc, PartKind::Curve, place);
         Some(())
     }
@@ -448,8 +477,12 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
                 };
                 if ok.is_none() {
                     let what = match kind {
-                        "TURNTABLE" => lang::tr!("plaques tournantes illisibles", "unreadable turntables"),
-                        _ => lang::tr!("pièces illisibles", "unreadable pieces"),
+                        "TURNTABLE" => lang::tr!(
+                            "plaques tournantes illisibles",
+                            "unreadable turntables",
+                            "unlesbare Drehscheiben"
+                        ),
+                        _ => lang::tr!("pièces illisibles", "unreadable pieces", "unlesbare Teile"),
                     };
                     *imp.report.skipped.entry(what.into()).or_default() += 1;
                 }
@@ -588,7 +621,7 @@ pub fn import_xtc(text: &str) -> (Layout, XtcReport) {
             .map(|i| {
                 let mut l = layers.remove(&i).unwrap_or_else(|| Layer::new(""));
                 if l.name.trim().is_empty() {
-                    l.name = lang::trf!("Calque {}", "Layer {}", i + 1);
+                    l.name = lang::trf!("Calque {}", "Layer {}", "Ebene {0}", i + 1);
                 }
                 l
             })

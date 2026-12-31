@@ -24,12 +24,12 @@ fn route_text(b: &Button) -> String {
     let (t, s) = (count(|o| matches!(o, Order::Turnout { .. })), count(|o| matches!(o, Order::Signal { .. })));
     let mut out = Vec::new();
     if t > 0 {
-        out.push(lang::trf!("{t} aiguillage{}", "{t} turnout{}", plural(t)));
+        out.push(lang::trf!("{t} aiguillage{}", "{t} turnout{}", "{t} [[Weiche|Weichen]]{0:.0}", plural(t)));
     }
     if s > 0 {
         out.push(match s {
-            1 => lang::tr!("1 signal", "1 signal").to_owned(),
-            _ => lang::trf!("{s} signaux", "{s} signals"),
+            1 => lang::tr!("1 signal", "1 signal", "1 Signal").to_owned(),
+            _ => lang::trf!("{s} signaux", "{s} signals", "{s} Signale"),
         });
     }
     out.join(" · ")
@@ -49,7 +49,8 @@ impl RailApp {
         self.notify(
             lang::tr!(
                 "Bouton posé : réglez les aiguillages et les signaux, puis « Mémoriser » à droite",
-                "Button placed: set the turnouts and signals, then “Memorise” on the right"
+                "Button placed: set the turnouts and signals, then “Memorise” on the right",
+                "Taste gesetzt: Stellen Sie Weichen und Signale, dann rechts „Merken“"
             ),
             ToastKind::Success,
         );
@@ -75,7 +76,8 @@ impl RailApp {
             self.notify(
                 lang::tr!(
                     "Rien n'a changé : basculez d'abord les aiguillages de l'itinéraire",
-                    "Nothing has changed: first throw the turnouts of the route"
+                    "Nothing has changed: first throw the turnouts of the route",
+                    "Nichts hat sich geändert: Stellen Sie zuerst die Weichen der Fahrstraße"
                 ),
                 ToastKind::Info,
             );
@@ -91,7 +93,8 @@ impl RailApp {
         self.notify(
             lang::tr!(
                 "Itinéraire mémorisé : cliquez le bouton pour l'allumer ou l'éteindre",
-                "Route memorised: click the button to switch it on or off"
+                "Route memorised: click the button to switch it on or off",
+                "Fahrstraße gemerkt: Klick auf die Taste schaltet sie ein oder aus"
             ),
             ToastKind::Success,
         );
@@ -105,7 +108,8 @@ impl RailApp {
             self.notify(
                 lang::tr!(
                     "Ce bouton ne commande rien encore : réglez les aiguillages, puis « Mémoriser » à droite",
-                    "This button does nothing yet: set the turnouts, then “Memorise” on the right"
+                    "This button does nothing yet: set the turnouts, then “Memorise” on the right",
+                    "Diese Taste bewirkt noch nichts: Stellen Sie die Weichen, dann rechts „Merken“"
                 ),
                 ToastKind::Info,
             );
@@ -187,13 +191,14 @@ impl RailApp {
 
     pub(super) fn buttons_panel(&mut self, ui: &mut Ui, net: &Network) {
         let pal = self.pal;
-        Self::section(ui, &pal, lang::tr!("Boutons d'itinéraire", "Route buttons"));
+        Self::section(ui, &pal, lang::tr!("Boutons d'itinéraire", "Route buttons", "Fahrstraßentasten"));
         let weak = |t: &str| RichText::new(t.to_owned()).small().color(pal.text_weak);
         let all = self.layout.control.buttons.clone();
         if all.is_empty() {
             ui.label(weak(lang::tr!(
                 "Un bouton posé sur le plan règle plusieurs aiguillages et signaux d'un seul clic.",
-                "A button on the plan sets several turnouts and signals with one click."
+                "A button on the plan sets several turnouts and signals with one click.",
+                "Eine Taste auf dem Plan stellt mehrere Weichen und Signale mit einem Klick."
             )));
         }
         for b in &all {
@@ -207,7 +212,9 @@ impl RailApp {
                     if lit { pal.ok } else { pal.border },
                     Stroke::new(1.0, pal.text_weak),
                 );
-                if r.on_hover_text(lang::tr!("Allumer ou éteindre", "Switch on or off")).clicked() {
+                if r.on_hover_text(lang::tr!("Allumer ou éteindre", "Switch on or off", "Ein- oder ausschalten"))
+                    .clicked()
+                {
                     self.press_button(net, id);
                 }
                 let mut name = b.name.clone();
@@ -218,7 +225,10 @@ impl RailApp {
                         }
                     });
                 }
-                if ui.small_button("✕").on_hover_text(lang::tr!("Supprimer ce bouton", "Delete this button")).clicked()
+                if ui
+                    .small_button("✕")
+                    .on_hover_text(lang::tr!("Supprimer ce bouton", "Delete this button", "Diese Taste löschen"))
+                    .clicked()
                 {
                     self.edit(|l| l.control.buttons.retain(|b| b.id != id));
                 }
@@ -227,26 +237,29 @@ impl RailApp {
                 ui.add_space(18.0);
                 let route = route_text(b);
                 if route.is_empty() {
-                    ui.label(weak(lang::tr!("sans itinéraire", "no route")));
+                    ui.label(weak(lang::tr!("sans itinéraire", "no route", "keine Fahrstraße")));
                 } else {
                     ui.label(weak(&route));
                 }
                 let tip = lang::tr!(
                     "Réglez les aiguillages et les signaux comme il faut, puis cliquez ici",
-                    "Set the turnouts and signals the way you want, then click here"
+                    "Set the turnouts and signals the way you want, then click here",
+                    "Stellen Sie Weichen und Signale wie gewünscht, dann klicken Sie hier"
                 );
-                if ui.small_button(lang::tr!("Mémoriser", "Memorise")).on_hover_text(tip).clicked() {
+                if ui.small_button(lang::tr!("Mémoriser", "Memorise", "Merken")).on_hover_text(tip).clicked() {
                     self.memorise(net, id);
                 }
             });
-            egui::CollapsingHeader::new(weak(lang::tr!("Programme extérieur", "Outside program")))
+            egui::CollapsingHeader::new(weak(lang::tr!("Programme extérieur", "Outside program", "Externes Programm")))
                 .id_salt(("button script", id))
                 .show(ui, |ui| {
                     ui.label(weak(lang::tr!(
                         "Commandes gardées telles quelles pour JMRI ou un autre programme.",
-                        "Commands kept as they are for JMRI or another program."
+                        "Commands kept as they are for JMRI or another program.",
+                        "Befehle, die unverändert für JMRI oder ein anderes Programm aufbewahrt werden."
                     )));
-                    for (k, label) in [lang::tr!("Allumé", "On"), lang::tr!("Éteint", "Off")].into_iter().enumerate()
+                    for (k, label) in
+                        [lang::tr!("Allumé", "On", "Ein"), lang::tr!("Éteint", "Off", "Aus")].into_iter().enumerate()
                     {
                         ui.horizontal(|ui| {
                             ui.label(label);
@@ -263,14 +276,21 @@ impl RailApp {
                 });
         }
         let placing = self.run.tool == Tool::Buttons;
-        if ui.add(egui::Button::selectable(placing, lang::tr!("+ Poser un bouton", "+ Place a button"))).clicked() {
+        if ui
+            .add(egui::Button::selectable(
+                placing,
+                lang::tr!("+ Poser un bouton", "+ Place a button", "+ Taste setzen"),
+            ))
+            .clicked()
+        {
             self.run.tool = if placing { Tool::Drive } else { Tool::Buttons };
         }
         if placing {
             ui.label(
                 RichText::new(lang::tr!(
                     "Cliquez sur le plan, à côté de la voie. Un bouton se déplace en le glissant.",
-                    "Click on the plan, beside the track. Drag a button to move it."
+                    "Click on the plan, beside the track. Drag a button to move it.",
+                    "Klicken Sie auf den Plan, neben das Gleis. Eine Taste lässt sich durch Ziehen verschieben."
                 ))
                 .small()
                 .color(pal.accent),

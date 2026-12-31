@@ -62,6 +62,7 @@ impl Helix {
         def.description = lang::trf!(
             "Hélicoïde R{:.0} mm, {} tours",
             "Helix R{:.0} mm, {} turns",
+            "Gleiswendel R{0:.0} mm, {1} Windungen",
             self.radius,
             fmt_turns(self.turns)
         );

@@ -171,11 +171,16 @@ impl Layout {
         if group.contains(&to.part) {
             return Err(lang::tr!(
                 "Ces deux extrémités sont déjà sur la même voie : reliez-les par une voie flexible",
-                "These two ends are already on the same track: join them with flexible track"
+                "These two ends are already on the same track: join them with flexible track",
+                "Diese beiden Enden gehören schon zum selben Gleis: Verbinden Sie sie mit Flexgleis"
             ));
         }
         let (Some(a), Some(b)) = (self.world_end(end.part, end.end), self.world_end(to.part, to.end)) else {
-            return Err(lang::tr!("Cette extrémité n'existe plus", "This end no longer exists"));
+            return Err(lang::tr!(
+                "Cette extrémité n'existe plus",
+                "This end no longer exists",
+                "Dieses Ende gibt es nicht mehr"
+            ));
         };
         self.transform_group(&group, Pose::mating_transform(a, b));
         Ok(group)

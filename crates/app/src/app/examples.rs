@@ -78,7 +78,7 @@ impl RailApp {
             e.drawing = Some(load(&e.path));
             ctx.request_repaint();
         }
-        egui::Window::new(lang::tr!("Exemples de réseaux", "Example layouts"))
+        egui::Window::new(lang::tr!("Exemples de réseaux", "Example layouts", "Beispielanlagen"))
             .pivot(Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .open(&mut open)
@@ -89,12 +89,12 @@ impl RailApp {
                 ui.label(
                     RichText::new(lang::tr!(
                         "Les exemples de XTrackCAD, à ouvrir, faire rouler et modifier. L'original n'est jamais changé.",
-                        "The examples of XTrackCAD, to open, run and change. The original is never altered."
+                        "The examples of XTrackCAD, to open, run and change. The original is never altered.", "Die Beispiele von XTrackCAD, zum Öffnen, Fahren und Ändern. Das Original bleibt unverändert."
                     ))
                     .color(pal.text_weak),
                 );
                 if list.is_empty() {
-                    ui.label(lang::tr!("Exemples introuvables.", "Examples not found."));
+                    ui.label(lang::tr!("Exemples introuvables.", "Examples not found.", "Beispiele nicht gefunden."));
                 }
                 egui::ScrollArea::vertical().max_height(470.0).show(ui, |ui| {
                     egui::Grid::new("examples").num_columns(3).spacing([12.0, 12.0]).show(ui, |ui| {
@@ -138,7 +138,7 @@ fn card(ui: &egui::Ui, r: Rect, hot: bool, e: &Example, pal: &crate::theme::Pale
         for l in &d.lines {
             p.add(Shape::line(l.iter().map(at).collect(), Stroke::new(1.2, pal.rail)));
         }
-        let n = lang::trf!("{} pièce{}", "{} piece{}", d.pieces, super::plural(d.pieces));
+        let n = lang::trf!("{} pièce{}", "{} piece{}", "{0} [[Teil|Teile]]{1:.0}", d.pieces, super::plural(d.pieces));
         let at = Pos2::new(r.min.x + 10.0, r.max.y - 8.0);
         p.text(at, Align2::LEFT_BOTTOM, n, egui::FontId::proportional(11.0), pal.text_weak);
     }

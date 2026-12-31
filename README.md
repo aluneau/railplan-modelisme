@@ -13,7 +13,7 @@ it reads the same 337 track libraries and the same files.
 
 </div>
 
-> In English and in French: the application, its documentation and its pictures.
+> The application speaks English, French and German; its documentation and its pictures are in English and in French.
 
 ## Lay track as fast as you can click
 
@@ -97,7 +97,7 @@ tools/pictures.sh             # take every picture of this page again (needs ffm
 | `geom` | points, poses, arcs |
 | `catalog` | track libraries, custom pieces, turntables |
 | `model` | the layout: joints, heights, trains, signals, electricity, `.xtc` and DXF files |
-| `lang` | texts in both languages |
+| `lang` | texts in the three languages |
 | `app` | the application (egui) |
 | `mcp` | the server for AI assistants |
 

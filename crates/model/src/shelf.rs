@@ -89,7 +89,8 @@ impl Shelf {
     pub fn to_csv(&self) -> String {
         let head = lang::tr!(
             ["Quantité", "Système", "Référence", "Désignation", "Identifiant"],
-            ["Quantity", "System", "Article", "Description", "Identifier"]
+            ["Quantity", "System", "Article", "Description", "Identifier"],
+            ["Anzahl", "System", "Artikelnummer", "Bezeichnung", "Kennung"]
         );
         let mut out = format!("\u{feff}{}\r\n", head.join(";"));
         for (id, o) in &self.items {
@@ -114,14 +115,17 @@ impl Shelf {
         let mut rows = split_rows(text, sep).into_iter();
         let head: Vec<String> = rows.next().unwrap_or_default().iter().map(|t| t.trim().to_lowercase()).collect();
         let col = |names: &[&str]| head.iter().position(|t| names.iter().any(|n| t.starts_with(n)));
-        let (Some(q), Some(a)) = (col(&["qu", "qt", "nombre", "count"]), col(&["ref", "réf", "art"])) else {
+        let (Some(q), Some(a)) =
+            (col(&["qu", "qt", "nombre", "count", "anzahl", "menge", "stück"]), col(&["ref", "réf", "art"]))
+        else {
             return Err(lang::tr!(
                 "il faut une colonne « Quantité » et une colonne « Référence »",
-                "it needs a “Quantity” column and an “Article” column"
+                "it needs a “Quantity” column and an “Article” column",
+                "es braucht eine Spalte „Anzahl“ und eine Spalte „Artikelnummer“"
             )
             .into());
         };
-        let (id, system, description) = (col(&["ident", "id"]), col(&["sys"]), col(&["dés", "des"]));
+        let (id, system, description) = (col(&["ident", "id", "kennung"]), col(&["sys"]), col(&["dés", "des", "bez"]));
         let (mut read, mut unknown) = (0, Vec::new());
         for row in rows {
             let at = |c: Option<usize>| c.and_then(|c| row.get(c)).map_or("", |s| s.trim());

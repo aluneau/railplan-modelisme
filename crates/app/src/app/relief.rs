@@ -81,13 +81,15 @@ impl RailApp {
     pub(super) fn relief_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         ui.add_space(4.0);
-        ui.label(bold(lang::tr!("Altitudes", "Heights")).size(18.0));
+        ui.label(bold(lang::tr!("Altitudes", "Heights", "Höhen")).size(18.0));
         ui.add_space(4.0);
         ui.label(
             RichText::new(lang::tr!(
                 "Cliquez sur un raccord pour fixer sa hauteur. Entre deux hauteurs fixées, la pente est calculée \
                  pour être régulière.",
-                "Click a joint to set its height. Between two set heights, the grade is worked out to be even."
+                "Click a joint to set its height. Between two set heights, the grade is worked out to be even.",
+                "Klicken Sie eine Verbindung an, um ihre Höhe festzulegen. Zwischen zwei festen Höhen wird \
+                 die Steigung gleichmäßig berechnet."
             ))
             .color(pal.text_weak),
         );
@@ -97,21 +99,25 @@ impl RailApp {
         let e = self.elevations().clone();
         let max = self.layout.relief.max_grade;
 
-        Self::section(ui, &pal, lang::tr!("Résumé", "Summary"));
+        Self::section(ui, &pal, lang::tr!("Résumé", "Summary", "Übersicht"));
         let fixed = e.fixed.iter().filter(|f| **f).count();
         if e.is_flat() {
             ui.label(
-                RichText::new(lang::tr!("Le réseau est entièrement à plat.", "The layout is completely flat."))
-                    .color(pal.text_weak),
+                RichText::new(lang::tr!(
+                    "Le réseau est entièrement à plat.",
+                    "The layout is completely flat.",
+                    "Die Anlage ist völlig eben."
+                ))
+                .color(pal.text_weak),
             );
         } else {
             let g = e.max_grade();
             ui.horizontal(|ui| {
-                ui.label(lang::tr!("Pente la plus forte", "Steepest grade"));
+                ui.label(lang::tr!("Pente la plus forte", "Steepest grade", "Größte Steigung"));
                 ui.label(bold(pct(g)).color(grade_color(g, max)));
             });
             ui.horizontal(|ui| {
-                ui.label(lang::tr!("Point le plus haut", "Highest point"));
+                ui.label(lang::tr!("Point le plus haut", "Highest point", "Höchster Punkt"));
                 ui.label(bold(cm(e.top())));
             });
         }
@@ -119,6 +125,7 @@ impl RailApp {
             RichText::new(lang::trf!(
                 "{fixed} hauteur{} fixée{}",
                 "{fixed} set height{0}{1:.0}",
+                "{fixed} [[feste Höhe|feste Höhen]]{0:.0}{1:.0}",
                 plural(fixed),
                 plural(fixed)
             ))
@@ -128,13 +135,14 @@ impl RailApp {
 
         if !self.layout.heights.is_empty() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(lang::tr!("Tout déplacer", "Move everything")).small());
+                ui.label(RichText::new(lang::tr!("Tout déplacer", "Move everything", "Alles verschieben")).small());
                 // a centimetre, or half an inch
                 let step = if model::units::get() == model::units::Units::Metric { 10.0 } else { 12.7 };
                 for (label, by) in [(format!("▲ {}", cm(step)), step), (format!("▼ {}", cm(step)), -step)] {
                     let tip = lang::tr!(
                         "Monter ou descendre toutes les hauteurs fixées, sans passer sous la table",
-                        "Raise or lower all the set heights, without going under the table"
+                        "Raise or lower all the set heights, without going under the table",
+                        "Alle festen Höhen anheben oder absenken, ohne unter die Platte zu geraten"
                     );
                     if ui.small_button(label).on_hover_text(tip).clicked() {
                         self.edit(|l| l.shift_heights(by));
@@ -143,12 +151,12 @@ impl RailApp {
             });
         }
 
-        Self::section(ui, &pal, lang::tr!("Pentes", "Grades"));
+        Self::section(ui, &pal, lang::tr!("Pentes", "Grades", "Steigungen"));
         for (label, g) in [
-            (lang::tr!("à plat", "flat"), 0.0),
-            (lang::tr!("douce", "gentle"), max * 0.5),
-            (lang::tr!("forte, à la limite", "steep, at the limit"), max * 0.9),
-            (lang::tr!("trop forte", "too steep"), max * 1.5),
+            (lang::tr!("à plat", "flat", "eben"), 0.0),
+            (lang::tr!("douce", "gentle", "sanft"), max * 0.5),
+            (lang::tr!("forte, à la limite", "steep, at the limit", "steil, an der Grenze"), max * 0.9),
+            (lang::tr!("trop forte", "too steep", "zu steil"), max * 1.5),
         ] {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(UVec2::new(22.0, 6.0), Sense::hover());
@@ -159,18 +167,27 @@ impl RailApp {
         ui.label(
             RichText::new(lang::tr!(
                 "Les flèches sur la voie montrent le sens de la montée.",
-                "The arrows on the track point uphill."
+                "The arrows on the track point uphill.",
+                "Die Pfeile auf dem Gleis zeigen bergauf."
             ))
             .small()
             .color(pal.text_weak),
         );
         ui.horizontal(|ui| {
-            ui.label(RichText::new(lang::tr!("Pente maximale admise", "Steepest grade allowed")).small());
+            ui.label(
+                RichText::new(lang::tr!(
+                    "Pente maximale admise",
+                    "Steepest grade allowed",
+                    "Größte zulässige Steigung"
+                ))
+                .small(),
+            );
             let mut max = self.layout.relief.max_grade;
             let r = ui.add(crate::library::num(&mut max).range(0.5..=8.0).speed(0.1).suffix(" %")).on_hover_text(
                 lang::tr!(
                     "Au-delà, la voie est en rouge. 2 à 3 % conviennent à la plupart des trains H0.",
-                    "Beyond it, track is red. 2 to 3% suits most H0 trains."
+                    "Beyond it, track is red. 2 to 3% suits most H0 trains.",
+                    "Darüber wird das Gleis rot. 2 bis 3 % passen für die meisten H0-Züge."
                 ),
             );
             if r.changed() {
@@ -178,12 +195,13 @@ impl RailApp {
             }
         });
 
-        Self::section(ui, &pal, lang::tr!("Croisements", "Crossings"));
+        Self::section(ui, &pal, lang::tr!("Croisements", "Crossings", "Überführungen"));
         if e.crossings.is_empty() {
             ui.label(
                 RichText::new(lang::tr!(
                     "Aucune voie ne passe au-dessus d'une autre.",
-                    "No track passes over another."
+                    "No track passes over another.",
+                    "Kein Gleis führt über ein anderes."
                 ))
                 .small()
                 .color(pal.text_weak),
@@ -198,16 +216,17 @@ impl RailApp {
                     lang::trf!(
                         "Trop bas : {} (il faut {})",
                         "Too low: {} ({} needed)",
+                        "Zu niedrig: {0} ({1} nötig)",
                         cm(c.clearance),
                         cm(e.clearance)
                     ),
                 )
             } else {
-                ("✔", pal.ok, lang::trf!("Passage à {}", "Passes at {}", cm(c.clearance)))
+                ("✔", pal.ok, lang::trf!("Passage à {}", "Passes at {}", "Durchfahrt {0}", cm(c.clearance)))
             };
             if ui
                 .add(egui::Button::new(RichText::new(format!("{icon}  {text}")).color(color)).frame(false))
-                .on_hover_text(lang::tr!("Voir ce croisement", "See this crossing"))
+                .on_hover_text(lang::tr!("Voir ce croisement", "See this crossing", "Diese Stelle zeigen"))
                 .clicked()
             {
                 goto = Some(c.at);
@@ -220,10 +239,14 @@ impl RailApp {
         let gauge = self.layout.parts.first().map_or(16.5, |p| catalog::gauge_mm(&self.layout.def_of(p).scale));
         let mut clear = e.clearance;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(lang::tr!("Hauteur libre minimale", "Smallest headroom")).small());
+            ui.label(
+                RichText::new(lang::tr!("Hauteur libre minimale", "Smallest headroom", "Kleinste Durchfahrtshöhe"))
+                    .small(),
+            );
             let r = ui.add(crate::library::len_field(&mut clear, 20.0..=300.0)).on_hover_text(lang::tr!(
                 "D'un rail à l'autre, tablier compris",
-                "From rail to rail, bridge deck included"
+                "From rail to rail, bridge deck included",
+                "Von Schiene zu Schiene, mit Brückenplatte"
             ));
             if r.changed() {
                 self.layout.relief.min_clearance = Some(clear);
@@ -232,7 +255,12 @@ impl RailApp {
         });
         if self.layout.relief.min_clearance.is_some()
             && ui
-                .small_button(lang::trf!("Valeur usuelle ({})", "Usual value ({})", cm(default_clearance(gauge))))
+                .small_button(lang::trf!(
+                    "Valeur usuelle ({})",
+                    "Usual value ({})",
+                    "Üblicher Wert ({0})",
+                    cm(default_clearance(gauge))
+                ))
                 .clicked()
         {
             self.layout.relief.min_clearance = None;
@@ -241,10 +269,14 @@ impl RailApp {
 
         if !self.layout.heights.is_empty() {
             ui.add_space(10.0);
-            if ui.button(lang::tr!("Tout remettre à plat", "Make everything flat")).clicked() {
+            if ui.button(lang::tr!("Tout remettre à plat", "Make everything flat", "Alles eben machen")).clicked() {
                 self.edit(|l| l.heights.clear());
                 self.notify(
-                    lang::tr!("Toutes les hauteurs ont été effacées", "All heights were cleared"),
+                    lang::tr!(
+                        "Toutes les hauteurs ont été effacées",
+                        "All heights were cleared",
+                        "Alle Höhen wurden gelöscht"
+                    ),
                     ToastKind::Info,
                 );
             }
@@ -253,7 +285,8 @@ impl RailApp {
         ui.label(
             RichText::new(lang::tr!(
                 "Astuce : cliquez sur une voie pour voir son profil en long.",
-                "Tip: click a track to see its side view."
+                "Tip: click a track to see its side view.",
+                "Tipp: Klicken Sie ein Gleis an, um sein Höhenprofil zu sehen."
             ))
             .small()
             .color(pal.text_weak),
@@ -372,7 +405,11 @@ impl RailApp {
                 Align2::LEFT_BOTTOM,
                 format!(
                     "{} {}",
-                    if c.too_low { lang::tr!("trop bas :", "too low:") } else { lang::tr!("pont", "bridge") },
+                    if c.too_low {
+                        lang::tr!("trop bas :", "too low:", "zu niedrig:")
+                    } else {
+                        lang::tr!("pont", "bridge", "Brücke")
+                    },
                     cm(c.clearance)
                 ),
                 FontId::proportional(11.5),
@@ -403,9 +440,17 @@ impl RailApp {
 
         // hints
         let hint = if node_under.is_some() {
-            Some(lang::tr!("Fixer la hauteur de ce raccord", "Set the height of this joint"))
+            Some(lang::tr!(
+                "Fixer la hauteur de ce raccord",
+                "Set the height of this joint",
+                "Höhe dieser Verbindung festlegen"
+            ))
         } else if part_under.is_some() {
-            Some(lang::tr!("Voir le profil en long depuis ici", "See the side view from here"))
+            Some(lang::tr!(
+                "Voir le profil en long depuis ici",
+                "See the side view from here",
+                "Höhenprofil ab hier ansehen"
+            ))
         } else {
             None
         };
@@ -432,13 +477,13 @@ impl RailApp {
             ctx,
             |ui| {
                 egui::Frame::popup(ui.style()).fill(pal.card).show(ui, |ui| {
-                    ui.label(bold(lang::tr!("Hauteur du rail", "Height of the rail")));
+                    ui.label(bold(lang::tr!("Hauteur du rail", "Height of the rail", "Höhe der Schiene")));
                     ui.horizontal(|ui| {
                         let r = ui.add(crate::library::len_field(&mut ed.mm, -300.0..=2000.0));
                         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                             commit = Some(ed.mm);
                         }
-                        if ui.button(lang::tr!("✔ Fixer", "✔ Set")).clicked() {
+                        if ui.button(lang::tr!("✔ Fixer", "✔ Set", "✔ Festlegen")).clicked() {
                             commit = Some(ed.mm);
                         }
                     });
@@ -452,13 +497,21 @@ impl RailApp {
                     ui.horizontal(|ui| {
                         if fixed
                             && ui
-                                .button(lang::tr!("Calcul automatique", "Worked out automatically"))
-                                .on_hover_text(lang::tr!("Ne plus fixer cette hauteur", "No longer set this height"))
+                                .button(lang::tr!(
+                                    "Calcul automatique",
+                                    "Worked out automatically",
+                                    "Automatisch berechnet"
+                                ))
+                                .on_hover_text(lang::tr!(
+                                    "Ne plus fixer cette hauteur",
+                                    "No longer set this height",
+                                    "Diese Höhe nicht mehr festlegen"
+                                ))
                                 .clicked()
                         {
                             clear = true;
                         }
-                        if ui.button(lang::tr!("Fermer", "Close")).clicked() {
+                        if ui.button(lang::tr!("Fermer", "Close", "Schließen")).clicked() {
                             close = true;
                         }
                     });
@@ -496,21 +549,26 @@ impl RailApp {
         let prof = e.profile(&net, start, &|p| positions.get(&p).copied().unwrap_or(0), 50_000.0);
         let max = self.layout.relief.max_grade;
         ui.horizontal(|ui| {
-            ui.label(bold(lang::tr!("Profil en long", "Side view")));
+            ui.label(bold(lang::tr!("Profil en long", "Side view", "Höhenprofil")));
             ui.label(
                 RichText::new(lang::trf!(
                     "{} m de voie, en suivant les aiguillages tels qu'ils sont réglés",
                     "{} m of track, following the turnouts as they are set",
+                    "{0} m Gleis, den Weichen folgend, wie sie gestellt sind",
                     crate::library::fr(prof.last().map_or(0.0, |p| p.0) / 1000.0, 2)
                 ))
                 .small()
                 .color(pal.text_weak),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("✕").on_hover_text(lang::tr!("Fermer le profil", "Close the side view")).clicked() {
+                if ui
+                    .button("✕")
+                    .on_hover_text(lang::tr!("Fermer le profil", "Close the side view", "Höhenprofil schließen"))
+                    .clicked()
+                {
                     self.relief.profile_start = None;
                 }
-                if ui.button(lang::tr!("⇄ Sens inverse", "⇄ Other direction")).clicked()
+                if ui.button(lang::tr!("⇄ Sens inverse", "⇄ Other direction", "⇄ Andere Richtung")).clicked()
                     && let Some(s) = self.relief.profile_start
                 {
                     self.relief.profile_start = Some(s.reversed());

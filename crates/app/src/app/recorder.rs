@@ -54,7 +54,7 @@ impl Demo {
 
     /// Every step as a layout.
     fn layouts(&self) -> Result<Vec<Layout>, String> {
-        let broken = || lang::tr!("démonstration abîmée", "damaged demonstration").to_owned();
+        let broken = || lang::tr!("démonstration abîmée", "damaged demonstration", "beschädigte Vorführung").to_owned();
         let mut last = String::new();
         self.steps
             .iter()
@@ -119,7 +119,11 @@ impl RailApp {
         r.demo.push(&mut r.last, json, self.mode, String::new());
         self.recording = Some(r);
         self.notify(
-            lang::tr!("Enregistrement en cours : travaillez comme d'habitude", "Recording: work as usual"),
+            lang::tr!(
+                "Enregistrement en cours : travaillez comme d'habitude",
+                "Recording: work as usual",
+                "Aufnahme läuft: Arbeiten Sie wie gewohnt"
+            ),
             ToastKind::Info,
         );
     }
@@ -162,11 +166,20 @@ impl RailApp {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("●").color(pal.error));
                         let n = r.demo.steps.len();
-                        ui.label(lang::trf!("{n} étape{}", "{n} step{}", super::plural(n)));
-                        let hint = lang::tr!("Légende de la prochaine étape…", "Caption of the next step…");
+                        ui.label(lang::trf!(
+                            "{n} étape{}",
+                            "{n} step{}",
+                            "{n} [[Schritt|Schritte]]{0:.0}",
+                            super::plural(n)
+                        ));
+                        let hint = lang::tr!(
+                            "Légende de la prochaine étape…",
+                            "Caption of the next step…",
+                            "Text zum nächsten Schritt…"
+                        );
                         ui.add(egui::TextEdit::singleline(&mut r.caption).hint_text(hint).desired_width(230.0));
-                        stop = ui.button(lang::tr!("Terminer…", "Finish…")).clicked();
-                        cancel = ui.button(lang::tr!("Abandonner", "Give up")).clicked();
+                        stop = ui.button(lang::tr!("Terminer…", "Finish…", "Beenden…")).clicked();
+                        cancel = ui.button(lang::tr!("Abandonner", "Give up", "Verwerfen")).clicked();
                     });
                 });
             });
@@ -181,7 +194,10 @@ impl RailApp {
     fn save_recording(&mut self) {
         let name = format!("{}.railplan-demo", self.layout.name);
         let d = rfd::FileDialog::new()
-            .add_filter(lang::tr!("Démonstration railplan", "railplan demonstration"), &["railplan-demo"])
+            .add_filter(
+                lang::tr!("Démonstration railplan", "railplan demonstration", "railplan-Vorführung"),
+                &["railplan-demo"],
+            )
             .set_file_name(name);
         let Some(path) = d.save_file() else { return };
         match self.write_recording(&path) {
@@ -189,11 +205,15 @@ impl RailApp {
                 lang::trf!(
                     "Démonstration enregistrée : {n} étape{}",
                     "Demonstration saved: {n} step{}",
+                    "Vorführung gespeichert: {n} [[Schritt|Schritte]]{0:.0}",
                     super::plural(n)
                 ),
                 ToastKind::Success,
             ),
-            Err(e) => self.notify(lang::trf!("Enregistrement impossible : {e}", "Cannot save: {e}"), ToastKind::Error),
+            Err(e) => self.notify(
+                lang::trf!("Enregistrement impossible : {e}", "Cannot save: {e}", "Speichern nicht möglich: {e}"),
+                ToastKind::Error,
+            ),
         }
     }
 
@@ -210,8 +230,10 @@ impl RailApp {
     // ------------------------------------------------------------------ playing
 
     pub(super) fn open_demo(&mut self) {
-        let d = rfd::FileDialog::new()
-            .add_filter(lang::tr!("Démonstration railplan", "railplan demonstration"), &["railplan-demo"]);
+        let d = rfd::FileDialog::new().add_filter(
+            lang::tr!("Démonstration railplan", "railplan demonstration", "railplan-Vorführung"),
+            &["railplan-demo"],
+        );
         if let Some(path) = d.pick_file() {
             self.play_file(&path);
         }
@@ -222,14 +244,17 @@ impl RailApp {
             .map_err(|e| e.to_string())
             .and_then(|t| serde_json::from_str::<Demo>(&t).map_err(|e| e.to_string()));
         if let Err(e) = read.and_then(|d| self.play(d)) {
-            self.notify(lang::trf!("Lecture impossible : {e}", "Cannot read: {e}"), ToastKind::Error);
+            self.notify(
+                lang::trf!("Lecture impossible : {e}", "Cannot read: {e}", "Lesen nicht möglich: {e}"),
+                ToastKind::Error,
+            );
         }
     }
 
     pub(super) fn play(&mut self, demo: Demo) -> Result<(), String> {
         let layouts = demo.layouts()?;
         if layouts.is_empty() {
-            return Err(lang::tr!("démonstration vide", "empty demonstration").to_owned());
+            return Err(lang::tr!("démonstration vide", "empty demonstration", "leere Vorführung").to_owned());
         }
         self.stop_player();
         self.recording = None;
@@ -295,7 +320,8 @@ impl RailApp {
         self.notify(
             lang::tr!(
                 "À vous de continuer · Annuler rend votre réseau",
-                "Carry on from here · Undo brings your layout back"
+                "Carry on from here · Undo brings your layout back",
+                "Machen Sie hier weiter · Rückgängig holt Ihre Anlage zurück"
             ),
             ToastKind::Success,
         );
@@ -354,13 +380,16 @@ impl RailApp {
                         ui.horizontal(|ui| {
                             ui.label(bold(&p.title).size(13.0).color(pal.text_weak));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                stop |= ui.button(lang::tr!("Quitter", "Leave")).clicked();
+                                stop |= ui.button(lang::tr!("Quitter", "Leave", "Verlassen")).clicked();
                                 let tip = lang::tr!(
                                     "Continuer vous-même à partir de cette étape",
-                                    "Carry on yourself from this step"
+                                    "Carry on yourself from this step",
+                                    "Ab diesem Schritt selbst weitermachen"
                                 );
-                                keep =
-                                    ui.button(lang::tr!("Reprendre d'ici", "Take over")).on_hover_text(tip).clicked();
+                                keep = ui
+                                    .button(lang::tr!("Reprendre d'ici", "Take over", "Übernehmen"))
+                                    .on_hover_text(tip)
+                                    .clicked();
                             });
                         });
                         let caption = &p.steps[p.at].caption;
@@ -412,7 +441,11 @@ impl RailApp {
     pub(super) fn guided_tour(&mut self) {
         let Some(demo) = self.tour() else {
             self.notify(
-                lang::tr!("Le catalogue Trix C n'a pas été trouvé", "The Trix C catalogue was not found"),
+                lang::tr!(
+                    "Le catalogue Trix C n'a pas été trouvé",
+                    "The Trix C catalogue was not found",
+                    "Der Katalog Trix C wurde nicht gefunden"
+                ),
                 ToastKind::Error,
             );
             return;
@@ -430,7 +463,7 @@ impl RailApp {
         let (straight, curve, turnout, back, bumper) =
             (find("188")?, find("130")?, find("611")?, find("224")?, find("977")?);
         let mut l = Layout::default();
-        l.name = lang::tr!("Visite guidée", "Guided tour").into();
+        l.name = lang::tr!("Visite guidée", "Guided tour", "Rundgang").into();
         l.table = model::Table::rect(1900.0, 1000.0);
         let mut demo = Demo { railplan_demo: 1, title: l.name.clone(), steps: Vec::new() };
         let mut last = String::new();
@@ -444,7 +477,8 @@ impl RailApp {
             5.0,
             lang::tr!(
                 "Voici une table vide. Sa taille se règle à droite, sous « Table ».",
-                "Here is an empty table. Its size is set on the right, under “Table”."
+                "Here is an empty table. Its size is set on the right, under “Table”.",
+                "Hier ist eine leere Platte. Ihre Größe wird rechts unter „Platte“ eingestellt."
             ),
         );
         let mut at = Pose::new(Vec2::new(560.0, 180.0), 0.0);
@@ -456,12 +490,15 @@ impl RailApp {
             5.0,
             lang::tr!(
                 "Cliquez un aiguillage dans le catalogue, à gauche : il se pose sur la table.",
-                "Click a turnout in the catalogue on the left: it is laid on the table."
+                "Click a turnout in the catalogue on the left: it is laid on the table.",
+                "Klicken Sie links im Katalog eine Weiche an: Sie wird auf die Platte gelegt."
             ),
         );
         let say = lang::tr!(
             "Chaque pièce cliquée ensuite s'accroche à la précédente. Le clavier va plus vite : S pour une droite, C pour une courbe.",
-            "Every piece you click next joins the one before. The keyboard is faster: S for a straight, C for a curve."
+            "Every piece you click next joins the one before. The keyboard is faster: S for a straight, C for a curve.",
+            "Jedes weitere angeklickte Teil schließt an das vorige an. Mit der Tastatur geht es \
+             schneller: S für eine Gerade, C für einen Bogen."
         );
         let round: Vec<_> = [(&straight, 3), (&curve, 6), (&straight, 4), (&curve, 6)]
             .into_iter()
@@ -480,13 +517,16 @@ impl RailApp {
             5.0,
             lang::tr!(
                 "Le circuit se ferme. À droite, la vérification le confirme et la liste des pièces est à jour.",
-                "The loop closes. On the right, the checks confirm it and the parts list is up to date."
+                "The loop closes. On the right, the checks confirm it and the parts list is up to date.",
+                "Der Kreis schließt sich. Rechts bestätigt es die Prüfung, und die Stückliste ist aktuell."
             ),
         );
         let mut spur = l.world_end(first, 2)?;
         let say = lang::tr!(
             "Cliquez un point orange pour repartir de là : ici, une voie de garage, finie par un heurtoir.",
-            "Click an orange dot to carry on from there: here a siding, ended by a buffer stop."
+            "Click an orange dot to carry on from there: here a siding, ended by a buffer stop.",
+            "Klicken Sie einen orangen Punkt an, um dort weiterzubauen: hier ein Abstellgleis mit \
+             Prellbock am Ende."
         );
         for (d, via, exit) in [(&back, 1, 0), (&straight, 0, 1), (&bumper, 0, 0)] {
             let id = l.attach_part(d, via, spur);
@@ -501,7 +541,7 @@ impl RailApp {
                 h: 110.0,
                 angle: 0.0,
                 preset: Preset::Building,
-                label: lang::tr!("Gare", "Station").into(),
+                label: lang::tr!("Gare", "Station", "Bahnhof").into(),
             },
             0,
         );
@@ -511,7 +551,8 @@ impl RailApp {
             5.0,
             lang::tr!(
                 "En mode Décor, dessinez bâtiments, routes et textes.",
-                "In Scenery mode, draw buildings, roads and texts."
+                "In Scenery mode, draw buildings, roads and texts.",
+                "Zeichnen Sie im Modus Landschaft Gebäude, Straßen und Texte."
             ),
         );
         let net = model::network::Network::build(&l, &l.analyze());
@@ -526,7 +567,9 @@ impl RailApp {
             6.0,
             lang::tr!(
                 "En mode Exploiter, posez un train et appuyez sur Espace. Cliquez un aiguillage pour le basculer.",
-                "In Run mode, place a train and press Space. Click a turnout to throw it."
+                "In Run mode, place a train and press Space. Click a turnout to throw it.",
+                "Setzen Sie im Modus Fahren einen Zug auf und drücken Sie die Leertaste. Klick auf eine \
+                 Weiche stellt sie um."
             ),
         );
         step(
@@ -535,7 +578,9 @@ impl RailApp {
             6.0,
             lang::tr!(
                 "« 3D » montre la maquette, « Commander… » aide à acheter les pièces. À vous : « Reprendre d'ici ».",
-                "“3D” shows the model, “Order…” helps you buy the parts. Your turn: “Take over”."
+                "“3D” shows the model, “Order…” helps you buy the parts. Your turn: “Take over”.",
+                "„3D“ zeigt das Modell, „Bestellen…“ hilft beim Kauf der Teile. Jetzt sind Sie dran: \
+                 „Übernehmen“."
             ),
         );
         Some(demo)

@@ -61,15 +61,24 @@ impl RailApp {
     pub(super) fn compose_ui(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(lang::tr!("Nouveau train :", "New train:")).small().color(pal.text_weak));
-            if ui.add(egui::Button::selectable(!self.stock.from_stock, lang::tr!("Rapide", "Quick"))).clicked() {
+            ui.label(
+                RichText::new(lang::tr!("Nouveau train :", "New train:", "Neuer Zug:")).small().color(pal.text_weak),
+            );
+            if ui
+                .add(egui::Button::selectable(!self.stock.from_stock, lang::tr!("Rapide", "Quick", "Schnell")))
+                .clicked()
+            {
                 self.stock.from_stock = false;
             }
             if ui
-                .add(egui::Button::selectable(self.stock.from_stock, lang::tr!("Mon matériel", "My stock")))
+                .add(egui::Button::selectable(
+                    self.stock.from_stock,
+                    lang::tr!("Mon matériel", "My stock", "Mein Material"),
+                ))
                 .on_hover_text(lang::tr!(
                     "Composer le train avec vos locomotives et voitures",
-                    "Make up the train from your own locomotives and coaches"
+                    "Make up the train from your own locomotives and coaches",
+                    "Den Zug aus Ihren eigenen Lokomotiven und Wagen zusammenstellen"
                 ))
                 .clicked()
             {
@@ -79,19 +88,23 @@ impl RailApp {
         let placing = self.run.tool == super::operate::Tool::PlaceTrain;
         if !self.stock.from_stock {
             let unit = if self.run.new_cars < 2 {
-                lang::tr!(" voiture", " coach")
+                lang::tr!(" voiture", " coach", " Wagen")
             } else {
-                lang::tr!(" voitures", " coaches")
+                lang::tr!(" voitures", " coaches", " Wagen")
             };
             ui.horizontal(|ui| {
                 if ui
-                    .add(egui::Button::selectable(placing, lang::tr!("+ Ajouter un train de", "+ Add a train of")))
+                    .add(egui::Button::selectable(
+                        placing,
+                        lang::tr!("+ Ajouter un train de", "+ Add a train of", "+ Zug hinzufügen mit"),
+                    ))
                     .clicked()
                 {
                     self.toggle_place_train();
                 }
-                ui.add(crate::library::num(&mut self.run.new_cars).range(0..=12).suffix(unit))
-                    .on_hover_text(lang::tr!("Nombre de voitures ou wagons", "Number of coaches or wagons"));
+                ui.add(crate::library::num(&mut self.run.new_cars).range(0..=12).suffix(unit)).on_hover_text(
+                    lang::tr!("Nombre de voitures ou wagons", "Number of coaches or wagons", "Anzahl der Wagen"),
+                );
             });
             return;
         }
@@ -99,12 +112,16 @@ impl RailApp {
             ui.label(
                 RichText::new(lang::tr!(
                     "Votre matériel roulant est vide : ajoutez-y vos locomotives et voitures.",
-                    "Your rolling stock is empty: add your locomotives and coaches to it."
+                    "Your rolling stock is empty: add your locomotives and coaches to it.",
+                    "Ihr Rollmaterial ist leer: Fügen Sie Ihre Lokomotiven und Wagen hinzu."
                 ))
                 .small()
                 .color(pal.text_weak),
             );
-            if ui.button(lang::tr!("Ouvrir le matériel roulant", "Open the rolling stock")).clicked() {
+            if ui
+                .button(lang::tr!("Ouvrir le matériel roulant", "Open the rolling stock", "Rollmaterial öffnen"))
+                .clicked()
+            {
                 self.stock.open = true;
             }
             return;
@@ -127,7 +144,7 @@ impl RailApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .small_button("✕")
-                        .on_hover_text(lang::tr!("Retirer du train", "Take out of the train"))
+                        .on_hover_text(lang::tr!("Retirer du train", "Take out of the train", "Aus dem Zug nehmen"))
                         .clicked()
                     {
                         remove = Some(*k);
@@ -135,7 +152,11 @@ impl RailApp {
                     if *k > 0
                         && ui
                             .small_button("↑")
-                            .on_hover_text(lang::tr!("Avancer dans le train", "Move forward in the train"))
+                            .on_hover_text(lang::tr!(
+                                "Avancer dans le train",
+                                "Move forward in the train",
+                                "Im Zug nach vorn"
+                            ))
                             .clicked()
                     {
                         swap = Some(*k);
@@ -152,12 +173,12 @@ impl RailApp {
         let ids = self.settings.stock.list("", SortKey::Kind, true);
         egui::ComboBox::from_id_salt("compose_add")
             .selected_text(if items.is_empty() {
-                lang::tr!("Choisir la locomotive…", "Choose the locomotive…")
+                lang::tr!("Choisir la locomotive…", "Choose the locomotive…", "Lokomotive wählen…")
             } else {
-                lang::tr!("+ Ajouter un véhicule…", "+ Add a vehicle…")
+                lang::tr!("+ Ajouter un véhicule…", "+ Add a vehicle…", "+ Fahrzeug hinzufügen…")
             })
             .width(ui.available_width() - 8.0)
-            .show_named(ui, lang::tr!("Véhicule à ajouter", "Vehicle to add"), |ui| {
+            .show_named(ui, lang::tr!("Véhicule à ajouter", "Vehicle to add", "Fahrzeug zum Hinzufügen"), |ui| {
                 let mut last = None;
                 for id in ids {
                     let Some(it) = self.settings.stock.get(id) else { continue };
@@ -178,6 +199,7 @@ impl RailApp {
                 RichText::new(lang::trf!(
                     "{} véhicule{} · {} de long",
                     "{} vehicle{} · {} long",
+                    "{0} [[Fahrzeug|Fahrzeuge]] · {2} lang{1:.0}",
                     consist.len(),
                     plural(consist.len()),
                     cm(len)
@@ -189,19 +211,26 @@ impl RailApp {
         ui.horizontal(|ui| {
             let ok = !consist.is_empty();
             if ui
-                .add_enabled(ok, egui::Button::selectable(placing, lang::tr!("+ Poser ce train", "+ Place this train")))
+                .add_enabled(
+                    ok,
+                    egui::Button::selectable(
+                        placing,
+                        lang::tr!("+ Poser ce train", "+ Place this train", "+ Diesen Zug aufsetzen"),
+                    ),
+                )
                 .clicked()
             {
                 self.toggle_place_train();
             }
-            if ui.small_button(lang::tr!("Vider", "Empty")).clicked() {
+            if ui.small_button(lang::tr!("Vider", "Empty", "Leeren")).clicked() {
                 self.stock.compose.clear();
             }
             if ui
-                .small_button(lang::tr!("Matériel…", "Stock…"))
+                .small_button(lang::tr!("Matériel…", "Stock…", "Material…"))
                 .on_hover_text(lang::tr!(
                     "Ouvrir la liste de votre matériel roulant",
-                    "Open the list of your rolling stock"
+                    "Open the list of your rolling stock",
+                    "Liste Ihres Rollmaterials öffnen"
                 ))
                 .clicked()
             {
@@ -237,9 +266,16 @@ impl RailApp {
     pub(super) fn consist_summary(t: &model::sim::Train) -> String {
         let named = t.consist.iter().any(|v| !v.name.is_empty());
         if !named {
-            return lang::trf!("{} voiture{}", "{} car{}", t.cars(), plural(t.cars()));
+            return lang::trf!("{} voiture{}", "{} car{}", "{0} Wagen{1:.0}", t.cars(), plural(t.cars()));
         }
-        lang::trf!("{} véhicule{} · {}", "{} vehicle{} · {}", t.consist.len(), plural(t.consist.len()), cm(t.length()))
+        lang::trf!(
+            "{} véhicule{} · {}",
+            "{} vehicle{} · {}",
+            "{0} [[Fahrzeug|Fahrzeuge]] · {2}{1:.0}",
+            t.consist.len(),
+            plural(t.consist.len()),
+            cm(t.length())
+        )
     }
 
     // ------------------------------------------------------------------ window
@@ -249,7 +285,7 @@ impl RailApp {
             return;
         }
         let mut open = true;
-        egui::Window::new(lang::tr!("Matériel roulant", "Rolling stock"))
+        egui::Window::new(lang::tr!("Matériel roulant", "Rolling stock", "Rollmaterial"))
             .open(&mut open)
             .collapsible(false)
             .pivot(egui::Align2::CENTER_CENTER)
@@ -265,7 +301,11 @@ impl RailApp {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.stock.query)
-                    .hint_text(lang::tr!("Rechercher : nom, fabricant, référence…", "Search: name, maker, article…"))
+                    .hint_text(lang::tr!(
+                        "Rechercher : nom, fabricant, référence…",
+                        "Search: name, maker, article…",
+                        "Suchen: Name, Hersteller, Artikelnummer…"
+                    ))
                     .desired_width(240.0),
             );
             for kind in VehicleKind::ALL {
@@ -285,7 +325,9 @@ impl RailApp {
                     "Votre collection est vide. Ajoutez une locomotive, une voiture ou un wagon ci-dessus, \
                      ou importez la liste d'un tableur (CSV).",
                     "Your collection is empty. Add a locomotive, a coach or a wagon above, or import the list from \
-a spreadsheet (CSV)."
+a spreadsheet (CSV).",
+                    "Ihre Sammlung ist leer. Fügen Sie oben eine Lokomotive oder einen Wagen hinzu, oder \
+                     importieren Sie die Liste aus einer Tabelle (CSV)."
                 ))
                 .color(pal.text_weak),
             );
@@ -293,7 +335,8 @@ a spreadsheet (CSV)."
             ui.label(
                 RichText::new(lang::tr!(
                     "Aucun véhicule ne correspond à la recherche.",
-                    "No vehicle matches the search."
+                    "No vehicle matches the search.",
+                    "Kein Fahrzeug passt zur Suche."
                 ))
                 .color(pal.text_weak),
             );
@@ -302,12 +345,12 @@ a spreadsheet (CSV)."
             egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
                 egui::Grid::new("stock").num_columns(6).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
                     let cols = [
-                        (SortKey::Kind, lang::tr!("Type", "Kind")),
-                        (SortKey::Name, lang::tr!("Nom", "Name")),
-                        (SortKey::Maker, lang::tr!("Fabricant", "Maker")),
-                        (SortKey::Article, lang::tr!("Référence", "Article")),
-                        (SortKey::Length, lang::tr!("Longueur", "Length")),
-                        (SortKey::Price, lang::tr!("Prix", "Price")),
+                        (SortKey::Kind, lang::tr!("Type", "Kind", "Art")),
+                        (SortKey::Name, lang::tr!("Nom", "Name", "Name")),
+                        (SortKey::Maker, lang::tr!("Fabricant", "Maker", "Hersteller")),
+                        (SortKey::Article, lang::tr!("Référence", "Article", "Artikelnummer")),
+                        (SortKey::Length, lang::tr!("Longueur", "Length", "Länge")),
+                        (SortKey::Price, lang::tr!("Prix", "Price", "Preis")),
                     ];
                     for (key, title) in cols {
                         let arrow = match (self.stock.sort == key, self.stock.ascending) {
@@ -316,7 +359,7 @@ a spreadsheet (CSV)."
                             _ => "",
                         };
                         let b = egui::Button::new(bold(format!("{title}{arrow}")).small()).frame(false);
-                        if ui.add(b).on_hover_text(lang::tr!("Trier", "Sort")).clicked() {
+                        if ui.add(b).on_hover_text(lang::tr!("Trier", "Sort", "Sortieren")).clicked() {
                             if self.stock.sort == key {
                                 self.stock.ascending = !self.stock.ascending;
                             } else {
@@ -352,6 +395,7 @@ a spreadsheet (CSV)."
             let mut s = lang::trf!(
                 "{n} véhicule{} · {} m bout à bout",
                 "{n} vehicle{} · {} m end to end",
+                "{n} [[Fahrzeug|Fahrzeuge]] · {1} m aneinandergereiht{0:.0}",
                 plural(n),
                 fr(total / 1000.0, 2)
             );
@@ -368,16 +412,23 @@ a spreadsheet (CSV)."
         ui.separator();
         ui.horizontal(|ui| {
             if ui
-                .button(lang::tr!("Importer un CSV…", "Import a CSV…"))
+                .button(lang::tr!("Importer un CSV…", "Import a CSV…", "CSV importieren…"))
                 .on_hover_text(lang::tr!(
                     "Ajoute les véhicules d'un fichier de tableur",
-                    "Adds the vehicles of a spreadsheet file"
+                    "Adds the vehicles of a spreadsheet file",
+                    "Fügt die Fahrzeuge einer Tabellendatei hinzu"
                 ))
                 .clicked()
             {
                 self.import_stock_csv();
             }
-            if ui.add_enabled(n > 0, egui::Button::new(lang::tr!("Exporter en CSV…", "Export as CSV…"))).clicked() {
+            if ui
+                .add_enabled(
+                    n > 0,
+                    egui::Button::new(lang::tr!("Exporter en CSV…", "Export as CSV…", "Als CSV exportieren…")),
+                )
+                .clicked()
+            {
                 self.export_stock_csv();
             }
         });
@@ -390,39 +441,42 @@ a spreadsheet (CSV)."
             return;
         };
         egui::Grid::new("stock_item").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
-            ui.label(lang::tr!("Type", "Kind"));
+            ui.label(lang::tr!("Type", "Kind", "Art"));
             egui::ComboBox::from_id_salt("stock_kind").selected_text(it.kind.label()).show_named(
                 ui,
-                lang::tr!("Type de véhicule", "Kind of vehicle"),
+                lang::tr!("Type de véhicule", "Kind of vehicle", "Art des Fahrzeugs"),
                 |ui| {
                     for k in VehicleKind::ALL {
                         ui.selectable_value(&mut it.kind, k, k.label());
                     }
                 },
             );
-            ui.label(lang::tr!("Couleur", "Colour"));
+            ui.label(lang::tr!("Couleur", "Colour", "Farbe"));
             ui.color_edit_button_srgb(&mut it.color);
             ui.end_row();
-            ui.label(lang::tr!("Nom", "Name"));
+            ui.label(lang::tr!("Nom", "Name", "Name"));
             ui.add(egui::TextEdit::singleline(&mut it.name).desired_width(180.0));
-            ui.label(lang::tr!("Fabricant", "Maker"));
+            ui.label(lang::tr!("Fabricant", "Maker", "Hersteller"));
             ui.add(
                 egui::TextEdit::singleline(&mut it.maker)
-                    .hint_text(lang::tr!("Trix, Roco…", "Trix, Roco…"))
+                    .hint_text(lang::tr!("Trix, Roco…", "Trix, Roco…", "Trix, Roco…"))
                     .desired_width(140.0),
             );
             ui.end_row();
-            ui.label(lang::tr!("Référence", "Article"));
+            ui.label(lang::tr!("Référence", "Article", "Artikelnummer"));
             ui.add(
                 egui::TextEdit::singleline(&mut it.article)
-                    .hint_text(lang::tr!("n° d'article", "article no."))
+                    .hint_text(lang::tr!("n° d'article", "article no.", "Artikelnr."))
                     .desired_width(180.0),
             );
-            ui.label(lang::tr!("Longueur", "Length"));
-            ui.add(crate::library::small_field(&mut it.length, 10.0..=1000.0))
-                .on_hover_text(lang::tr!("Longueur hors tampons", "Length over buffers"));
+            ui.label(lang::tr!("Longueur", "Length", "Länge"));
+            ui.add(crate::library::small_field(&mut it.length, 10.0..=1000.0)).on_hover_text(lang::tr!(
+                "Longueur hors tampons",
+                "Length over buffers",
+                "Länge über Puffer"
+            ));
             ui.end_row();
-            ui.label(lang::tr!("Prix", "Price"));
+            ui.label(lang::tr!("Prix", "Price", "Preis"));
             let mut price = it.price.unwrap_or(0.0);
             if ui
                 .add(
@@ -437,17 +491,21 @@ a spreadsheet (CSV)."
             {
                 it.price = (price > 0.0).then_some(price);
             }
-            ui.label(lang::tr!("Date", "Date"));
+            ui.label(lang::tr!("Date", "Date", "Datum"));
             ui.add(
                 egui::TextEdit::singleline(&mut it.date)
-                    .hint_text(lang::tr!("AAAA-MM-JJ", "YYYY-MM-DD"))
+                    .hint_text(lang::tr!("AAAA-MM-JJ", "YYYY-MM-DD", "JJJJ-MM-TT"))
                     .desired_width(140.0),
             );
             ui.end_row();
         });
         ui.add(
             egui::TextEdit::multiline(&mut it.notes)
-                .hint_text(lang::tr!("Notes : décodeur, état, révision…", "Notes: decoder, condition, service…"))
+                .hint_text(lang::tr!(
+                    "Notes : décodeur, état, révision…",
+                    "Notes: decoder, condition, service…",
+                    "Notizen: Decoder, Zustand, Wartung…"
+                ))
                 .desired_rows(2)
                 .desired_width(f32::INFINITY),
         );
@@ -458,26 +516,34 @@ a spreadsheet (CSV)."
         }
         ui.horizontal(|ui| {
             if ui
-                .button(lang::tr!("Ajouter au train →", "Add to the train →"))
-                .on_hover_text(lang::tr!("Ajouter au prochain train posé", "Add to the next train placed"))
+                .button(lang::tr!("Ajouter au train →", "Add to the train →", "In den Zug →"))
+                .on_hover_text(lang::tr!(
+                    "Ajouter au prochain train posé",
+                    "Add to the next train placed",
+                    "Dem nächsten aufgesetzten Zug hinzufügen"
+                ))
                 .clicked()
             {
                 self.stock.compose.push(id);
                 self.stock.from_stock = true;
                 self.notify(
-                    lang::tr!("Ajouté au prochain train (panneau Trains)", "Added to the next train (Trains panel)"),
+                    lang::tr!(
+                        "Ajouté au prochain train (panneau Trains)",
+                        "Added to the next train (Trains panel)",
+                        "Dem nächsten Zug hinzugefügt (Bereich Züge)"
+                    ),
                     ToastKind::Info,
                 );
             }
-            if ui.button(lang::tr!("Dupliquer", "Duplicate")).clicked() {
+            if ui.button(lang::tr!("Dupliquer", "Duplicate", "Duplizieren")).clicked() {
                 self.stock.selected = self.settings.stock.duplicate(id);
             }
             // the collection is outside undo: ask twice
             let sure = self.stock.confirm_delete == Some(id);
             let text = if sure {
-                lang::tr!("Confirmer la suppression", "Confirm deletion")
+                lang::tr!("Confirmer la suppression", "Confirm deletion", "Löschen bestätigen")
             } else {
-                lang::tr!("Supprimer", "Delete")
+                lang::tr!("Supprimer", "Delete", "Löschen")
             };
             let del = egui::Button::new(RichText::new(text).color(pal.error)).frame(sure);
             let del = ui.add(del);
@@ -495,35 +561,56 @@ a spreadsheet (CSV)."
     }
 
     fn import_stock_csv(&mut self) {
-        let Some(path) =
-            rfd::FileDialog::new().add_filter(lang::tr!("Tableur CSV", "CSV spreadsheet"), &["csv", "txt"]).pick_file()
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(lang::tr!("Tableur CSV", "CSV spreadsheet", "CSV-Tabelle"), &["csv", "txt"])
+            .pick_file()
         else {
             return;
         };
         let text = match std::fs::read(&path) {
             Ok(b) => catalog::decode(&b),
-            Err(e) => return self.notify(lang::trf!("Lecture impossible : {e}", "Cannot read: {e}"), ToastKind::Error),
+            Err(e) => {
+                return self.notify(
+                    lang::trf!("Lecture impossible : {e}", "Cannot read: {e}", "Lesen nicht möglich: {e}"),
+                    ToastKind::Error,
+                );
+            }
         };
         match self.settings.stock.import_csv(&text) {
             Ok(n) => self.notify(
-                lang::trf!("{n} véhicule{} importé{}", "{n} vehicle{0} imported{1:.0}", plural(n), plural(n)),
+                lang::trf!(
+                    "{n} véhicule{} importé{}",
+                    "{n} vehicle{0} imported{1:.0}",
+                    "{n} [[Fahrzeug|Fahrzeuge]] importiert{0:.0}{1:.0}",
+                    plural(n),
+                    plural(n)
+                ),
                 ToastKind::Success,
             ),
-            Err(e) => self.notify(lang::trf!("CSV illisible : {e}", "unreadable CSV: {e}"), ToastKind::Error),
+            Err(e) => self.notify(
+                lang::trf!("CSV illisible : {e}", "unreadable CSV: {e}", "unlesbare CSV-Datei: {e}"),
+                ToastKind::Error,
+            ),
         }
     }
 
     fn export_stock_csv(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .set_file_name(lang::tr!("materiel-roulant.csv", "rolling-stock.csv"))
-            .add_filter(lang::tr!("Tableur CSV", "CSV spreadsheet"), &["csv"])
+            .set_file_name(lang::tr!("materiel-roulant.csv", "rolling-stock.csv", "rollmaterial.csv"))
+            .add_filter(lang::tr!("Tableur CSV", "CSV spreadsheet", "CSV-Tabelle"), &["csv"])
             .save_file()
         else {
             return;
         };
         match std::fs::write(&path, self.settings.stock.to_csv()) {
-            Ok(()) => self.notify(lang::tr!("Matériel roulant exporté", "Rolling stock exported"), ToastKind::Success),
-            Err(e) => self.notify(lang::trf!("Écriture impossible : {e}", "Cannot write: {e}"), ToastKind::Error),
+            Ok(()) => self.notify(
+                lang::tr!("Matériel roulant exporté", "Rolling stock exported", "Rollmaterial exportiert"),
+                ToastKind::Success,
+            ),
+            Err(e) => self.notify(
+                lang::trf!("Écriture impossible : {e}", "Cannot write: {e}", "Schreiben nicht möglich: {e}"),
+                ToastKind::Error,
+            ),
         }
     }
 
@@ -542,7 +629,7 @@ a spreadsheet (CSV)."
         let a = add(VehicleKind::Loco, "BR 218", "Trix", "22841", 189.0, [190, 30, 30], Some(229.0));
         let b = add(
             VehicleKind::Coach,
-            lang::tr!("Voiture Bnrz", "Bnrz coach"),
+            lang::tr!("Voiture Bnrz", "Bnrz coach", "Personenwagen Bnrz"),
             "Trix",
             "23160",
             282.0,
@@ -551,7 +638,7 @@ a spreadsheet (CSV)."
         );
         let c = add(
             VehicleKind::Coach,
-            lang::tr!("Voiture ABnrz", "ABnrz coach"),
+            lang::tr!("Voiture ABnrz", "ABnrz coach", "Personenwagen ABnrz"),
             "Trix",
             "23161",
             282.0,
@@ -560,7 +647,7 @@ a spreadsheet (CSV)."
         );
         add(
             VehicleKind::Wagon,
-            lang::tr!("Wagon-citerne", "Tank wagon"),
+            lang::tr!("Wagon-citerne", "Tank wagon", "Kesselwagen"),
             "Roco",
             "76531",
             115.0,

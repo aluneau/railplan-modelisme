@@ -17,7 +17,7 @@ Implementation notes: `io` lives in `model` (JSON, `xtc.rs` import) and `app/exp
 (hand-written PDF, no dependency); the app uses the
 platform UI font (SF Pro / Inter / Noto) with variable-weight bold.
 
-Tests: about 355, passing on macOS and Linux (geometry property tests, catalogue, model, and headless egui UI tests that drive
+Tests: about 360, passing on macOS and Linux (geometry property tests, catalogue, model, and headless egui UI tests that drive
 mouse/keyboard via `egui_kittest`; all 46 XTrackCAD example layouts are imported and checked for
 lost joints). `RAILPLAN_SCREENS=<dir> cargo test -p railplan` also saves
 screenshots; `tools/shot.sh` captures the real window with `RAILPLAN_DEMO=loop,dark,…`.
@@ -249,8 +249,10 @@ photorealistic 3D, collaboration/cloud.
 ## 13. Where it stands (December 2026)
 
 Every one of the 121 commands of XTrackCAD has its counterpart ([docs/parity.md](docs/parity.md), our own scoring), and the
-interface and the documentation are in English and French. Known limits:
+interface is in English, French and German, the documentation in English and French. Several windows can be open, each with
+its own unsaved work, sharing the preferences. Known limits:
 
+- **German:** the translation has not been read by a German speaker yet.
 - **Control buttons:** scripts for an outside program are kept in the file, not run.
 - **Demonstrations:** the demo scripts of XTrackCAD itself are not played.
 - **3D:** a building of the libraries is a block with a roof; its drawing shows on the plan only.

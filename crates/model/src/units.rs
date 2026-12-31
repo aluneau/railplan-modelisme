@@ -29,7 +29,7 @@ pub fn get() -> Units {
 pub fn long() -> (f64, &'static str) {
     match get() {
         Units::Metric => (10.0, "cm"),
-        Units::Inches => (INCH, lang::tr!("po", "in")),
+        Units::Inches => (INCH, lang::tr!("po", "in", "Zoll")),
     }
 }
 
@@ -37,7 +37,7 @@ pub fn long() -> (f64, &'static str) {
 pub fn short() -> (f64, &'static str) {
     match get() {
         Units::Metric => (1.0, "mm"),
-        Units::Inches => (INCH, lang::tr!("po", "in")),
+        Units::Inches => (INCH, lang::tr!("po", "in", "Zoll")),
     }
 }
 

@@ -4,7 +4,7 @@
 
 Names in **bold** are what you see on screen. On Linux and Windows, read `Ctrl` for `⌘`.
 
-railplan speaks English and French. It starts in the language of your computer; **File → Preferences…** (`⌘,`) changes it.
+railplan speaks English, French and German. It starts in the language of your computer; **File → Preferences…** (`⌘,`) changes it.
 
 - [A first layout in five minutes](#a-first-layout-in-five-minutes)
 - [The window](#the-window)
@@ -241,6 +241,7 @@ In the **?** menu:
 | `⌘P` | PDF at real size, on A4 up to A0 or on American sizes: an overview, then only the sheets that carry track, with alignment marks. Print at 100 % and check the 10 cm bar. |
 | `⌘S` / `⌘O` | railplan files (`.json`) |
 | `⌘O` on `.xtc` | opens an XTrackCAD layout: track, tunnels, bridges, heights, texts, areas, layers, buildings with their drawing, control buttons. |
+| **File → New window** (`⇧⌘N`) | a second railplan beside the first, to compare two layouts or copy track from one to the other. Each window keeps its own unsaved work; preferences, rolling stock and track you own are shared. A layout open in two windows is pointed out: the last one saved replaces the other. |
 | **File → Export** | PNG of the whole plan up to poster size (or of the 3D view), SVG at real size, DXF, `.xtc` (without signals and button routes, which that format cannot hold). Hidden layers stay out of the print, the SVG and the DXF. |
 | **File → Go back to the saved version** | goes back to the last save; `⌘Z` brings your work back |
 | **File → Update the pieces from their catalogues** | gives pieces and buildings the shapes of the libraries now installed |

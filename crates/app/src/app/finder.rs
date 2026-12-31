@@ -57,7 +57,7 @@ impl RailApp {
         let pal = self.pal;
         let mut open = true;
         let mut chosen = None;
-        egui::Window::new(lang::tr!("Trouver une pièce", "Find a piece"))
+        egui::Window::new(lang::tr!("Trouver une pièce", "Find a piece", "Teil suchen"))
             .pivot(Align2::CENTER_TOP)
             .default_pos(self.cam.viewport.center_top() + UVec2::new(0.0, 24.0))
             .open(&mut open)
@@ -65,7 +65,11 @@ impl RailApp {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.set_width(340.0);
-                let hint = lang::tr!("Numéro, référence ou nom…", "Number, article or name…");
+                let hint = lang::tr!(
+                    "Numéro, référence ou nom…",
+                    "Number, article or name…",
+                    "Nummer, Artikelnummer oder Name…"
+                );
                 let field = egui::TextEdit::singleline(&mut self.finder.query).hint_text(hint);
                 let r = ui.add(field.desired_width(f32::INFINITY));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -76,10 +80,11 @@ impl RailApp {
                 let weak = |t: String| RichText::new(t).small().color(pal.text_weak);
                 let n = found.len();
                 ui.label(weak(match n {
-                    0 => lang::tr!("Aucune pièce", "No piece").to_owned(),
+                    0 => lang::tr!("Aucune pièce", "No piece", "Kein Teil").to_owned(),
                     _ => lang::trf!(
                         "{n} pièce{0} · Entrée : la première",
                         "{n} piece{0} · Enter: the first",
+                        "{n} [[Teil|Teile]] · Eingabe: das erste{0:.0}",
                         super::plural(n)
                     ),
                 }));
@@ -100,7 +105,8 @@ impl RailApp {
                 ui.label(weak(
                     lang::tr!(
                         "Affichage → Nom des pièces → Numéro les montre tous sur le plan.",
-                        "View → Names of the pieces → Number shows them all on the plan."
+                        "View → Names of the pieces → Number shows them all on the plan.",
+                        "Ansicht → Beschriftung der Teile → Nummer zeigt alle auf dem Plan."
                     )
                     .to_owned(),
                 ));

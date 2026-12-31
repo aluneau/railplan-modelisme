@@ -35,9 +35,13 @@ impl StockItem {
     /// A new item with sensible H0 defaults for its kind.
     pub fn new(kind: VehicleKind) -> StockItem {
         let (name, length, color) = match kind {
-            VehicleKind::Loco => (lang::tr!("Nouvelle locomotive", "New locomotive"), 190.0, [200, 40, 40]),
-            VehicleKind::Coach => (lang::tr!("Nouvelle voiture", "New coach"), 260.0, [22, 120, 70]),
-            VehicleKind::Wagon => (lang::tr!("Nouveau wagon", "New wagon"), 120.0, [130, 80, 50]),
+            VehicleKind::Loco => {
+                (lang::tr!("Nouvelle locomotive", "New locomotive", "Neue Lokomotive"), 190.0, [200, 40, 40])
+            }
+            VehicleKind::Coach => {
+                (lang::tr!("Nouvelle voiture", "New coach", "Neuer Personenwagen"), 260.0, [22, 120, 70])
+            }
+            VehicleKind::Wagon => (lang::tr!("Nouveau wagon", "New wagon", "Neuer Güterwagen"), 120.0, [130, 80, 50]),
         };
         StockItem {
             id: 0,
@@ -137,7 +141,7 @@ impl Inventory {
         let pos = self.items.iter().position(|i| i.id == id)?;
         let mut copy = self.items[pos].clone();
         copy.id = self.next_id();
-        copy.name += lang::tr!(" (copie)", " (copy)");
+        copy.name += lang::tr!(" (copie)", " (copy)", " (Kopie)");
         let new = copy.id;
         self.items.insert(pos + 1, copy);
         Some(new)
@@ -213,7 +217,8 @@ impl Inventory {
 fn header() -> [&'static str; 9] {
     lang::tr!(
         ["Type", "Nom", "Fabricant", "Référence", "Longueur (mm)", "Couleur", "Notes", "Prix (€)", "Date"],
-        ["Kind", "Name", "Maker", "Article", "Length (mm)", "Colour", "Notes", "Price (€)", "Date"]
+        ["Kind", "Name", "Maker", "Article", "Length (mm)", "Colour", "Notes", "Price (€)", "Date"],
+        ["Typ", "Name", "Hersteller", "Artikelnummer", "Länge (mm)", "Farbe", "Notizen", "Preis (€)", "Datum"]
     )
 }
 
@@ -236,23 +241,23 @@ const ORDER: [Col; 9] =
 fn column(title: &str) -> Option<Col> {
     let t = fold(title.trim());
     let starts = |p: &[&str]| p.iter().any(|p| t.starts_with(p));
-    Some(if starts(&["type", "kind", "genre", "categ"]) {
+    Some(if starts(&["type", "kind", "genre", "categ", "typ"]) {
         Col::Kind
-    } else if starts(&["nom", "name", "design", "modele"]) {
+    } else if starts(&["nom", "name", "design", "modele", "bezeich"]) {
         Col::Name
-    } else if starts(&["fab", "manuf", "marque", "brand", "maker"]) {
+    } else if starts(&["fab", "manuf", "marque", "brand", "maker", "herst", "marke"]) {
         Col::Maker
-    } else if starts(&["ref", "art", "num", "item"]) {
+    } else if starts(&["ref", "art", "num", "item", "bestell"]) {
         Col::Article
-    } else if starts(&["long", "len", "lup", "lhp", "taille"]) {
+    } else if starts(&["long", "len", "lup", "lhp", "taille", "lang"]) {
         Col::Length
-    } else if starts(&["coul", "col"]) {
+    } else if starts(&["coul", "col", "farb"]) {
         Col::Color
-    } else if starts(&["note", "comment", "remarque"]) {
+    } else if starts(&["note", "comment", "remarque", "notiz", "bemerk"]) {
         Col::Notes
-    } else if starts(&["prix", "price", "cout", "cost"]) {
+    } else if starts(&["prix", "price", "cout", "cost", "preis"]) {
         Col::Price
-    } else if starts(&["date", "achat", "bought"]) {
+    } else if starts(&["date", "achat", "bought", "datum", "kauf"]) {
         Col::Date
     } else {
         return None;
@@ -316,9 +321,10 @@ fn number(s: &str) -> Option<f64> {
 
 fn kind(s: &str) -> VehicleKind {
     let t = fold(s.trim());
-    if t.starts_with("loc") || t.starts_with("auto") || t.starts_with("motri") {
+    let starts = |p: &[&str]| p.iter().any(|p| t.starts_with(p));
+    if starts(&["loc", "auto", "motri", "lok", "trieb"]) {
         VehicleKind::Loco
-    } else if t.starts_with("voit") || t.starts_with("coach") || t.starts_with("pass") || t.starts_with("car") {
+    } else if starts(&["voit", "coach", "pass", "car", "person", "reise"]) {
         VehicleKind::Coach
     } else {
         VehicleKind::Wagon
@@ -349,7 +355,7 @@ pub fn parse_csv(text: &str) -> Result<Vec<StockItem>, String> {
     let has_header = titled.iter().filter(|c| c.is_some()).count() >= 2;
     let cols: Vec<Option<Col>> = if has_header { titled } else { ORDER.iter().map(|&c| Some(c)).collect() };
     if !cols.contains(&Some(Col::Name)) {
-        return Err(lang::tr!("colonne « Nom » introuvable", "no “Name” column").into());
+        return Err(lang::tr!("colonne « Nom » introuvable", "no “Name” column", "keine Spalte „Name“").into());
     }
     let data: Vec<Vec<String>> = if has_header { rows.collect() } else { std::iter::once(head).chain(rows).collect() };
     let mut out = Vec::new();
@@ -368,6 +374,7 @@ pub fn parse_csv(text: &str) -> Result<Vec<StockItem>, String> {
                 lang::trf!(
                     "ligne {} : longueur « {l} » illisible",
                     "line {}: length “{l}” cannot be read",
+                    "Zeile {0}: Länge „{l}“ ist nicht lesbar",
                     line + 1 + has_header as usize
                 )
             })?;
@@ -480,5 +487,25 @@ mod tests {
             assert_eq!(color(s), None, "{s}");
         }
         assert_eq!(color(" #0A64ff "), Some([10, 100, 255]));
+    }
+
+    #[test]
+    fn a_german_list_is_read_back() {
+        lang::set(lang::Lang::De);
+        let mut inv = Inventory::default();
+        for (k, name) in VehicleKind::ALL.into_iter().zip(["BR 218", "Bnrz", "Kesselwagen"]) {
+            let mut i = StockItem::new(k);
+            (i.name, i.maker, i.article, i.notes) = (name.into(), "Trix".into(), "22841".into(), "gewartet".into());
+            i.price = Some(229.5);
+            inv.add(i);
+        }
+        let mut back = Inventory::default();
+        assert_eq!(back.import_csv(&inv.to_csv()), Ok(3));
+        let what = |v: &Inventory| -> Vec<_> {
+            let one = |i: &StockItem| (i.kind, i.name.clone(), i.maker.clone(), i.article.clone(), i.price, i.length);
+            v.items.iter().map(one).collect()
+        };
+        assert_eq!(what(&back), what(&inv));
+        assert_eq!(back.items[0].notes, "gewartet");
     }
 }

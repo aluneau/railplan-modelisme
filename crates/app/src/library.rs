@@ -119,7 +119,11 @@ impl Library {
     }
 
     pub fn get(&mut self, idx: usize) -> Result<Arc<Loaded>, String> {
-        let e = self.entries.get_mut(idx).ok_or(lang::tr!("catalogue inconnu", "unknown catalogue"))?;
+        let e = self.entries.get_mut(idx).ok_or(lang::tr!(
+            "catalogue inconnu",
+            "unknown catalogue",
+            "unbekannter Katalog"
+        ))?;
         e.loaded
             .get_or_insert_with(|| {
                 Catalog::load(&e.path)
@@ -192,7 +196,7 @@ fn unit_field<'a>(
     (k, unit): (f64, &'static str),
     decimals: usize,
 ) -> egui::DragValue<'a> {
-    let inches = unit == lang::tr!("po", "in");
+    let inches = unit == lang::tr!("po", "in", "Zoll");
     egui::DragValue::from_get_set(move |v| {
         if let Some(v) = v {
             *mm = v * k;

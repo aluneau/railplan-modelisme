@@ -30,13 +30,13 @@ impl Preset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Preset::Building => lang::tr!("Bâtiment", "Building"),
-            Preset::Platform => lang::tr!("Quai", "Platform"),
-            Preset::Road => lang::tr!("Route", "Road"),
-            Preset::Water => lang::tr!("Eau", "Water"),
-            Preset::Grass => lang::tr!("Herbe", "Grass"),
-            Preset::Rock => lang::tr!("Rocher", "Rock"),
-            Preset::Custom => lang::tr!("Zone", "Area"),
+            Preset::Building => lang::tr!("Bâtiment", "Building", "Gebäude"),
+            Preset::Platform => lang::tr!("Quai", "Platform", "Bahnsteig"),
+            Preset::Road => lang::tr!("Route", "Road", "Straße"),
+            Preset::Water => lang::tr!("Eau", "Water", "Wasser"),
+            Preset::Grass => lang::tr!("Herbe", "Grass", "Gras"),
+            Preset::Rock => lang::tr!("Rocher", "Rock", "Fels"),
+            Preset::Custom => lang::tr!("Zone", "Area", "Fläche"),
         }
     }
 
@@ -144,10 +144,10 @@ impl Dash {
 
     pub fn label(self) -> &'static str {
         match self {
-            Dash::Solid => lang::tr!("Continu", "Solid"),
-            Dash::Dashed => lang::tr!("Tirets", "Dashes"),
-            Dash::Dotted => lang::tr!("Pointillés", "Dots"),
-            Dash::DashDot => lang::tr!("Trait-point", "Dash-dot"),
+            Dash::Solid => lang::tr!("Continu", "Solid", "Durchgezogen"),
+            Dash::Dashed => lang::tr!("Tirets", "Dashes", "Gestrichelt"),
+            Dash::Dotted => lang::tr!("Pointillés", "Dots", "Gepunktet"),
+            Dash::DashDot => lang::tr!("Trait-point", "Dash-dot", "Strichpunkt"),
         }
     }
 
@@ -228,9 +228,9 @@ impl Typeface {
 
     pub fn label(self) -> &'static str {
         match self {
-            Typeface::Sans => lang::tr!("Bâton", "Sans serif"),
-            Typeface::Serif => lang::tr!("Empattements", "Serif"),
-            Typeface::Mono => lang::tr!("Machine à écrire", "Typewriter"),
+            Typeface::Sans => lang::tr!("Bâton", "Sans serif", "Serifenlos"),
+            Typeface::Serif => lang::tr!("Empattements", "Serif", "Mit Serifen"),
+            Typeface::Mono => lang::tr!("Machine à écrire", "Typewriter", "Schreibmaschine"),
         }
     }
 }
@@ -609,7 +609,7 @@ impl Layer {
 }
 
 pub fn default_layers() -> Vec<Layer> {
-    vec![Layer::new(lang::tr!("Principal", "Main"))]
+    vec![Layer::new(lang::tr!("Principal", "Main", "Hauptebene"))]
 }
 
 /// A scanned plan or photo under the layout, scaled to real size.
@@ -792,8 +792,10 @@ impl Shape {
     /// Area name shown on the plan and in lists.
     pub fn label(&self) -> String {
         match self {
-            Shape::Text { text, .. } => lang::trf!("Texte « {text} »", "Text “{text}”"),
-            Shape::Dimension { a, b } => lang::trf!("Cote {}", "Dimension {}", crate::units::len(a.distance(*b))),
+            Shape::Text { text, .. } => lang::trf!("Texte « {text} »", "Text “{text}”", "Text „{text}“"),
+            Shape::Dimension { a, b } => {
+                lang::trf!("Cote {}", "Dimension {}", "Maß {0}", crate::units::len(a.distance(*b)))
+            }
             Shape::Rect { preset, label, .. }
             | Shape::Polygon { preset, label, .. }
             | Shape::Circle { preset, label, .. } => {
@@ -803,7 +805,7 @@ impl Shape {
                     label.clone()
                 }
             }
-            Shape::Line { .. } => lang::tr!("Ligne", "Line").into(),
+            Shape::Line { .. } => lang::tr!("Ligne", "Line", "Linie").into(),
         }
     }
 

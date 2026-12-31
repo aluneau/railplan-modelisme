@@ -74,6 +74,7 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         esc(&lang::trf!(
             "Table {} — échelle 1:1 (imprimer à 100 %)",
             "Table {} — full size, 1:1 (print at 100%)",
+            "Platte {0} — Originalgröße 1:1 (mit 100 % drucken)",
             layout.table.describe()
         ))
     );
@@ -235,6 +236,7 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         esc(&lang::trf!(
             "{} — {} pièces, {:.2} m de voie",
             "{} — {} pieces, {:.2} m of track",
+            "{0} — {1} [[Teil|Teile]], {2:.2} m Gleis",
             layout.name,
             analysis.item_count(),
             analysis.track_length / 1000.0
@@ -246,6 +248,7 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
             lang::trf!(
                 "{:.2} m  {} ({} tronçons)",
                 "{:.2} m  {} ({} stretches)",
+                "{0:.2} m  {1} ({2} [[Stück|Stücke]])",
                 b.length / 1000.0,
                 b.description,
                 b.count
@@ -260,7 +263,7 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
         let _ = writeln!(
             s,
             r##"<text x="{margin}" y="{y:.1}" font-size="9" font-weight="bold" fill="#1f2328">{}</text>"##,
-            lang::tr!("Bois à couper", "Wood to cut")
+            lang::tr!("Bois à couper", "Wood to cut", "Holzzuschnitt")
         );
         y += 14.0;
         for c in &cuts {

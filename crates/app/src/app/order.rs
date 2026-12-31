@@ -25,18 +25,41 @@ fn encode(q: &str) -> String {
 pub fn search_links(q: &str) -> [(&'static str, String); 3] {
     let e = encode(q);
     [
-        (lang::tr!("Comparer les prix", "Compare prices"), format!("https://www.google.com/search?tbm=shop&q={e}")),
-        ("eBay", lang::trf!("https://www.ebay.fr/sch/i.html?_nkw={e}", "https://www.ebay.com/sch/i.html?_nkw={e}")),
-        ("Amazon", lang::trf!("https://www.amazon.fr/s?k={e}", "https://www.amazon.com/s?k={e}")),
+        (
+            lang::tr!("Comparer les prix", "Compare prices", "Preise vergleichen"),
+            format!("https://www.google.com/search?tbm=shop&q={e}"),
+        ),
+        (
+            "eBay",
+            lang::trf!(
+                "https://www.ebay.fr/sch/i.html?_nkw={e}",
+                "https://www.ebay.com/sch/i.html?_nkw={e}",
+                "https://www.ebay.de/sch/i.html?_nkw={e}"
+            ),
+        ),
+        (
+            "Amazon",
+            lang::trf!(
+                "https://www.amazon.fr/s?k={e}",
+                "https://www.amazon.com/s?k={e}",
+                "https://www.amazon.de/s?k={e}"
+            ),
+        ),
     ]
 }
 
 /// What a line takes, in words.
 fn quantity(b: &BomLine) -> String {
     if b.is_flex() {
-        lang::trf!("{} × 90 cm ({} m)", "{} × 90 cm ({} m)", needed(b), crate::library::fr(b.length / 1000.0, 2))
+        lang::trf!(
+            "{} × 90 cm ({} m)",
+            "{} × 90 cm ({} m)",
+            "{0} × 90 cm ({1} m)",
+            needed(b),
+            crate::library::fr(b.length / 1000.0, 2)
+        )
     } else if b.is_handlaid() {
-        lang::trf!("{} à construire", "{} to build", b.count)
+        lang::trf!("{} à construire", "{} to build", "{0} selbst zu bauen", b.count)
     } else {
         b.count.to_string()
     }
@@ -46,12 +69,14 @@ fn quantity(b: &BomLine) -> String {
 pub fn assistant_prompt(bom: &[BomLine], owned: &Shelf, layout_name: &str) -> String {
     let mut s = lang::trf!(
         "Je construis un réseau de train miniature (« {layout_name} »). Voici la liste des pièces à acheter :\n\n",
-        "I am building a model railway (“{layout_name}”). Here are the parts to buy:\n\n"
+        "I am building a model railway (“{layout_name}”). Here are the parts to buy:\n\n",
+        "Ich baue eine Modelleisenbahn („{layout_name}“). Hier ist die Liste der Teile, die ich \
+         kaufen möchte:\n\n"
     );
     for b in bom.iter().filter(|b| owned.missing(b) > 0) {
         let q = owned.missing(b);
         if b.is_flex() {
-            s += &lang::trf!("- {q} × 90 cm de {}\n", "- {q} × 90 cm of {}\n", b.search());
+            s += &lang::trf!("- {q} × 90 cm de {}\n", "- {q} × 90 cm of {}\n", "- {q} × 90 cm {0}\n", b.search());
         } else {
             s += &format!("- {q} × {} {} ({})\n", model::system_name(&b.system), b.article, describe(&b.description));
         }
@@ -69,7 +94,14 @@ number);\n\n2. compare the total price, shipping included, preferring a single s
 whole basket;\n\n3. show me the 2 or 3 best options in a table (shop, total, delivery time, \
 missing articles);\n\n4. if I ask you to, fill the basket of the shop I \
 choose.\n\n\nImportant: never confirm the order and never type any payment details. Stop at \
-the basket and let me check it and pay myself.\n"
+the basket and let me check it and pay myself.\n",
+        "\nKannst du:\n1. diese Artikel bei mehreren Händlern in Deutschland und Europa suchen (neu, \
+         genaue Artikelnummer);\n2. den Gesamtpreis einschließlich Versand vergleichen, möglichst \
+         mit einem einzigen Händler für den ganzen Warenkorb;\n3. mir die 2 oder 3 besten Angebote \
+         in einer Tabelle zeigen (Händler, Summe, Lieferzeit, fehlende Artikel);\n4. auf meinen \
+         Wunsch den Warenkorb des gewählten Händlers füllen.\n\nWichtig: Bestätige niemals die \
+         Bestellung und gib keine Zahlungsdaten ein. Halte beim Warenkorb an und lass mich selbst \
+         prüfen und bezahlen.\n"
     );
     s
 }
@@ -83,7 +115,7 @@ impl RailApp {
         let a = self.analysis().clone();
         let name = self.layout.name.clone();
         let mut open = true;
-        egui::Window::new(lang::tr!("Commander les pièces", "Order the parts"))
+        egui::Window::new(lang::tr!("Commander les pièces", "Order the parts", "Teile bestellen"))
             .open(&mut open)
             .collapsible(false)
             .default_width(620.0)
@@ -93,7 +125,8 @@ impl RailApp {
                     ui.label(
                         RichText::new(lang::tr!(
                             "La liste est vide : posez d'abord de la voie.",
-                            "The list is empty: lay some track first."
+                            "The list is empty: lay some track first.",
+                            "Die Liste ist leer: Verlegen Sie zuerst Gleise."
                         ))
                         .color(pal.text_weak),
                     );
@@ -106,30 +139,32 @@ impl RailApp {
                     if items == 0 && buildable {
                         ui.label(bold(lang::tr!(
                             "Vous avez déjà tout ce qu'il faut.",
-                            "You already have everything you need."
+                            "You already have everything you need.",
+                            "Sie haben schon alles, was Sie brauchen."
                         )));
                     } else {
                         ui.label(lang::trf!(
                             "{items} pièce{} à acheter · {kinds} référence{}",
                             "{items} piece{} to buy · {kinds} article{}",
+                            "{items} [[Teil|Teile]] zu kaufen · {kinds} Artikel{0:.0}{1:.0}",
                             plural(items),
                             plural(kinds)
                         ));
                     }
-                    if ui.button(lang::tr!("Mes voies…", "My track…")).clicked() {
+                    if ui.button(lang::tr!("Mes voies…", "My track…", "Meine Gleise…")).clicked() {
                         self.shelf.open = true;
                     }
                 });
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                     egui::Grid::new("order").num_columns(7).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
-                        ui.label(bold(lang::tr!("Il faut", "Needed")));
-                        ui.label(bold(lang::tr!("J'ai", "I have")));
-                        ui.label(bold(lang::tr!("Acheter", "Buy")));
-                        ui.label(bold(lang::tr!("Référence", "Article")));
-                        ui.label(bold(lang::tr!("Désignation", "Description")));
-                        ui.label(bold(lang::tr!("Prix", "Price")));
-                        ui.label(bold(lang::tr!("Rechercher", "Search")));
+                        ui.label(bold(lang::tr!("Il faut", "Needed", "Benötigt")));
+                        ui.label(bold(lang::tr!("J'ai", "I have", "Vorhanden")));
+                        ui.label(bold(lang::tr!("Acheter", "Buy", "Kaufen")));
+                        ui.label(bold(lang::tr!("Référence", "Article", "Artikelnummer")));
+                        ui.label(bold(lang::tr!("Désignation", "Description", "Bezeichnung")));
+                        ui.label(bold(lang::tr!("Prix", "Price", "Preis")));
+                        ui.label(bold(lang::tr!("Rechercher", "Search", "Suchen")));
                         ui.end_row();
                         for b in &a.bom {
                             ui.label(quantity(b));
@@ -143,7 +178,8 @@ impl RailApp {
                                     .add(field)
                                     .on_hover_text(lang::tr!(
                                         "Ce que vous possédez déjà, retenu pour tous vos réseaux",
-                                        "What you already own, remembered for all your layouts"
+                                        "What you already own, remembered for all your layouts",
+                                        "Was Sie schon besitzen, für alle Ihre Anlagen gemerkt"
                                     ))
                                     .changed()
                                 {
@@ -159,7 +195,9 @@ impl RailApp {
                             if b.is_handlaid() {
                                 ui.label("");
                                 ui.label(
-                                    RichText::new(lang::tr!("fait main", "hand-laid")).small().color(pal.text_weak),
+                                    RichText::new(lang::tr!("fait main", "hand-laid", "Selbstbau"))
+                                        .small()
+                                        .color(pal.text_weak),
                                 );
                                 ui.end_row();
                                 continue;
@@ -181,10 +219,11 @@ impl RailApp {
                 ui.add_space(6.0);
                 ui.add_enabled_ui(items > 0, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.button(lang::tr!("Copier la liste", "Copy the list")).clicked() {
+                        if ui.button(lang::tr!("Copier la liste", "Copy the list", "Liste kopieren")).clicked() {
                             let mut t = String::from(lang::tr!(
                                 "Quantité\tRéférence\tDésignation\n",
-                                "Quantity\tArticle\tDescription\n"
+                                "Quantity\tArticle\tDescription\n",
+                                "Anzahl\tArtikelnummer\tBezeichnung\n"
                             ));
                             for b in a.bom.iter().filter(|b| self.settings.owned.missing(b) > 0) {
                                 let q = self.settings.owned.missing(b);
@@ -194,7 +233,8 @@ impl RailApp {
                             self.notify(
                                 lang::tr!(
                                     "Liste copiée : collez-la où vous voulez",
-                                    "List copied: paste it wherever you like"
+                                    "List copied: paste it wherever you like",
+                                    "Liste kopiert: Fügen Sie sie ein, wo Sie möchten"
                                 ),
                                 ToastKind::Success,
                             );
@@ -202,11 +242,13 @@ impl RailApp {
                         if ui
                             .button(lang::tr!(
                                 "Copier une demande pour un assistant IA",
-                                "Copy a request for an AI assistant"
+                                "Copy a request for an AI assistant",
+                                "Anfrage für einen KI-Assistenten kopieren"
                             ))
                             .on_hover_text(lang::tr!(
                                 "À coller dans Claude ou un autre assistant qui peut naviguer sur le web",
-                                "To paste into Claude or another assistant that can browse the web"
+                                "To paste into Claude or another assistant that can browse the web",
+                                "Zum Einfügen in Claude oder einen anderen Assistenten mit Webzugriff"
                             ))
                             .clicked()
                         {
@@ -214,16 +256,18 @@ impl RailApp {
                             self.notify(
                                 lang::tr!(
                                     "Demande copiée : collez-la dans votre assistant",
-                                    "Request copied: paste it into your assistant"
+                                    "Request copied: paste it into your assistant",
+                                    "Anfrage kopiert: Fügen Sie sie in Ihren Assistenten ein"
                                 ),
                                 ToastKind::Success,
                             );
                         }
                         if ui
-                            .button(lang::tr!("Tout est acheté", "All bought"))
+                            .button(lang::tr!("Tout est acheté", "All bought", "Alles gekauft"))
                             .on_hover_text(lang::tr!(
                                 "Ajoute à vos voies ce qui manquait",
-                                "Adds what was missing to your track"
+                                "Adds what was missing to your track",
+                                "Nimmt das Fehlende in Ihre Gleise auf"
                             ))
                             .clicked()
                         {
@@ -232,6 +276,7 @@ impl RailApp {
                                 lang::trf!(
                                     "{n} pièce{0} ajoutée{0} à vos voies",
                                     "{n} piece{0} added to your track",
+                                    "{n} [[Teil|Teile]] in Ihre Gleise aufgenommen{0:.0}",
                                     plural(n)
                                 ),
                                 ToastKind::Success,
@@ -247,7 +292,10 @@ impl RailApp {
                          directement (outil « shopping_list »), mais sans tenir compte de vos voies.",
                         "The assistant can compare prices and fill the basket; it stops before payment, you place the \
 order. With railplan's MCP server, it reads the list directly (tool “shopping_list”), but \
-knows nothing of the track you own."
+knows nothing of the track you own.",
+                        "Der Assistent kann Preise vergleichen und den Warenkorb füllen; er hält vor der Bezahlung \
+                         an, die Bestellung geben Sie selbst auf. Mit dem MCP-Server von railplan liest er die Liste \
+                         direkt (Werkzeug „shopping_list“), weiß aber nichts von Ihren vorhandenen Gleisen."
                     ))
                     .small()
                     .color(pal.text_weak),

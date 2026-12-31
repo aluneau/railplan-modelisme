@@ -38,97 +38,121 @@ impl DecorTool {
         [
             (
                 DecorTool::Select,
-                lang::tr!("Sélection", "Selection"),
-                lang::tr!("Choisir, déplacer, supprimer (Échap)", "Choose, move, delete (Esc)"),
+                lang::tr!("Sélection", "Selection", "Auswahl"),
+                lang::tr!(
+                    "Choisir, déplacer, supprimer (Échap)",
+                    "Choose, move, delete (Esc)",
+                    "Auswählen, verschieben, löschen (Esc)"
+                ),
                 Key::Escape,
             ),
             (
                 DecorTool::Text,
-                lang::tr!("Texte", "Text"),
-                lang::tr!("Cliquez pour poser un texte (T)", "Click to place a text (T)"),
+                lang::tr!("Texte", "Text", "Text"),
+                lang::tr!(
+                    "Cliquez pour poser un texte (T)",
+                    "Click to place a text (T)",
+                    "Klicken, um einen Text zu setzen (T)"
+                ),
                 Key::T,
             ),
             (
                 DecorTool::Dimension,
-                lang::tr!("Cote", "Dimension"),
+                lang::tr!("Cote", "Dimension", "Maß"),
                 lang::tr!(
                     "Cliquez deux points pour afficher leur distance (K)",
-                    "Click two points to show their distance (K)"
+                    "Click two points to show their distance (K)",
+                    "Zwei Punkte anklicken, um ihren Abstand zu zeigen (K)"
                 ),
                 Key::K,
             ),
             (
                 DecorTool::Rect,
-                lang::tr!("Rectangle", "Rectangle"),
-                lang::tr!("Glissez d'un coin à l'autre ; ⇧ : carré (B)", "Drag from corner to corner; ⇧: square (B)"),
+                lang::tr!("Rectangle", "Rectangle", "Rechteck"),
+                lang::tr!(
+                    "Glissez d'un coin à l'autre ; ⇧ : carré (B)",
+                    "Drag from corner to corner; ⇧: square (B)",
+                    "Von Ecke zu Ecke ziehen; ⇧: Quadrat (B)"
+                ),
                 Key::B,
             ),
             (
                 DecorTool::Polygon,
-                lang::tr!("Polygone", "Polygon"),
+                lang::tr!("Polygone", "Polygon", "Vieleck"),
                 lang::tr!(
                     "Cliquez chaque sommet ; double-clic ou Entrée pour fermer (P)",
-                    "Click each corner; double-click or Enter to close (P)"
+                    "Click each corner; double-click or Enter to close (P)",
+                    "Jede Ecke anklicken; Doppelklick oder Eingabe zum Schließen (P)"
                 ),
                 Key::P,
             ),
             (
                 DecorTool::Circle,
-                lang::tr!("Cercle", "Circle"),
-                lang::tr!("Glissez du centre vers le bord (O)", "Drag from the centre to the edge (O)"),
+                lang::tr!("Cercle", "Circle", "Kreis"),
+                lang::tr!(
+                    "Glissez du centre vers le bord (O)",
+                    "Drag from the centre to the edge (O)",
+                    "Von der Mitte zum Rand ziehen (O)"
+                ),
                 Key::O,
             ),
             (
                 DecorTool::Line,
-                lang::tr!("Trait", "Line"),
+                lang::tr!("Trait", "Line", "Linie"),
                 lang::tr!(
                     "Cliquez chaque point ; double-clic ou Entrée pour finir (L)",
-                    "Click each point; double-click or Enter to finish (L)"
+                    "Click each point; double-click or Enter to finish (L)",
+                    "Jeden Punkt anklicken; Doppelklick oder Eingabe zum Beenden (L)"
                 ),
                 Key::L,
             ),
             (
                 DecorTool::Curve,
-                lang::tr!("Courbe", "Curve"),
+                lang::tr!("Courbe", "Curve", "Kurve"),
                 lang::tr!(
                     "Une courbe douce par les points cliqués ; double-clic pour finir (C)",
-                    "A smooth curve through the points you click; double-click to finish (C)"
+                    "A smooth curve through the points you click; double-click to finish (C)",
+                    "Eine weiche Kurve durch die angeklickten Punkte; Doppelklick zum Beenden (C)"
                 ),
                 Key::C,
             ),
             (
                 DecorTool::Arc,
-                "Arc",
+                lang::tr!("Arc", "Arc", "Bogen"),
                 lang::tr!(
                     "Un arc de cercle : ses deux bouts, puis son milieu (A)",
-                    "An arc of a circle: its two ends, then its middle (A)"
+                    "An arc of a circle: its two ends, then its middle (A)",
+                    "Ein Kreisbogen: beide Enden, dann die Mitte (A)"
                 ),
                 Key::A,
             ),
             (
                 DecorTool::Cut,
-                lang::tr!("✂ Couper", "✂ Cut"),
+                lang::tr!("✂ Couper", "✂ Cut", "✂ Trennen"),
                 lang::tr!(
                     "Couper un trait en deux, ou ouvrir une zone, à l'endroit cliqué (X)",
-                    "Cut a line in two, or open an area, where you click (X)"
+                    "Cut a line in two, or open an area, where you click (X)",
+                    "Eine Linie in zwei Stücke trennen oder eine Fläche öffnen, wo Sie klicken (X)"
                 ),
                 Key::X,
             ),
             (
                 DecorTool::Trim,
-                lang::tr!("Rogner", "Trim"),
+                lang::tr!("Rogner", "Trim", "Stutzen"),
                 lang::tr!(
                     "Enlever le bout de trait cliqué, jusqu'aux traits qui le croisent (R)",
-                    "Remove the piece of line you click, up to the lines that cross it (R)"
+                    "Remove the piece of line you click, up to the lines that cross it (R)",
+                    "Das angeklickte Linienstück bis zu den kreuzenden Linien entfernen (R)"
                 ),
                 Key::R,
             ),
             (
                 DecorTool::Join,
-                lang::tr!("Joindre", "Join"),
+                lang::tr!("Joindre", "Join", "Verbinden"),
                 lang::tr!(
                     "Faire un seul trait de deux : cliquez l'un, puis l'autre (J)",
-                    "Make one line of two: click one, then the other (J)"
+                    "Make one line of two: click one, then the other (J)",
+                    "Aus zwei Linien eine machen: erst die eine anklicken, dann die andere (J)"
                 ),
                 Key::J,
             ),
@@ -157,54 +181,75 @@ impl DecorTool {
             DecorTool::Select => {
                 lang::tr!(
                     "Cliquez un élément pour le choisir · glissez pour le déplacer · tirez ses points pour le modifier · ⌫ : supprimer",
-                    "Click an item to choose it · drag to move it · pull its points to change it · ⌫: delete"
+                    "Click an item to choose it · drag to move it · pull its points to change it · ⌫: delete",
+                    "Element anklicken: auswählen · ziehen: verschieben · an den Punkten ziehen: ändern · ⌫: \
+                     löschen"
                 )
             }
             DecorTool::Text => lang::tr!(
                 "Cliquez où poser le texte, puis tapez-le à droite",
-                "Click where the text goes, then type it on the right"
+                "Click where the text goes, then type it on the right",
+                "Klicken, wo der Text stehen soll, dann rechts eintippen"
             ),
             DecorTool::Dimension => lang::tr!(
                 "Cliquez le premier point, puis le second (les extrémités de voie aimantent)",
-                "Click the first point, then the second (track ends attract)"
+                "Click the first point, then the second (track ends attract)",
+                "Ersten Punkt anklicken, dann den zweiten (Gleisenden ziehen an)"
             ),
             DecorTool::Rect => {
-                lang::tr!("Glissez d'un coin à l'autre · ⇧ : carré", "Drag from corner to corner · ⇧: square")
+                lang::tr!(
+                    "Glissez d'un coin à l'autre · ⇧ : carré",
+                    "Drag from corner to corner · ⇧: square",
+                    "Von Ecke zu Ecke ziehen · ⇧: Quadrat"
+                )
             }
             DecorTool::Polygon => lang::tr!(
                 "Cliquez chaque sommet · double-clic, Entrée ou clic sur le premier point : fermer",
-                "Click each corner · double-click, Enter or a click on the first point: close"
+                "Click each corner · double-click, Enter or a click on the first point: close",
+                "Jede Ecke anklicken · Doppelklick, Eingabe oder Klick auf den ersten Punkt: schließen"
             ),
-            DecorTool::Circle => lang::tr!("Glissez du centre vers le bord", "Drag from the centre to the edge"),
+            DecorTool::Circle => lang::tr!(
+                "Glissez du centre vers le bord",
+                "Drag from the centre to the edge",
+                "Von der Mitte zum Rand ziehen"
+            ),
             DecorTool::Line => lang::tr!(
                 "Cliquez chaque point · double-clic ou Entrée : terminer",
-                "Click each point · double-click or Enter: finish"
+                "Click each point · double-click or Enter: finish",
+                "Jeden Punkt anklicken · Doppelklick oder Eingabe: fertig"
             ),
             DecorTool::Curve => lang::tr!(
                 "Cliquez les points de la courbe · double-clic ou Entrée : terminer",
-                "Click the points of the curve · double-click or Enter: finish"
+                "Click the points of the curve · double-click or Enter: finish",
+                "Punkte der Kurve anklicken · Doppelklick oder Eingabe: fertig"
             ),
             DecorTool::Arc => lang::tr!(
                 "Cliquez les deux bouts de l'arc, puis un point par où il passe",
-                "Click both ends of the arc, then a point it goes through"
+                "Click both ends of the arc, then a point it goes through",
+                "Beide Enden des Bogens anklicken, dann einen Punkt, durch den er geht"
             ),
             DecorTool::Cut => lang::tr!(
                 "Cliquez un trait là où le couper · Échap : terminer",
-                "Click a line where it should be cut · Esc: finish"
+                "Click a line where it should be cut · Esc: finish",
+                "Linie dort anklicken, wo sie getrennt werden soll · Esc: fertig"
             ),
             DecorTool::Trim => lang::tr!(
                 "Cliquez le bout de trait à enlever : il part jusqu'aux croisements · Échap : terminer",
-                "Click the piece of line to remove: it goes up to the crossings · Esc: finish"
+                "Click the piece of line to remove: it goes up to the crossings · Esc: finish",
+                "Linienstück anklicken, das wegsoll: Es endet an den Kreuzungen · Esc: fertig"
             ),
             DecorTool::Join => {
                 lang::tr!(
                     "Cliquez deux traits à joindre par leurs bouts les plus proches · deux fois le même : le fermer",
-                    "Click two lines to join by their nearest ends · the same one twice: close it"
+                    "Click two lines to join by their nearest ends · the same one twice: close it",
+                    "Zwei Linien anklicken, um sie an den nächsten Enden zu verbinden · zweimal dieselbe: \
+                     schließen"
                 )
             }
             DecorTool::Calibrate => lang::tr!(
                 "Cliquez deux points de l'image dont vous connaissez la distance réelle",
-                "Click two points of the picture whose real distance you know"
+                "Click two points of the picture whose real distance you know",
+                "Klicken Sie zwei Punkte des Bildes an, deren wirklichen Abstand Sie kennen"
             ),
         }
     }
@@ -504,7 +549,12 @@ impl RailApp {
             self.backdrop.tex = load_texture(ctx, &bg.path).map(|(t, size)| (bg.path.clone(), t, size));
             if self.backdrop.tex.is_none() {
                 self.notify(
-                    lang::trf!("Image de fond introuvable : {}", "Background picture not found: {}", bg.path),
+                    lang::trf!(
+                        "Image de fond introuvable : {}",
+                        "Background picture not found: {}",
+                        "Hintergrundbild nicht gefunden: {0}",
+                        bg.path
+                    ),
                     ToastKind::Error,
                 );
                 // the record stays: the file may only be on an unplugged disk
@@ -525,21 +575,22 @@ impl RailApp {
     pub(super) fn decor_panel(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         ui.add_space(4.0);
-        ui.label(bold(lang::tr!("Décor", "Scenery")).size(18.0));
+        ui.label(bold(lang::tr!("Décor", "Scenery", "Landschaft")).size(18.0));
         ui.label(
             RichText::new(lang::tr!(
                 "Textes, cotes, bâtiments et zones. La voie est verrouillée dans ce mode.",
-                "Texts, dimensions, buildings and areas. Track is locked in this mode."
+                "Texts, dimensions, buildings and areas. Track is locked in this mode.",
+                "Texte, Maße, Gebäude und Flächen. Gleise sind in diesem Modus gesperrt."
             ))
             .small()
             .color(pal.text_weak),
         );
 
-        Self::section(ui, &pal, lang::tr!("Outils", "Tools"));
+        Self::section(ui, &pal, lang::tr!("Outils", "Tools", "Werkzeuge"));
         egui::Grid::new("decor_tools").num_columns(2).spacing([6.0, 6.0]).show(ui, |ui| {
             for (k, (tool, label, tip, key)) in DecorTool::all().iter().enumerate() {
                 let key_name =
-                    if *key == Key::Escape { lang::tr!("Échap", "Esc").to_owned() } else { format!("{key:?}") };
+                    if *key == Key::Escape { lang::tr!("Échap", "Esc", "Esc").to_owned() } else { format!("{key:?}") };
                 let b = egui::Button::selectable(self.decor.tool == *tool, format!("{label}  ·  {key_name}"))
                     .min_size(UVec2::new(140.0, 28.0));
                 if ui.add(b).on_hover_text(super::keys(tip)).clicked() {
@@ -553,7 +604,7 @@ impl RailApp {
         if self.decor.tool == DecorTool::Arc {
             ui.horizontal_wrapped(|ui| {
                 let was = self.decor.arc_by;
-                let three = lang::tr!("Trois points", "Three points");
+                let three = lang::tr!("Trois points", "Three points", "Drei Punkte");
                 ui.selectable_value(&mut self.decor.arc_by, None, three)
                     .on_hover_text(super::keys(DecorTool::Arc.hint()));
                 for (by, name, tip) in CurveBy::all() {
@@ -565,7 +616,7 @@ impl RailApp {
             });
         }
 
-        Self::section(ui, &pal, lang::tr!("Style des zones", "Style of areas"));
+        Self::section(ui, &pal, lang::tr!("Style des zones", "Style of areas", "Stil der Flächen"));
         ui.horizontal_wrapped(|ui| {
             for p in Preset::ALL {
                 let on = self.decor.preset == p;
@@ -616,15 +667,15 @@ impl RailApp {
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("dash").selected_text(style.dash.label()).width(110.0).show_named(
                 ui,
-                lang::tr!("Style de trait", "Line style"),
+                lang::tr!("Style de trait", "Line style", "Linienstil"),
                 |ui| {
                     for d in Dash::ALL {
                         ui.selectable_value(&mut style.dash, d, d.label());
                     }
                 },
             );
-            ui.checkbox(&mut style.outline, lang::tr!("Contour seul", "Outline only"))
-                .on_hover_text(lang::tr!("Zones sans remplissage", "Areas without a fill"));
+            ui.checkbox(&mut style.outline, lang::tr!("Contour seul", "Outline only", "Nur Umriss"))
+                .on_hover_text(lang::tr!("Zones sans remplissage", "Areas without a fill", "Flächen ohne Füllung"));
         });
         let was = self.decor.style;
         if style != was {
@@ -649,23 +700,23 @@ impl RailApp {
     fn style_rows(ui: &mut Ui, shape: &Shape, style: &mut Style, own: &mut Option<String>) -> bool {
         let before = (*style, own.clone());
         if let Shape::Text { .. } = shape {
-            ui.label(lang::tr!("Police", "Font"));
+            ui.label(lang::tr!("Police", "Font", "Schrift"));
             ui.horizontal(|ui| {
                 let shown = own.clone().unwrap_or_else(|| style.font.label().to_owned());
                 egui::ComboBox::from_id_salt("font")
                     .selected_text(shown)
                     .width(130.0)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show_named(ui, lang::tr!("Police", "Font"), |ui| Self::font_list(ui, style, own));
-                ui.checkbox(&mut style.bold, lang::tr!("Gras", "Bold"));
+                    .show_named(ui, lang::tr!("Police", "Font", "Schrift"), |ui| Self::font_list(ui, style, own));
+                ui.checkbox(&mut style.bold, lang::tr!("Gras", "Bold", "Fett"));
             });
             ui.end_row();
         }
         if !matches!(shape, Shape::Text { .. } | Shape::Dimension { .. }) {
-            ui.label(lang::tr!("Trait", "Line"));
+            ui.label(lang::tr!("Trait", "Line", "Linie"));
             egui::ComboBox::from_id_salt("item_dash").selected_text(style.dash.label()).show_named(
                 ui,
-                lang::tr!("Trait", "Line"),
+                lang::tr!("Trait", "Line", "Linie"),
                 |ui| {
                     for d in Dash::ALL {
                         ui.selectable_value(&mut style.dash, d, d.label());
@@ -676,7 +727,7 @@ impl RailApp {
         }
         if shape.is_area() {
             ui.label("");
-            ui.checkbox(&mut style.outline, lang::tr!("Contour seul", "Outline only"));
+            ui.checkbox(&mut style.outline, lang::tr!("Contour seul", "Outline only", "Nur Umriss"));
             ui.end_row();
         }
         let points = match shape {
@@ -687,20 +738,21 @@ impl RailApp {
         };
         let line = matches!(shape, Shape::Line { .. });
         if points >= 3 || line {
-            ui.label(lang::tr!("Forme", "Shape"));
+            ui.label(lang::tr!("Forme", "Shape", "Form"));
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut style.join, Join::Straight, lang::tr!("Droite", "Straight"));
+                ui.selectable_value(&mut style.join, Join::Straight, lang::tr!("Droite", "Straight", "Gerade"));
                 if points >= 3 {
-                    ui.selectable_value(&mut style.join, Join::Smooth, lang::tr!("Courbe", "Curve"));
+                    ui.selectable_value(&mut style.join, Join::Smooth, lang::tr!("Courbe", "Curve", "Kurve"));
                 }
                 if points == 3 && line {
-                    ui.selectable_value(&mut style.join, Join::Arc, "Arc")
-                        .on_hover_text(lang::tr!("Un arc de cercle", "An arc of a circle"));
+                    ui.selectable_value(&mut style.join, Join::Arc, lang::tr!("Arc", "Arc", "Bogen"))
+                        .on_hover_text(lang::tr!("Un arc de cercle", "An arc of a circle", "Ein Kreisbogen"));
                 }
                 if line {
                     ui.selectable_value(&mut style.join, Join::Bezier, "Bézier").on_hover_text(lang::tr!(
                         "Chaque point a deux poignées qui règlent la direction et la force de la courbe",
-                        "Every point has two handles that set the direction and the strength of the curve"
+                        "Every point has two handles that set the direction and the strength of the curve",
+                        "Jeder Punkt hat zwei Griffe, die Richtung und Stärke der Kurve bestimmen"
                     ));
                 }
             });
@@ -708,9 +760,12 @@ impl RailApp {
         }
         let corners = matches!(shape, Shape::Rect { .. } | Shape::Polygon { .. }) || points >= 3;
         if corners && style.join == Join::Straight {
-            ui.label(lang::tr!("Arrondi", "Rounding"));
-            ui.add(crate::library::small_field(&mut style.corner, 0.0..=1000.0))
-                .on_hover_text(lang::tr!("Rayon des coins", "Radius of the corners"));
+            ui.label(lang::tr!("Arrondi", "Rounding", "Rundung"));
+            ui.add(crate::library::small_field(&mut style.corner, 0.0..=1000.0)).on_hover_text(lang::tr!(
+                "Rayon des coins",
+                "Radius of the corners",
+                "Radius der Ecken"
+            ));
             ui.end_row();
         }
         before != (*style, own.clone())
@@ -728,7 +783,7 @@ impl RailApp {
         ui.separator();
         let id = ui.scope_id().with("font search");
         let mut query: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-        let hint = lang::tr!("Polices de l'ordinateur…", "Fonts of the computer…");
+        let hint = lang::tr!("Polices de l'ordinateur…", "Fonts of the computer…", "Schriften des Computers…");
         if ui.add(egui::TextEdit::singleline(&mut query).hint_text(hint)).changed() {
             ui.data_mut(|d| d.insert_temp(id, query.clone()));
         }
@@ -748,7 +803,11 @@ impl RailApp {
     /// Ready-made buildings of the libraries, at their real size.
     fn buildings_section(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        Self::section(ui, &pal, lang::tr!("Bâtiments du commerce", "Buildings from the shops"));
+        Self::section(
+            ui,
+            &pal,
+            lang::tr!("Bâtiments du commerce", "Buildings from the shops", "Gebäude aus dem Handel"),
+        );
         let field = egui::TextEdit::singleline(&mut self.decor.building_query).hint_text("station, church, Walthers…");
         let r = ui.add(field.desired_width(ui.available_width()));
         if r.gained_focus() || !self.decor.building_query.is_empty() {
@@ -761,7 +820,9 @@ impl RailApp {
                 "Bâtiments des bibliothèques XTrackCAD, à leurs vraies dimensions. Surtout des marques américaines, \
                         aux noms anglais ; pour les autres, dessinez un rectangle.",
                 "Buildings of the XTrackCAD libraries, at their real size. Mostly American makes; for others, \
-draw a rectangle."
+draw a rectangle.",
+                "Gebäude der XTrackCAD-Bibliotheken in Originalgröße. Meist amerikanische Marken mit \
+                 englischen Namen; für andere zeichnen Sie ein Rechteck."
             );
             ui.label(RichText::new(hint).small().color(pal.text_weak));
             return;
@@ -777,8 +838,17 @@ draw a rectangle."
             .collect();
         let n = found.len();
         let text = match n {
-            0 => lang::trf!("Aucun bâtiment à ce nom à l'échelle {scale}", "No building of that name in scale {scale}"),
-            _ => lang::trf!("{n} résultat{} à l'échelle {scale}", "{n} result{} in scale {scale}", super::plural(n)),
+            0 => lang::trf!(
+                "Aucun bâtiment à ce nom à l'échelle {scale}",
+                "No building of that name in scale {scale}",
+                "Kein Gebäude dieses Namens in Baugröße {scale}"
+            ),
+            _ => lang::trf!(
+                "{n} résultat{} à l'échelle {scale}",
+                "{n} result{} in scale {scale}",
+                "{n} Treffer in Baugröße {scale}{0:.0}",
+                super::plural(n)
+            ),
         };
         ui.label(RichText::new(text).small().color(pal.text_weak));
         let mut chosen = None;
@@ -794,7 +864,8 @@ draw a rectangle."
             ui.label(
                 RichText::new(lang::tr!(
                     "Précisez la recherche pour voir la suite.",
-                    "Search more precisely to see the rest."
+                    "Search more precisely to see the rest.",
+                    "Suchen Sie genauer, um den Rest zu sehen."
                 ))
                 .small()
                 .color(pal.text_weak),
@@ -838,7 +909,8 @@ draw a rectangle."
         self.notify(
             lang::tr!(
                 "Bâtiment posé au milieu de la vue : glissez-le à sa place",
-                "Building placed in the middle of the view: drag it where it belongs"
+                "Building placed in the middle of the view: drag it where it belongs",
+                "Gebäude in der Mitte der Ansicht gesetzt: Ziehen Sie es an seinen Platz"
             ),
             ToastKind::Success,
         );
@@ -846,7 +918,7 @@ draw a rectangle."
 
     fn layers_section(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        Self::section(ui, &pal, lang::tr!("Calques", "Layers"));
+        Self::section(ui, &pal, lang::tr!("Calques", "Layers", "Ebenen"));
         let mut remove = None;
         let n = self.layout.layers.len();
         for i in 0..n {
@@ -856,7 +928,8 @@ draw a rectangle."
                     .radio(current, "")
                     .on_hover_text(lang::tr!(
                         "Calque actif : les nouveaux éléments y vont",
-                        "Active layer: new items go there"
+                        "Active layer: new items go there",
+                        "Aktive Ebene: Neue Elemente kommen hierher"
                     ))
                     .clicked()
                 {
@@ -866,16 +939,22 @@ draw a rectangle."
                 if ui.add(egui::TextEdit::singleline(&mut l.name).desired_width(110.0)).changed() {
                     self.edit_field(ui.ctx(), format!("layer {i}"), |x| x.layers[i].name = l.name.clone());
                 }
-                if ui.checkbox(&mut l.visible, "").on_hover_text(lang::tr!("Visible", "Visible")).changed() {
+                if ui.checkbox(&mut l.visible, "").on_hover_text(lang::tr!("Visible", "Visible", "Sichtbar")).changed()
+                {
                     self.edit(|x| x.layers[i].visible = l.visible);
                     self.let_go_of_locked();
                 }
-                let lock = if l.locked { lang::tr!("Verrouillé", "Locked") } else { lang::tr!("Libre", "Free") };
+                let lock = if l.locked {
+                    lang::tr!("Verrouillé", "Locked", "Gesperrt")
+                } else {
+                    lang::tr!("Libre", "Free", "Frei")
+                };
                 if ui
                     .small_button(lock)
                     .on_hover_text(lang::tr!(
                         "Un calque verrouillé ne peut pas être modifié",
-                        "A locked layer cannot be changed"
+                        "A locked layer cannot be changed",
+                        "Eine gesperrte Ebene kann nicht geändert werden"
                     ))
                     .clicked()
                 {
@@ -887,7 +966,8 @@ draw a rectangle."
                         .small_button("✕")
                         .on_hover_text(lang::tr!(
                             "Supprimer ce calque (son contenu va sur le premier)",
-                            "Delete this layer (its content goes to the first one)"
+                            "Delete this layer (its content goes to the first one)",
+                            "Diese Ebene löschen (ihr Inhalt kommt auf die erste)"
                         ))
                         .clicked()
                 {
@@ -898,8 +978,8 @@ draw a rectangle."
         if let Some(i) = remove {
             self.edit(|l| l.remove_layer(i));
         }
-        if ui.button(lang::tr!("+ Nouveau calque", "+ New layer")).clicked() {
-            let name = lang::trf!("Calque {}", "Layer {}", self.layout.layers.len() + 1);
+        if ui.button(lang::tr!("+ Nouveau calque", "+ New layer", "+ Neue Ebene")).clicked() {
+            let name = lang::trf!("Calque {}", "Layer {}", "Ebene {0}", self.layout.layers.len() + 1);
             self.edit(|l| {
                 let i = l.add_layer(name);
                 l.current_layer = i;
@@ -908,7 +988,8 @@ draw a rectangle."
         ui.label(
             RichText::new(lang::tr!(
                 "Les pièces de voie ont aussi un calque (clic droit sur une voie en mode Construire).",
-                "Track has layers too (right-click a track in Build mode)."
+                "Track has layers too (right-click a track in Build mode).",
+                "Auch Gleise liegen auf Ebenen (Rechtsklick auf ein Gleis im Modus Bauen)."
             ))
             .small()
             .color(pal.text_weak),
@@ -928,17 +1009,18 @@ draw a rectangle."
 
     fn background_section(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        Self::section(ui, &pal, lang::tr!("Image de fond", "Background picture"));
+        Self::section(ui, &pal, lang::tr!("Image de fond", "Background picture", "Hintergrundbild"));
         let Some(mut bg) = self.layout.background.clone() else {
             ui.label(
                 RichText::new(lang::tr!(
                     "Un plan scanné ou une photo, à décalquer.",
-                    "A scanned plan or a photo, to trace over."
+                    "A scanned plan or a photo, to trace over.",
+                    "Ein gescannter Plan oder ein Foto zum Nachzeichnen."
                 ))
                 .small()
                 .color(pal.text_weak),
             );
-            if ui.button(lang::tr!("Choisir une image…", "Choose a picture…")).clicked() {
+            if ui.button(lang::tr!("Choisir une image…", "Choose a picture…", "Bild wählen…")).clicked() {
                 self.pick_background();
             }
             return;
@@ -947,12 +1029,16 @@ draw a rectangle."
             std::path::Path::new(&bg.path).file_name().map_or(bg.path.clone(), |n| n.to_string_lossy().into_owned());
         if self.backdrop.missing.as_ref() == Some(&bg.path) {
             ui.label(
-                RichText::new(lang::trf!("Image introuvable : {name}", "Picture not found: {name}"))
-                    .small()
-                    .color(pal.error),
+                RichText::new(lang::trf!(
+                    "Image introuvable : {name}",
+                    "Picture not found: {name}",
+                    "Bild nicht gefunden: {name}"
+                ))
+                .small()
+                .color(pal.error),
             );
             ui.horizontal(|ui| {
-                if ui.button(lang::tr!("Retrouver le fichier…", "Find the file…")).clicked()
+                if ui.button(lang::tr!("Retrouver le fichier…", "Find the file…", "Datei suchen…")).clicked()
                     && let Some(p) = image_dialog()
                 {
                     // same place, same scale
@@ -963,7 +1049,7 @@ draw a rectangle."
                     });
                     self.backdrop.missing = None;
                 }
-                if ui.button(lang::tr!("Retirer", "Remove")).clicked() {
+                if ui.button(lang::tr!("Retirer", "Remove", "Entfernen")).clicked() {
                     self.edit(|l| l.background = None);
                     self.backdrop.missing = None;
                 }
@@ -973,11 +1059,11 @@ draw a rectangle."
         ui.label(RichText::new(name).small());
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(lang::tr!("Opacité", "Opacity")).small());
+            ui.label(RichText::new(lang::tr!("Opacité", "Opacity", "Deckkraft")).small());
             changed |= ui.add(egui::Slider::new(&mut bg.opacity, 0.05..=1.0).show_value(false)).changed();
         });
         ui.horizontal(|ui| {
-            ui.label(RichText::new(lang::tr!("Largeur réelle", "Real width")).small());
+            ui.label(RichText::new(lang::tr!("Largeur réelle", "Real width", "Wirkliche Breite")).small());
             if ui.add(crate::library::len_field(&mut bg.width, 10.0..=50_000.0)).changed() {
                 changed = true;
             }
@@ -989,24 +1075,29 @@ draw a rectangle."
             if ui
                 .add(egui::Button::selectable(
                     self.decor.tool == DecorTool::Calibrate,
-                    lang::tr!("Calibrer (2 points)", "Set the scale (2 points)"),
+                    lang::tr!("Calibrer (2 points)", "Set the scale (2 points)", "Maßstab festlegen (2 Punkte)"),
                 ))
                 .on_hover_text(lang::tr!(
                     "Cliquez deux points dont vous connaissez la distance réelle",
-                    "Click two points whose real distance you know"
+                    "Click two points whose real distance you know",
+                    "Klicken Sie zwei Punkte an, deren wirklichen Abstand Sie kennen"
                 ))
                 .clicked()
             {
                 self.set_decor_tool(DecorTool::Calibrate);
             }
-            if ui.button(lang::tr!("Retirer", "Remove")).clicked() {
+            if ui.button(lang::tr!("Retirer", "Remove", "Entfernen")).clicked() {
                 self.edit(|l| l.background = None);
             }
         });
         ui.label(
-            RichText::new(super::keys(lang::tr!("⌥ + glisser : déplacer l'image.", "⌥ + drag: move the picture.")))
-                .small()
-                .color(pal.text_weak),
+            RichText::new(super::keys(lang::tr!(
+                "⌥ + glisser : déplacer l'image.",
+                "⌥ + drag: move the picture.",
+                "⌥ + ziehen: Bild verschieben."
+            )))
+            .small()
+            .color(pal.text_weak),
         );
     }
 
@@ -1019,7 +1110,8 @@ draw a rectangle."
         self.notify(
             lang::tr!(
                 "Image posée : cliquez maintenant deux points dont vous connaissez la distance",
-                "Picture in place: now click two points whose distance you know"
+                "Picture in place: now click two points whose distance you know",
+                "Bild eingesetzt: Klicken Sie nun zwei Punkte an, deren Abstand Sie kennen"
             ),
             ToastKind::Info,
         );
@@ -1036,12 +1128,13 @@ draw a rectangle."
     /// Properties of the selected item, in the right-hand panel.
     pub(super) fn decor_inspector(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        Self::section(ui, &pal, lang::tr!("Élément choisi", "Chosen item"));
+        Self::section(ui, &pal, lang::tr!("Élément choisi", "Chosen item", "Gewähltes Element"));
         let Some(id) = self.decor.sel else {
             ui.label(
                 RichText::new(lang::tr!(
                     "Aucun. Choisissez un outil à gauche, ou cliquez un élément.",
-                    "None. Choose a tool on the left, or click an item."
+                    "None. Choose a tool on the left, or click an item.",
+                    "Keines. Wählen Sie links ein Werkzeug oder klicken Sie ein Element an."
                 ))
                 .color(pal.text_weak),
             );
@@ -1063,7 +1156,7 @@ draw a rectangle."
         egui::Grid::new("decor_props").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             match &mut shape {
                 Shape::Text { text, size, angle, .. } => {
-                    ui.label(lang::tr!("Texte", "Text"));
+                    ui.label(lang::tr!("Texte", "Text", "Text"));
                     let mut out = egui::TextEdit::singleline(text).desired_width(170.0).show(ui);
                     if focus {
                         // typing replaces the placeholder
@@ -1077,10 +1170,10 @@ draw a rectangle."
                     }
                     changed |= out.response.changed();
                     ui.end_row();
-                    ui.label(lang::tr!("Hauteur", "Height"));
+                    ui.label(lang::tr!("Hauteur", "Height", "Höhe"));
                     changed |= ui.add(crate::library::len_field(size, 3.0..=500.0).speed(0.05)).changed();
                     ui.end_row();
-                    ui.label(lang::tr!("Angle", "Angle"));
+                    ui.label(lang::tr!("Angle", "Angle", "Winkel"));
                     let mut deg = angle.to_degrees();
                     if ui.add(crate::library::num(&mut deg).speed(1.0).suffix("°")).changed() {
                         *angle = deg.to_radians();
@@ -1089,15 +1182,17 @@ draw a rectangle."
                     ui.end_row();
                 }
                 Shape::Rect { w, h, angle, label, .. } => {
-                    ui.label(lang::tr!("Nom", "Name"));
+                    ui.label(lang::tr!("Nom", "Name", "Name"));
                     changed |= ui.add(egui::TextEdit::singleline(label).desired_width(170.0)).changed();
                     ui.end_row();
-                    for (name, v) in [(lang::tr!("Largeur", "Width"), w), (lang::tr!("Profondeur", "Depth"), h)] {
+                    for (name, v) in
+                        [(lang::tr!("Largeur", "Width", "Breite"), w), (lang::tr!("Profondeur", "Depth", "Tiefe"), h)]
+                    {
                         ui.label(name);
                         changed |= ui.add(crate::library::len_field(v, 5.0..=20_000.0)).changed();
                         ui.end_row();
                     }
-                    ui.label(lang::tr!("Angle", "Angle"));
+                    ui.label(lang::tr!("Angle", "Angle", "Winkel"));
                     let mut deg = angle.to_degrees();
                     if ui.add(crate::library::num(&mut deg).speed(1.0).suffix("°")).changed() {
                         *angle = deg.to_radians();
@@ -1106,10 +1201,10 @@ draw a rectangle."
                     ui.end_row();
                 }
                 Shape::Circle { radius, label, .. } => {
-                    ui.label(lang::tr!("Nom", "Name"));
+                    ui.label(lang::tr!("Nom", "Name", "Name"));
                     changed |= ui.add(egui::TextEdit::singleline(label).desired_width(170.0)).changed();
                     ui.end_row();
-                    ui.label(lang::tr!("Diamètre", "Diameter"));
+                    ui.label(lang::tr!("Diamètre", "Diameter", "Durchmesser"));
                     let mut c = *radius * 2.0;
                     if ui.add(crate::library::len_field(&mut c, 5.0..=20_000.0)).changed() {
                         *radius = c / 2.0;
@@ -1118,26 +1213,26 @@ draw a rectangle."
                     ui.end_row();
                 }
                 Shape::Polygon { label, .. } => {
-                    ui.label(lang::tr!("Nom", "Name"));
+                    ui.label(lang::tr!("Nom", "Name", "Name"));
                     changed |= ui.add(egui::TextEdit::singleline(label).desired_width(170.0)).changed();
                     ui.end_row();
                 }
                 Shape::Line { width, .. } => {
-                    ui.label(lang::tr!("Épaisseur", "Thickness"));
+                    ui.label(lang::tr!("Épaisseur", "Thickness", "Stärke"));
                     changed |= ui.add(crate::library::small_field(width, 0.5..=200.0)).changed();
                     ui.end_row();
                 }
                 Shape::Dimension { a, b } => {
-                    ui.label(lang::tr!("Longueur", "Length"));
+                    ui.label(lang::tr!("Longueur", "Length", "Länge"));
                     ui.label(bold(cm(a.distance(*b))));
                     ui.end_row();
                 }
             }
             changed |= Self::style_rows(ui, &shape, &mut style, &mut font);
-            ui.label(lang::tr!("Calque", "Layer"));
+            ui.label(lang::tr!("Calque", "Layer", "Ebene"));
             egui::ComboBox::from_id_salt("decor_layer")
                 .selected_text(self.layout.layers.get(layer).map_or("—".into(), |l| l.name.clone()))
-                .show_named(ui, lang::tr!("Calque", "Layer"), |ui| {
+                .show_named(ui, lang::tr!("Calque", "Layer", "Ebene"), |ui| {
                     for (i, l) in self.layout.layers.iter().enumerate() {
                         changed |= ui.selectable_value(&mut layer, i, &l.name).changed();
                     }
@@ -1162,22 +1257,25 @@ draw a rectangle."
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button(lang::tr!("Dupliquer", "Duplicate")).on_hover_text(super::keys("⌘D")).clicked() {
+            if ui.button(lang::tr!("Dupliquer", "Duplicate", "Duplizieren")).on_hover_text(super::keys("⌘D")).clicked()
+            {
                 self.duplicate_decor();
             }
-            if ui.button(lang::tr!("Supprimer", "Delete")).on_hover_text("⌫").clicked() {
+            if ui.button(lang::tr!("Supprimer", "Delete", "Löschen")).on_hover_text("⌫").clicked() {
                 self.remove_chosen();
             }
         });
         ui.horizontal(|ui| {
-            for (label, front) in
-                [(lang::tr!("Premier plan", "To front"), true), (lang::tr!("Arrière-plan", "To back"), false)]
-            {
+            for (label, front) in [
+                (lang::tr!("Premier plan", "To front", "Nach vorn"), true),
+                (lang::tr!("Arrière-plan", "To back", "Nach hinten"), false),
+            ] {
                 if ui
                     .button(label)
                     .on_hover_text(lang::tr!(
                         "Dessiner par-dessus ou par-dessous le reste du décor",
-                        "Draw above or below the rest of the scenery"
+                        "Draw above or below the rest of the scenery",
+                        "Über oder unter der übrigen Landschaft zeichnen"
                     ))
                     .clicked()
                 {
@@ -1196,9 +1294,14 @@ draw a rectangle."
                 let poly = Shape::Polygon { pts: d.shape.outline(), preset: *preset, label: label.clone() };
                 let tip = lang::tr!(
                     "En faire un polygone, dont on peut déplacer et ajouter les sommets",
-                    "Make it a polygon, whose corners can be moved and added"
+                    "Make it a polygon, whose corners can be moved and added",
+                    "In ein Vieleck umwandeln, dessen Ecken man verschieben und ergänzen kann"
                 );
-                if ui.button(lang::tr!("Modifier les sommets", "Change the corners")).on_hover_text(tip).clicked() {
+                if ui
+                    .button(lang::tr!("Modifier les sommets", "Change the corners", "Ecken ändern"))
+                    .on_hover_text(tip)
+                    .clicked()
+                {
                     self.edit(|l| {
                         if let Some(d) = l.decor_mut(id) {
                             d.shape = poly;
@@ -1209,13 +1312,16 @@ draw a rectangle."
             Shape::Line { .. } if d.style.join == Join::Bezier => {
                 ui.label(weak(lang::tr!(
                     "Tirez un point, ou ses poignées pour courber le trait. Un petit « + » ajoute un point, ⌫ retire celui cliqué.",
-                    "Pull a point, or its handles to bend the line. A small “+” adds a point, ⌫ removes the one you clicked."
+                    "Pull a point, or its handles to bend the line. A small “+” adds a point, ⌫ removes the one you clicked.", "Ziehen Sie an einem Punkt oder an seinen Griffen, um die Linie zu biegen. Ein kleines „+“ \
+                     fügt einen Punkt hinzu, ⌫ entfernt den angeklickten."
                 )));
             }
             Shape::Polygon { .. } | Shape::Line { .. } if d.style.join != Join::Arc => {
                 ui.label(weak(lang::tr!(
                     "Tirez un point pour le déplacer, un petit « + » pour en ajouter un. ⌫ retire le point cliqué.",
-                    "Pull a point to move it, a small “+” to add one. ⌫ removes the point you clicked."
+                    "Pull a point to move it, a small “+” to add one. ⌫ removes the point you clicked.",
+                    "Ziehen Sie an einem Punkt, um ihn zu verschieben, an einem kleinen „+“, um einen \
+                     hinzuzufügen. ⌫ entfernt den angeklickten Punkt."
                 )));
             }
             _ => {}
@@ -1226,7 +1332,11 @@ draw a rectangle."
     fn rework_line(&mut self, on: Option<model::decor::DecorId>, w: Vec2) {
         let Some(id) = on else {
             self.notify(
-                lang::tr!("Cliquez sur un trait ou le bord d'une zone", "Click a line or the edge of an area"),
+                lang::tr!(
+                    "Cliquez sur un trait ou le bord d'une zone",
+                    "Click a line or the edge of an area",
+                    "Klicken Sie eine Linie oder den Rand einer Fläche an"
+                ),
                 ToastKind::Info,
             );
             return;
@@ -1263,9 +1373,12 @@ draw a rectangle."
             }
             let tip = lang::tr!(
                 "Une copie à cette distance : à gauche d'un trait, autour d'une zone ; négatif : de l'autre côté",
-                "A copy at this distance: to the left of a line, around an area; negative: on the other side"
+                "A copy at this distance: to the left of a line, around an area; negative: on the other side",
+                "Eine Kopie in diesem Abstand: links von einer Linie, um eine Fläche herum; negativ: auf der \
+                 anderen Seite"
             );
-            if ui.button(lang::tr!("Trait parallèle", "Parallel line")).on_hover_text(tip).clicked() {
+            if ui.button(lang::tr!("Trait parallèle", "Parallel line", "Parallele Linie")).on_hover_text(tip).clicked()
+            {
                 let mut l = self.layout.clone();
                 match l.parallel_line(id, d) {
                     Ok(new) => {
@@ -1429,12 +1542,14 @@ draw a rectangle."
             lang::trf!(
                 "Le calque « {} » est masqué : affichez-le ou choisissez-en un autre.",
                 "Layer “{}” is hidden: show it or choose another one.",
+                "Die Ebene „{0}“ ist ausgeblendet: Blenden Sie sie ein oder wählen Sie eine andere.",
                 l.name
             )
         } else if l.locked {
             lang::trf!(
                 "Le calque « {} » est verrouillé : libérez-le ou choisissez-en un autre.",
                 "Layer “{}” is locked: unlock it or choose another one.",
+                "Die Ebene „{0}“ ist gesperrt: Entsperren Sie sie oder wählen Sie eine andere.",
                 l.name
             )
         } else {
@@ -1568,7 +1683,7 @@ draw a rectangle."
                     let size = (self.layout.table.size().x / 60.0).clamp(10.0, 60.0);
                     let id = self.edit(|l| {
                         l.add_decor(
-                            Shape::Text { at: w, text: lang::tr!("Texte", "Text").into(), size, angle: 0.0 },
+                            Shape::Text { at: w, text: lang::tr!("Texte", "Text", "Text").into(), size, angle: 0.0 },
                             layer,
                         )
                     });
@@ -1871,21 +1986,27 @@ draw a rectangle."
             egui::Frame::popup(ui.style()).fill(pal.card).show(ui, |ui| {
                 ui.label(bold(lang::tr!(
                     "Distance réelle entre ces deux points",
-                    "Real distance between these two points"
+                    "Real distance between these two points",
+                    "Wirklicher Abstand zwischen diesen beiden Punkten"
                 )));
                 ui.horizontal(|ui| {
                     ui.add(crate::library::len_field(&mut self.backdrop.calib_mm, 1.0..=100_000.0));
                     if ui.button("OK").clicked() {
                         done = Some(self.backdrop.calib_mm);
                     }
-                    if ui.button(lang::tr!("Annuler", "Cancel")).clicked() {
+                    if ui.button(lang::tr!("Annuler", "Cancel", "Abbrechen")).clicked() {
                         cancel = true;
                     }
                 });
                 ui.label(
-                    RichText::new(lang::trf!("Sur l'image : {}", "On the picture: {}", cm(p1.distance(p2))))
-                        .small()
-                        .color(pal.text_weak),
+                    RichText::new(lang::trf!(
+                        "Sur l'image : {}",
+                        "On the picture: {}",
+                        "Auf dem Bild: {0}",
+                        cm(p1.distance(p2))
+                    ))
+                    .small()
+                    .color(pal.text_weak),
                 );
             });
         });
@@ -1896,7 +2017,14 @@ draw a rectangle."
                 }
             });
             self.set_decor_tool(DecorTool::Select);
-            self.notify(lang::tr!("Image de fond mise à l'échelle", "Background picture scaled"), ToastKind::Success);
+            self.notify(
+                lang::tr!(
+                    "Image de fond mise à l'échelle",
+                    "Background picture scaled",
+                    "Maßstab des Hintergrundbildes festgelegt"
+                ),
+                ToastKind::Success,
+            );
         } else if cancel {
             self.backdrop.calib = None;
         }
@@ -1911,7 +2039,9 @@ draw a rectangle."
 }
 
 fn image_dialog() -> Option<String> {
-    let p = rfd::FileDialog::new().add_filter(lang::tr!("Image", "Picture"), &["png", "jpg", "jpeg"]).pick_file()?;
+    let p = rfd::FileDialog::new()
+        .add_filter(lang::tr!("Image", "Picture", "Bild"), &["png", "jpg", "jpeg"])
+        .pick_file()?;
     Some(p.to_string_lossy().into_owned())
 }
 

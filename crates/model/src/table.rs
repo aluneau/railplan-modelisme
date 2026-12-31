@@ -23,9 +23,9 @@ impl Frame {
     pub const ALL: [Frame; 3] = [Frame::None, Frame::Box, Frame::LGirder];
     pub fn label(self) -> &'static str {
         match self {
-            Frame::None => lang::tr!("Aucun", "None"),
-            Frame::Box => lang::tr!("Cadre en tasseaux", "Frame of battens"),
-            Frame::LGirder => lang::tr!("Poutres en L", "L-girders"),
+            Frame::None => lang::tr!("Aucun", "None", "Ohne"),
+            Frame::Box => lang::tr!("Cadre en tasseaux", "Frame of battens", "Lattenrahmen"),
+            Frame::LGirder => lang::tr!("Poutres en L", "L-girders", "L-Träger"),
         }
     }
 }
@@ -187,10 +187,12 @@ pub enum MemberKind {
 impl MemberKind {
     pub fn label(self) -> &'static str {
         match self {
-            MemberKind::Side => lang::tr!("Longeron", "Side rail"),
-            MemberKind::End => lang::tr!("Traverse d'about", "End rail"),
-            MemberKind::Joist => lang::tr!("Traverse", "Cross member"),
-            MemberKind::Girder => lang::tr!("Poutre en L (âme + semelle)", "L-girder (web + flange)"),
+            MemberKind::Side => lang::tr!("Longeron", "Side rail", "Längsträger"),
+            MemberKind::End => lang::tr!("Traverse d'about", "End rail", "Stirnträger"),
+            MemberKind::Joist => lang::tr!("Traverse", "Cross member", "Querträger"),
+            MemberKind::Girder => {
+                lang::tr!("Poutre en L (âme + semelle)", "L-girder (web + flange)", "L-Träger (Steg + Gurt)")
+            }
         }
     }
 }
@@ -248,11 +250,11 @@ impl ShapeKind {
         [ShapeKind::Rectangle, ShapeKind::L, ShapeKind::U, ShapeKind::Walls, ShapeKind::Modules];
     pub fn label(self) -> &'static str {
         match self {
-            ShapeKind::Rectangle => lang::tr!("Rectangle", "Rectangle"),
-            ShapeKind::L => lang::tr!("En L", "L-shaped"),
-            ShapeKind::U => lang::tr!("En U", "U-shaped"),
-            ShapeKind::Walls => lang::tr!("Le long des murs", "Along the walls"),
-            ShapeKind::Modules => lang::tr!("Modules", "Modules"),
+            ShapeKind::Rectangle => lang::tr!("Rectangle", "Rectangle", "Rechteck"),
+            ShapeKind::L => lang::tr!("En L", "L-shaped", "L-förmig"),
+            ShapeKind::U => lang::tr!("En U", "U-shaped", "U-förmig"),
+            ShapeKind::Walls => lang::tr!("Le long des murs", "Along the walls", "An den Wänden entlang"),
+            ShapeKind::Modules => lang::tr!("Modules", "Modules", "Module"),
         }
     }
     /// Name used by the MCP server.
@@ -438,7 +440,11 @@ impl Table {
         let dims = crate::units::size(s.x, s.y);
         match self.boards.len() {
             1 => dims,
-            n => lang::trf!("{n} planches · {dims} hors tout", "{n} boards · {dims} overall"),
+            n => lang::trf!(
+                "{n} planches · {dims} hors tout",
+                "{n} boards · {dims} overall",
+                "{n} [[Platte|Platten]] · {dims} gesamt"
+            ),
         }
     }
 
@@ -469,7 +475,7 @@ impl Table {
             *panels.entry((b.width.round() as i64, b.depth.round() as i64)).or_default() += 1;
         }
         out.extend(panels.into_iter().map(|((w, d), count)| CutLine {
-            label: lang::tr!("Plateau (contreplaqué)", "Top (plywood)").into(),
+            label: lang::tr!("Plateau (contreplaqué)", "Top (plywood)", "Deckplatte (Sperrholz)").into(),
             length: w as f64,
             panel_depth: d as f64,
             count,

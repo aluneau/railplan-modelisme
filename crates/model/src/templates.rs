@@ -23,24 +23,32 @@ impl Template {
 
     pub fn title_fr(self) -> &'static str {
         match self {
-            Template::Oval => lang::tr!("Ovale simple", "Simple oval"),
-            Template::OvalWithSiding => lang::tr!("Ovale + voie de garage", "Oval + siding"),
-            Template::OvalWithPassingLoop => lang::tr!("Ovale + voie d'évitement", "Oval + passing loop"),
+            Template::Oval => lang::tr!("Ovale simple", "Simple oval", "Einfaches Oval"),
+            Template::OvalWithSiding => lang::tr!("Ovale + voie de garage", "Oval + siding", "Oval + Abstellgleis"),
+            Template::OvalWithPassingLoop => {
+                lang::tr!("Ovale + voie d'évitement", "Oval + passing loop", "Oval + Ausweichgleis")
+            }
         }
     }
 
     pub fn description_fr(self) -> &'static str {
         match self {
             Template::Oval => {
-                lang::tr!("Le classique : rayon R1, environ 150 × 76 cm.", "The classic: radius R1, about 150 × 76 cm.")
+                lang::tr!(
+                    "Le classique : rayon R1, environ 150 × 76 cm.",
+                    "The classic: radius R1, about 150 × 76 cm.",
+                    "Der Klassiker: Radius R1, etwa 150 × 76 cm."
+                )
             }
             Template::OvalWithSiding => lang::tr!(
                 "Un aiguillage et une voie en impasse pour garer un train.",
-                "One turnout and a dead-end track to park a train."
+                "One turnout and a dead-end track to park a train.",
+                "Eine Weiche und ein Stumpfgleis zum Abstellen eines Zuges."
             ),
             Template::OvalWithPassingLoop => lang::tr!(
                 "Deux aiguillages : deux trains peuvent se croiser.",
-                "Two turnouts: two trains can pass each other."
+                "Two turnouts: two trains can pass each other.",
+                "Zwei Weichen: Zwei Züge können einander ausweichen."
             ),
         }
     }
@@ -74,7 +82,11 @@ pub fn build(
 ) -> Result<(), String> {
     let get = |k: &str| {
         part(k).ok_or_else(|| {
-            lang::trf!("pièce …{k} introuvable dans le catalogue", "piece …{k} not found in the catalogue")
+            lang::trf!(
+                "pièce …{k} introuvable dans le catalogue",
+                "piece …{k} not found in the catalogue",
+                "Teil …{k} nicht im Katalog gefunden"
+            )
         })
     };
     let straight = get("188")?;

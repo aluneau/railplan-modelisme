@@ -13,7 +13,7 @@ il lit les mêmes 337 bibliothèques de voies et les mêmes fichiers.
 
 </div>
 
-> En français et en anglais : l'application, sa documentation et ses images.
+> L'application parle français, anglais et allemand ; sa documentation et ses images sont en français et en anglais.
 
 ## Posez la voie aussi vite que vous cliquez
 
@@ -99,7 +99,7 @@ tools/pictures.sh             # refaire toutes les images de cette page (demande
 | `geom` | points, poses, arcs |
 | `catalog` | bibliothèques de voies, pièces sur mesure, plaques tournantes |
 | `model` | le réseau : raccords, hauteurs, trains, signaux, électricité, fichiers `.xtc` et DXF |
-| `lang` | les textes dans les deux langues |
+| `lang` | les textes dans les trois langues |
 | `app` | l'application (egui) |
 | `mcp` | le serveur pour assistants IA |
 

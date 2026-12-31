@@ -5,27 +5,24 @@ use std::sync::Arc;
 
 /// The English part descriptions of the C-track files, in the language of the interface.
 pub fn describe(desc: &str) -> String {
-    const WORDS: &[(&str, &str)] = &[
-        ("Curved Left Turnout", "Aiguillage courbe gauche"),
-        ("Curved Right Turnout", "Aiguillage courbe droit"),
-        ("Left Turnout", "Aiguillage gauche"),
-        ("Right Turnout", "Aiguillage droit"),
-        ("3-way Turnout", "Aiguillage triple"),
-        ("Double Slipswitch", "Traversée-jonction double"),
-        ("Double Crossing", "Croisement"),
-        ("Wide Angle Crossing", "Croisement faible angle"),
-        ("Bumper w/ Lantern", "Heurtoir éclairé"),
-        ("Bumper", "Heurtoir"),
-        ("Uncoupler", "Voie de dételage"),
-        ("Curved", "Courbe"),
-        ("Straight", "Droite"),
+    const WORDS: &[(&str, &str, &str)] = &[
+        ("Curved Left Turnout", "Aiguillage courbe gauche", "Bogenweiche links"),
+        ("Curved Right Turnout", "Aiguillage courbe droit", "Bogenweiche rechts"),
+        ("Left Turnout", "Aiguillage gauche", "Weiche links"),
+        ("Right Turnout", "Aiguillage droit", "Weiche rechts"),
+        ("3-way Turnout", "Aiguillage triple", "Dreiwegweiche"),
+        ("Double Slipswitch", "Traversée-jonction double", "Doppelkreuzungsweiche"),
+        ("Double Crossing", "Croisement", "Kreuzung"),
+        ("Wide Angle Crossing", "Croisement faible angle", "Kreuzung, flacher Winkel"),
+        ("Bumper w/ Lantern", "Heurtoir éclairé", "Prellbock mit Laterne"),
+        ("Bumper", "Heurtoir", "Prellbock"),
+        ("Uncoupler", "Voie de dételage", "Entkupplungsgleis"),
+        ("Curved", "Courbe", "Bogen"),
+        ("Straight", "Droite", "Gerade"),
     ];
-    if lang::en() {
-        return tidy_numbers(desc);
-    }
-    for (en, fr) in WORDS {
+    for (en, fr, de) in WORDS {
         if let Some(rest) = desc.strip_prefix(en) {
-            return tidy_numbers(&format!("{fr}{rest}"));
+            return tidy_numbers(&format!("{}{rest}", lang::pick(fr, en, de)));
         }
     }
     tidy_numbers(desc)

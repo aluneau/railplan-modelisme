@@ -1,4 +1,4 @@
-//! The interface in English: no French left on any screen.
+//! The interface in English and in German: no other language left on any screen.
 
 use super::*;
 use egui_kittest::Harness;
@@ -33,61 +33,101 @@ fn french(t: &str) -> bool {
             .any(|w| !w.is_empty() && WORDS.contains(&format!(" {w} ")))
 }
 
-#[test]
-fn no_french_is_left_in_english() {
-    lang::set(lang::Lang::En);
+const SCREENS: &[&str] = &[
+    "",
+    "help",
+    "showcase",
+    "showcase,clearance,select",
+    "showcase,heights",
+    "showcase,drawing",
+    "showcase,operate",
+    "showcase,operate,dcc",
+    "showcase,operate,analog",
+    "showcase,operate,dcc,sheet",
+    "showcase,operate,dcc,sheet-turnout",
+    "showcase,operate,analog,sheet-turnout",
+    "showcase,operate,dcc,sheet-signal",
+    "showcase,operate,analog,sheet-signal",
+    "showcase,order",
+    "showcase,owned,order,shelf",
+    "designer",
+    "bend",
+    "handlaid",
+    "oval,shaping",
+    "stock,stockwin",
+    "loop,control",
+    "turntable",
+    "turntable-form",
+    "traverser-form",
+    "oval,decor",
+    "prefs",
+    "print",
+    "rescale",
+    "notes",
+    "tables",
+    "finder",
+    "oval,finder",
+    "examples",
+    "report",
+    "tour",
+    "recording",
+    "loop,route",
+];
+
+/// The texts of these screens that `wrong` finds fault with, and the screen.
+fn left_over(wrong: fn(&str) -> bool) -> Vec<String> {
     let mut bad = std::collections::BTreeMap::new();
-    let screens = [
-        "",
-        "help",
-        "showcase",
-        "showcase,clearance,select",
-        "showcase,heights",
-        "showcase,drawing",
-        "showcase,operate",
-        "showcase,operate,dcc",
-        "showcase,operate,analog",
-        "showcase,operate,dcc,sheet",
-        "showcase,operate,dcc,sheet-turnout",
-        "showcase,operate,analog,sheet-turnout",
-        "showcase,operate,dcc,sheet-signal",
-        "showcase,operate,analog,sheet-signal",
-        "showcase,order",
-        "showcase,owned,order,shelf",
-        "designer",
-        "bend",
-        "handlaid",
-        "oval,shaping",
-        "stock,stockwin",
-        "loop,control",
-        "turntable",
-        "turntable-form",
-        "traverser-form",
-        "oval,decor",
-        "prefs",
-        "print",
-        "rescale",
-        "notes",
-        "tables",
-        "finder",
-        "oval,finder",
-        "examples",
-        "report",
-        "tour",
-        "recording",
-        "loop,route",
-    ];
-    for spec in screens {
+    for &spec in SCREENS {
         // tall, so that whole panels are painted
         let mut h = Harness::builder().with_size(UVec2::new(1500.0, 2600.0)).build_eframe(|cc| RailApp::new(cc));
         h.state_mut().demo(spec);
         h.run_steps(4);
-        for t in texts(&h).into_iter().filter(|t| french(t)) {
+        for t in texts(&h).into_iter().filter(|t| wrong(t)) {
             bad.entry(t).or_insert(spec);
         }
     }
-    let list: Vec<String> = bad.iter().map(|(t, s)| format!("[{s}] {t}")).collect();
+    bad.iter().map(|(t, s)| format!("[{s}] {t}")).collect()
+}
+
+#[test]
+fn no_french_is_left_in_english() {
+    lang::set(lang::Lang::En);
+    let list = left_over(french);
     assert!(list.is_empty(), "{} French texts:\n{}", list.len(), list.join("\n"));
+}
+
+/// French or English, or a plural left as it is written in the code.
+fn not_german(t: &str) -> bool {
+    const ENGLISH: &str = " the and of to with without for from is are this on track tracks piece pieces turnout \
+                           turnouts curve straight click drag choose remove lay add save open close new all train \
+                           trains coach length width height grade layout crossing cut wood board buffer \
+                           lights speed direction find print view edit file help scenery heights build run \
+                           order none free ends table layer layers block blocks feet inches ";
+    const FRENCH: &str = " le la les une du au aux et ou pour sur avec dans sans par est sont vers voie voies \
+                          pièce pièces droite courbe aiguillage heurtoir gauche libre aucun hauteur longueur \
+                          largeur rayon pente cliquez choisir retirer poser ajouter enregistrer ouvrir fermer \
+                          nouveau tout voiture affichage réseau croisement couper gare bois planche ";
+    // languages, product ranges, and what is a German word too
+    const NAMES: [&str; 7] = ["Français", "Langue", "English", "Language", "C-Track", "Café", "Block"];
+    // the examples of XTrackCAD keep their titles, and reports are for the developers
+    if ["Maerklin ", "Kato ", "railplan 0."].iter().any(|p| t.starts_with(p)) {
+        return false;
+    }
+    let mut t = t.to_owned();
+    NAMES.iter().for_each(|n| t = t.replace(n, ""));
+    t.contains("[[")
+        || t.contains(['«', '»', '”', 'é', 'è', 'ê', 'à'])
+        || t.contains(" :")
+        || t.to_lowercase()
+            .split(|c: char| !c.is_alphabetic())
+            .any(|w| !w.is_empty() && [ENGLISH, FRENCH].iter().any(|l| l.contains(&format!(" {w} "))))
+}
+
+#[test]
+fn no_other_language_is_left_in_german() {
+    lang::set(lang::Lang::De);
+    let list = left_over(not_german);
+    assert!(list.is_empty(), "{} texts not in German:\n{}", list.len(), list.join("\n"));
 }
 
 #[test]

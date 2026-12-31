@@ -54,7 +54,7 @@ impl RailApp {
         let pal = self.pal;
         let mut open = true;
         let mut text = self.report_text();
-        egui::Window::new(lang::tr!("Signaler un problème", "Report a problem"))
+        egui::Window::new(lang::tr!("Signaler un problème", "Report a problem", "Problem melden"))
             .pivot(Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .open(&mut open)
@@ -64,7 +64,8 @@ impl RailApp {
                 ui.set_width(560.0);
                 ui.label(lang::tr!(
                     "Voici tout ce que contient le rapport. Rien n'est envoyé : vous le joignez vous-même, avec quelques mots sur ce qui s'est passé.",
-                    "This is all the report contains. Nothing is sent: you attach it yourself, with a few words about what happened."
+                    "This is all the report contains. Nothing is sent: you attach it yourself, with a few words about what happened.", "Das ist alles, was der Bericht enthält. Nichts wird gesendet: Sie hängen ihn selbst an, mit \
+                     ein paar Worten dazu, was passiert ist."
                 ));
                 egui::ScrollArea::vertical().max_height(230.0).show(ui, |ui| {
                     ui.add(
@@ -73,35 +74,35 @@ impl RailApp {
                             .desired_width(f32::INFINITY),
                     );
                 });
-                ui.checkbox(&mut self.report.with_layout, lang::tr!("Joindre mon réseau", "Include my layout"))
+                ui.checkbox(&mut self.report.with_layout, lang::tr!("Joindre mon réseau", "Include my layout", "Meine Anlage beifügen"))
                     .on_hover_text(lang::tr!(
                         "Le plan, son nom et vos notes, sans l'image de fond",
-                        "The plan, its name and your notes, without the background picture"
+                        "The plan, its name and your notes, without the background picture", "Der Plan, sein Name und Ihre Notizen, ohne das Hintergrundbild"
                     ));
                 ui.horizontal(|ui| {
-                    if ui.button(lang::tr!("Copier", "Copy")).clicked() {
+                    if ui.button(lang::tr!("Copier", "Copy", "Kopieren")).clicked() {
                         ui.ctx().copy_text(std::mem::take(&mut text));
-                        self.notify(lang::tr!("Rapport copié", "Report copied"), ToastKind::Success);
+                        self.notify(lang::tr!("Rapport copié", "Report copied", "Bericht kopiert"), ToastKind::Success);
                     }
-                    if ui.button(lang::tr!("Enregistrer…", "Save…")).clicked()
+                    if ui.button(lang::tr!("Enregistrer…", "Save…", "Speichern…")).clicked()
                         && let Some(p) = rfd::FileDialog::new().set_file_name("railplan-report.txt").save_file()
                     {
                         match std::fs::write(p, &text) {
                             Ok(()) => {
-                                self.notify(lang::tr!("Rapport enregistré", "Report saved"), ToastKind::Success)
+                                self.notify(lang::tr!("Rapport enregistré", "Report saved", "Bericht gespeichert"), ToastKind::Success)
                             }
                             Err(e) => self.notify(
-                                lang::trf!("Enregistrement impossible : {e}", "Cannot save: {e}"),
+                                lang::trf!("Enregistrement impossible : {e}", "Cannot save: {e}", "Speichern nicht möglich: {e}"),
                                 ToastKind::Error,
                             ),
                         }
                     }
-                    ui.hyperlink_to(lang::tr!("Page des problèmes sur GitHub", "Issues page on GitHub"), ISSUES);
+                    ui.hyperlink_to(lang::tr!("Page des problèmes sur GitHub", "Issues page on GitHub", "Problemseite auf GitHub"), ISSUES);
                 });
                 ui.label(
                     RichText::new(lang::tr!(
                         "Cette page est publique, et demande un compte GitHub.",
-                        "That page is public, and asks for a GitHub account."
+                        "That page is public, and asks for a GitHub account.", "Diese Seite ist öffentlich und verlangt ein GitHub-Konto."
                     ))
                     .small()
                     .color(pal.text_weak),

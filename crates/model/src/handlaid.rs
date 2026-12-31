@@ -259,12 +259,13 @@ pub fn turnout_pieces(
     at: Vec2,
     t: Turnout,
 ) -> Result<(Vec<(PartDef, Pose)>, usize), String> {
-    let p = layout.part(id).ok_or(lang::tr!("pièce introuvable", "piece not found"))?;
+    let p = layout.part(id).ok_or(lang::tr!("pièce introuvable", "piece not found", "Teil nicht gefunden"))?;
     let def = layout.def_of(p);
     if def.system != FLEX_SYSTEM || def.ends.len() != 2 {
         return Err(lang::tr!(
             "Un aiguillage fait main se pose dans de la voie flexible",
-            "A hand-laid turnout goes into flexible track"
+            "A hand-laid turnout goes into flexible track",
+            "Eine Selbstbauweiche wird in Flexgleis eingebaut"
         )
         .into());
     }
@@ -276,6 +277,7 @@ pub fn turnout_pieces(
         return Err(lang::trf!(
             "Il faut {} de voie flexible d'un seul tenant",
             "{} of flexible track in one piece is needed",
+            "{0} Flexgleis aus einem Stück sind nötig",
             crate::units::len(size.length)
         ));
     }
@@ -319,12 +321,13 @@ pub fn turnout_pieces(
     segments.extend(more);
     let ends = vec![Pose::new(Vec2::ZERO, PI), end1, end2];
     let tight = flex::min_radius(&segments).unwrap_or(size.radius);
-    let side = if t.left { lang::tr!("gauche", "left") } else { lang::tr!("droit", "right") };
+    let side = if t.left { lang::tr!("gauche", "left", "links") } else { lang::tr!("droit", "right", "rechts") };
     let number = format!("{:.1}", t.number).replace('.', lang::point());
     let number = number.trim_end_matches(&format!("{}0", lang::point()));
     let description = lang::trf!(
         "Aiguillage fait main {side} 1:{number} R={tight:.0} mm",
-        "Hand-laid turnout {side} 1:{number} R={tight:.0} mm"
+        "Hand-laid turnout {side} 1:{number} R={tight:.0} mm",
+        "Selbstbauweiche {side} 1:{number} R={tight:.0} mm"
     );
     let turnout = PartDef {
         id: format!("{HANDLAID_SYSTEM}/{description}-{:08x}", stamp(&ends)),
@@ -335,7 +338,7 @@ pub fn turnout_pieces(
         category: HANDLAID_SYSTEM.into(),
         kind: catalog::classify(3, &segments),
         routes: vec![
-            Route { name: lang::tr!("Normal", "Normal").into(), segments: (0..split).collect() },
+            Route { name: lang::tr!("Normal", "Normal", "Normal").into(), segments: (0..split).collect() },
             Route { name: "Reverse".into(), segments: (split..segments.len()).collect() },
         ],
         segments,
@@ -404,7 +407,15 @@ fn scale_def(def: &PartDef, scale: &str, k: f64) -> PartDef {
     let segments: Vec<Segment> = def.segments.iter().map(|s| scale_segment(s, k)).collect();
     let flexible = def.ends.len() == 2 && def.mover.is_none();
     let (system, description) = if flexible {
-        (FLEX_SYSTEM, lang::trf!("Voie flexible {:.0} mm", "Flexible track {:.0} mm", flex::length(&segments)))
+        (
+            FLEX_SYSTEM,
+            lang::trf!(
+                "Voie flexible {:.0} mm",
+                "Flexible track {:.0} mm",
+                "Flexgleis {0:.0} mm",
+                flex::length(&segments)
+            ),
+        )
     } else {
         (HANDLAID_SYSTEM, format!("{} {scale}", def.kind.label()))
     };

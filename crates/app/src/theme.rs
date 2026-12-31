@@ -101,14 +101,14 @@ impl Palette {
 
     pub fn plan_label(name: &str) -> &'static str {
         match name {
-            "canvas" => lang::tr!("Fond", "Background"),
-            "dots" => lang::tr!("Points du fond", "Dots of the background"),
-            "table" => lang::tr!("Table", "Table"),
-            "ballast" => lang::tr!("Ballast", "Ballast"),
-            "ties" => lang::tr!("Traverses", "Sleepers"),
-            "rails" => lang::tr!("Rails", "Rails"),
-            "ends" => lang::tr!("Extrémités libres", "Free ends"),
-            _ => lang::tr!("Sélection et boutons", "Selection and buttons"),
+            "canvas" => lang::tr!("Fond", "Background", "Hintergrund"),
+            "dots" => lang::tr!("Points du fond", "Dots of the background", "Punkte des Hintergrunds"),
+            "table" => lang::tr!("Table", "Table", "Platte"),
+            "ballast" => lang::tr!("Ballast", "Ballast", "Schotter"),
+            "ties" => lang::tr!("Traverses", "Sleepers", "Schwellen"),
+            "rails" => lang::tr!("Rails", "Rails", "Schienen"),
+            "ends" => lang::tr!("Extrémités libres", "Free ends", "Freie Enden"),
+            _ => lang::tr!("Sélection et boutons", "Selection and buttons", "Auswahl und Schaltflächen"),
         }
     }
 }

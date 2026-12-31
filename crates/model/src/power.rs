@@ -160,13 +160,15 @@ impl Wiring {
                 None => {
                     let (id, name) = match b {
                         Some(&b) => (ZoneId::Block(b), layout.control.block(b).unwrap().name.clone()),
-                        None if bridge(parts[0]) => (ZoneId::Rest(parts[0]), lang::tr!("Pont", "Bridge").to_owned()),
+                        None if bridge(parts[0]) => {
+                            (ZoneId::Rest(parts[0]), lang::tr!("Pont", "Bridge", "Bühne").to_owned())
+                        }
                         None => {
                             rest += 1;
                             let name = if rest == 1 {
-                                lang::tr!("Voie principale", "Main line").into()
+                                lang::tr!("Voie principale", "Main line", "Hauptstrecke").into()
                             } else {
-                                lang::trf!("Voie principale {rest}", "Main line {rest}")
+                                lang::trf!("Voie principale {rest}", "Main line {rest}", "Hauptstrecke {rest}")
                             };
                             (ZoneId::Rest(parts[0]), name)
                         }
@@ -484,15 +486,20 @@ impl Power {
             }
             if self.on {
                 let d = t.decoder;
-                let way = if d.forward { lang::tr!("avant", "forward") } else { lang::tr!("arrière", "reverse") };
+                let way = if d.forward {
+                    lang::tr!("avant", "forward", "vorwärts")
+                } else {
+                    lang::tr!("arrière", "reverse", "rückwärts")
+                };
                 if old.is_none_or(|(o, s)| (o.address, o.steps, o.forward, s) != (d.address, d.steps, d.forward, step))
                 {
                     let what = if step == 0 {
-                        lang::trf!("Loco {} : arrêt", "Loco {}: stop", d.address)
+                        lang::trf!("Loco {} : arrêt", "Loco {}: stop", "Lok {0}: Halt", d.address)
                     } else {
                         lang::trf!(
                             "Loco {} : cran {step}/{}, marche {way}",
                             "Loco {}: step {step}/{}, {way}",
+                            "Lok {0}: Fahrstufe {step}/{1}, {way}",
                             d.address,
                             d.steps.count()
                         )
@@ -501,9 +508,14 @@ impl Power {
                 }
                 if old.is_none_or(|(o, _)| o.functions != d.functions) {
                     let on: Vec<String> = (0..5).filter(|&i| d.functions[i]).map(|i| format!("F{i}")).collect();
-                    let on = if on.is_empty() { lang::tr!("aucune", "none").into() } else { on.join(" ") };
+                    let on = if on.is_empty() { lang::tr!("aucune", "none", "keine").into() } else { on.join(" ") };
                     self.send(
-                        lang::trf!("Loco {} : fonctions {on}", "Loco {}: functions {on}", d.address),
+                        lang::trf!(
+                            "Loco {} : fonctions {on}",
+                            "Loco {}: functions {on}",
+                            "Lok {0}: Funktionen {on}",
+                            d.address
+                        ),
                         Packet::functions(d.address, d.functions),
                     );
                 }
@@ -541,6 +553,8 @@ pub fn advice(layout: &Layout, w: &Wiring, net: &Network, sim: &Sim) -> Vec<Advi
                  Mettez la boucle dans un canton à part, isolé à ses deux bouts.",
                 "Short circuit in “{}”: the track comes back on itself the other way round. Put the loop in a \
 block of its own, insulated at both ends.",
+                "Kurzschluss in „{0}“: Das Gleis kommt andersherum zu sich selbst zurück. Legen Sie die \
+                 Schleife in einen eigenen, an beiden Enden getrennten Block.",
                 z.name
             ),
         );
@@ -558,13 +572,18 @@ block of its own, insulated at both ends.",
         }
     }
     if set.system == System::Dcc && !bare.is_empty() {
-        let names: Vec<String> =
-            blocks.iter().filter(|z| bare.contains(&z.id)).map(|z| lang::trf!("« {} »", "“{}”", z.name)).collect();
+        let names: Vec<String> = blocks
+            .iter()
+            .filter(|z| bare.contains(&z.id))
+            .map(|z| lang::trf!("« {} »", "“{}”", "„{0}“", z.name))
+            .collect();
         add(
             true,
             lang::trf!(
                 "Les rails se croisent à l'entrée de {} : cochez « module de boucle » pour la boucle.",
                 "The rails cross at the way into {}: tick “loop module” for the loop.",
+                "An der Einfahrt in {0} kreuzen sich die Schienen: Kreuzen Sie für die Schleife \
+                 „Kehrschleifenmodul“ an.",
                 names.join(", ")
             ),
         );
@@ -576,6 +595,7 @@ block of its own, insulated at both ends.",
                 lang::trf!(
                     "« {} » doit être plus long que le plus long train ({:.0} cm).",
                     "“{}” must be longer than the longest train ({:.0} cm).",
+                    "„{0}“ muss länger sein als der längste Zug ({1:.0} cm).",
                     z.name,
                     longest / 10.0
                 ),
@@ -593,7 +613,8 @@ block of its own, insulated at both ends.",
                 lang::trf!(
                     "{} ont la même adresse {a} : ils obéissent ensemble.",
                     "{} have the same address {a}: they obey together.",
-                    names.join(lang::tr!(" et ", " and "))
+                    "{0} haben dieselbe Adresse {a}: Sie gehorchen gemeinsam.",
+                    names.join(lang::tr!(" et ", " and ", " und "))
                 ),
             );
         }
@@ -608,13 +629,15 @@ block of its own, insulated at both ends.",
                 if bare == 1 {
                     lang::tr!(
                         "Un aiguillage sans adresse : la centrale ne peut pas le commander.",
-                        "One turnout without an address: the command station cannot throw it."
+                        "One turnout without an address: the command station cannot throw it.",
+                        "Eine Weiche ohne Adresse: Die Zentrale kann sie nicht stellen."
                     )
                     .into()
                 } else {
                     lang::trf!(
                         "{bare} aiguillages sans adresse : la centrale ne peut pas les commander.",
-                        "{bare} turnouts without an address: the command station cannot throw them."
+                        "{bare} turnouts without an address: the command station cannot throw them.",
+                        "{bare} Weichen ohne Adresse: Die Zentrale kann sie nicht stellen."
                     )
                 },
             );
@@ -624,7 +647,8 @@ block of its own, insulated at both ends.",
                 false,
                 lang::tr!(
                     "Des aiguillages ont la même adresse : ils basculeront ensemble.",
-                    "Some turnouts have the same address: they will be thrown together."
+                    "Some turnouts have the same address: they will be thrown together.",
+                    "Einige Weichen haben dieselbe Adresse: Sie werden gemeinsam gestellt."
                 )
                 .into(),
             );
@@ -636,7 +660,9 @@ block of its own, insulated at both ends.",
                 "Un seul circuit : tous les trains roulent ensemble, dans le même sens. \
              Créez des cantons pour les commander séparément.",
                 "A single circuit: all trains run together, in the same direction. Create blocks to control \
-them separately."
+them separately.",
+                "Ein einziger Stromkreis: Alle Züge fahren gemeinsam in dieselbe Richtung. Legen Sie Blöcke \
+                 an, um sie einzeln zu steuern."
             )
             .into(),
         );

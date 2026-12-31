@@ -63,7 +63,8 @@ impl RailApp {
                 None => self.notify(
                     lang::tr!(
                         "Cliquez d'abord une extrémité libre (point orange)",
-                        "First click a free end (orange dot)"
+                        "First click a free end (orange dot)",
+                        "Klicken Sie zuerst ein freies Ende an (oranger Punkt)"
                     ),
                     ToastKind::Info,
                 ),
@@ -75,12 +76,14 @@ impl RailApp {
             let msg = if hovered_end.is_some() {
                 lang::tr!(
                     "Ces deux extrémités ne se font pas face : impossible de les relier en douceur",
-                    "These two ends do not face each other: no smooth track can join them"
+                    "These two ends do not face each other: no smooth track can join them",
+                    "Diese beiden Enden liegen einander nicht gegenüber: Sie lassen sich nicht sanft verbinden"
                 )
             } else {
                 lang::tr!(
                     "Placez la fin de la voie devant l'extrémité de départ",
-                    "Put the end of the track in front of the start"
+                    "Put the end of the track in front of the start",
+                    "Setzen Sie das Ende des Gleises vor den Anfang"
                 )
             };
             self.notify(msg, ToastKind::Error);
@@ -93,7 +96,11 @@ impl RailApp {
         if plan.joins.is_some() {
             self.flex.from = None;
             self.notify(
-                lang::tr!("Voies reliées par de la voie flexible ✔", "Tracks joined by flexible track ✔"),
+                lang::tr!(
+                    "Voies reliées par de la voie flexible ✔",
+                    "Tracks joined by flexible track ✔",
+                    "Gleise mit Flexgleis verbunden ✔"
+                ),
                 ToastKind::Success,
             );
         } else {
@@ -131,16 +138,16 @@ impl RailApp {
         let gauge = catalog::gauge_mm(&plan.scale);
         let r = flex::min_radius(&plan.segments);
         let tight = r.is_some_and(|r| r < flex::min_comfortable_radius(gauge));
-        let mut text = lang::trf!("Flexible {}", "Flexible {}", cm(flex::length(&plan.segments)));
+        let mut text = lang::trf!("Flexible {}", "Flexible {}", "Flexgleis {0}", cm(flex::length(&plan.segments)));
         match r {
             Some(r) if r < 20_000.0 => text += &format!(" · rayon {}", cm(r)),
-            _ => text += lang::tr!(" · droite", " · straight"),
+            _ => text += lang::tr!(" · droite", " · straight", " · gerade"),
         }
         if tight {
-            text += lang::tr!(" — trop serré", " — too tight");
+            text += lang::tr!(" — trop serré", " — too tight", " — zu eng");
         }
         if plan.joins.is_some() {
-            text += lang::tr!(" · clic : relier", " · click: join");
+            text += lang::tr!(" · clic : relier", " · click: join", " · Klick: verbinden");
         }
         let at = self.cam.to_screen(w) + UVec2::new(16.0, 16.0);
         let color = if tight { pal.error } else { pal.text };

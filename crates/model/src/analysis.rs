@@ -58,7 +58,12 @@ impl BomLine {
     /// What to type in a shop's search box.
     pub fn search(&self) -> String {
         if self.is_flex() {
-            return lang::trf!("voie flexible {}", "flexible track {}", self.scale.replace("HO", "H0"));
+            return lang::trf!(
+                "voie flexible {}",
+                "flexible track {}",
+                "Flexgleis {0}",
+                self.scale.replace("HO", "H0")
+            );
         }
         let brand = self.system.split_whitespace().next().unwrap_or("");
         let what = if self.article.is_empty() { catalog::describe(&self.description) } else { self.article.clone() };
@@ -205,7 +210,7 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
             article: def.article.clone(),
             scale: def.scale.clone(),
             description: if flex {
-                lang::tr!("Voie flexible", "Flexible track").into()
+                lang::tr!("Voie flexible", "Flexible track", "Flexgleis").into()
             } else {
                 crate::pieces::whole_description(&def.description).to_owned()
             },

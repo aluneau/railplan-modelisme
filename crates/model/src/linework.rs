@@ -147,15 +147,26 @@ impl Layout {
 
     /// Cut a line in two near `at`. An area is opened there and becomes a line.
     pub fn cut_line(&mut self, id: DecorId, at: Vec2) -> Result<Vec<DecorId>, &'static str> {
-        let d = self.drawing(id).ok_or(lang::tr!("Cet élément n'existe plus", "This item no longer exists"))?;
-        let pts =
-            path(d).ok_or(lang::tr!("Seuls les traits et les zones se coupent", "Only lines and areas can be cut"))?;
+        let d = self.drawing(id).ok_or(lang::tr!(
+            "Cet élément n'existe plus",
+            "This item no longer exists",
+            "Dieses Element gibt es nicht mehr"
+        ))?;
+        let pts = path(d).ok_or(lang::tr!(
+            "Seuls les traits et les zones se coupent",
+            "Only lines and areas can be cut",
+            "Nur Linien und Flächen lassen sich trennen"
+        ))?;
         let total = *lengths(&pts).last().unwrap();
         let s = nearest(&pts, at).0;
         let parts = if d.shape.is_area() {
             vec![stretch(d, s, s + total)]
         } else if s < 1.0 || s > total - 1.0 {
-            return Err(lang::tr!("Coupez un peu plus loin du bout", "Cut a little farther from the end"));
+            return Err(lang::tr!(
+                "Coupez un peu plus loin du bout",
+                "Cut a little farther from the end",
+                "Trennen Sie etwas weiter vom Ende entfernt"
+            ));
         } else {
             vec![stretch(d, 0.0, s), stretch(d, s, total)]
         };
@@ -165,9 +176,16 @@ impl Layout {
 
     /// Take away the piece of a line under `at`, up to where other drawings cross it on either side.
     pub fn trim_line(&mut self, id: DecorId, at: Vec2) -> Result<Vec<DecorId>, &'static str> {
-        let d = self.drawing(id).ok_or(lang::tr!("Cet élément n'existe plus", "This item no longer exists"))?;
-        let pts = path(d)
-            .ok_or(lang::tr!("Seuls les traits et les zones se rognent", "Only lines and areas can be trimmed"))?;
+        let d = self.drawing(id).ok_or(lang::tr!(
+            "Cet élément n'existe plus",
+            "This item no longer exists",
+            "Dieses Element gibt es nicht mehr"
+        ))?;
+        let pts = path(d).ok_or(lang::tr!(
+            "Seuls les traits et les zones se rognent",
+            "Only lines and areas can be trimmed",
+            "Nur Linien und Flächen lassen sich stutzen"
+        ))?;
         let total = *lengths(&pts).last().unwrap();
         let s = nearest(&pts, at).0;
         let mut cuts: Vec<f64> = self
@@ -185,7 +203,8 @@ impl Layout {
             if cuts.len() < 2 {
                 return Err(lang::tr!(
                     "Il faut que deux traits croisent ce contour",
-                    "Two lines must cross this outline"
+                    "Two lines must cross this outline",
+                    "Zwei Linien müssen diesen Umriss kreuzen"
                 ));
             }
             // what stays runs from the crossing after the click, round to the one before it
@@ -194,7 +213,11 @@ impl Layout {
             vec![stretch(d, from.rem_euclid(total), from.rem_euclid(total) + (total - (from - to)))]
         } else {
             if cuts.is_empty() {
-                return Err(lang::tr!("Aucun autre trait ne croise celui-ci", "No other line crosses this one"));
+                return Err(lang::tr!(
+                    "Aucun autre trait ne croise celui-ci",
+                    "No other line crosses this one",
+                    "Keine andere Linie kreuzt diese"
+                ));
             }
             vec![before.and_then(|b| stretch(d, 0.0, b)), after.and_then(|a| stretch(d, a, total))]
         };
@@ -206,7 +229,11 @@ impl Layout {
     pub fn join_lines(&mut self, a: DecorId, b: DecorId) -> Result<DecorId, &'static str> {
         let line = |id| match self.drawing(id) {
             Some(d @ Decor { shape: Shape::Line { pts, .. }, .. }) => Ok((d, pts.clone())),
-            _ => Err(lang::tr!("Seuls les traits se joignent", "Only lines can be joined")),
+            _ => Err(lang::tr!(
+                "Seuls les traits se joignent",
+                "Only lines can be joined",
+                "Nur Linien lassen sich verbinden"
+            )),
         };
         let ((da, mut pa), (db, mut pb)) = (line(a)?, line(b)?);
         let mut style = da.style;
@@ -214,7 +241,8 @@ impl Layout {
             if pa.len() < 3 {
                 return Err(lang::tr!(
                     "Il faut au moins trois points pour fermer un trait",
-                    "Closing a line takes at least three points"
+                    "Closing a line takes at least three points",
+                    "Zum Schließen braucht eine Linie mindestens drei Punkte"
                 ));
             }
             if style.join == Join::Arc {
@@ -264,9 +292,16 @@ impl Layout {
 
     /// A copy of a line or area at a distance: left of a line, outside an area, when positive.
     pub fn parallel_line(&mut self, id: DecorId, distance: f64) -> Result<DecorId, &'static str> {
-        let d = self.drawing(id).ok_or(lang::tr!("Cet élément n'existe plus", "This item no longer exists"))?;
-        let too_far =
-            lang::tr!("Trop près : la copie se replierait sur elle-même", "Too close: the copy would fold over itself");
+        let d = self.drawing(id).ok_or(lang::tr!(
+            "Cet élément n'existe plus",
+            "This item no longer exists",
+            "Dieses Element gibt es nicht mehr"
+        ))?;
+        let too_far = lang::tr!(
+            "Trop près : la copie se replierait sur elle-même",
+            "Too close: the copy would fold over itself",
+            "Zu nah: Die Kopie würde sich selbst überschneiden"
+        );
         let shape = match &d.shape {
             Shape::Circle { center, radius, preset, label } => {
                 if radius + distance < 1.0 {
@@ -297,7 +332,8 @@ impl Layout {
             _ => {
                 return Err(lang::tr!(
                     "Seuls les traits et les zones ont une parallèle",
-                    "Only lines and areas have a parallel"
+                    "Only lines and areas have a parallel",
+                    "Nur Linien und Flächen haben eine Parallele"
                 ));
             }
         };

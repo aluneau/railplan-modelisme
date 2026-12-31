@@ -117,11 +117,16 @@ impl Control {
     pub fn add_block(&mut self) -> u32 {
         let id = self.blocks.iter().map(|b| b.id).max().unwrap_or(0) + 1;
         let mut n = self.blocks.len() + 1;
-        while self.blocks.iter().any(|b| b.name == lang::trf!("Canton {n}", "Block {n}")) {
+        while self.blocks.iter().any(|b| b.name == lang::trf!("Canton {n}", "Block {n}", "Block {n}")) {
             n += 1;
         }
         let color = BLOCK_COLORS[(id as usize - 1) % BLOCK_COLORS.len()];
-        self.blocks.push(Block { id, name: lang::trf!("Canton {n}", "Block {n}"), parts: Vec::new(), color });
+        self.blocks.push(Block {
+            id,
+            name: lang::trf!("Canton {n}", "Block {n}", "Block {n}"),
+            parts: Vec::new(),
+            color,
+        });
         id
     }
 
@@ -168,10 +173,16 @@ impl Control {
     pub fn add_sensor(&mut self, part: PartId, path: usize, s: f64) -> u32 {
         let id = self.sensors.iter().map(|x| x.id).max().unwrap_or(0) + 1;
         let mut n = self.sensors.len() + 1;
-        while self.sensors.iter().any(|x| x.name == lang::trf!("Détecteur {n}", "Detector {n}")) {
+        while self.sensors.iter().any(|x| x.name == lang::trf!("Détecteur {n}", "Detector {n}", "Melder {n}")) {
             n += 1;
         }
-        self.sensors.push(Sensor { id, name: lang::trf!("Détecteur {n}", "Detector {n}"), part, path, s });
+        self.sensors.push(Sensor {
+            id,
+            name: lang::trf!("Détecteur {n}", "Detector {n}", "Melder {n}"),
+            part,
+            path,
+            s,
+        });
         id
     }
 
@@ -183,7 +194,7 @@ impl Control {
 
     pub fn add_button(&mut self, at: Vec2) -> u32 {
         let id = self.buttons.iter().map(|x| x.id).max().unwrap_or(0) + 1;
-        let name = lang::trf!("Bouton {id}", "Button {id}");
+        let name = lang::trf!("Bouton {id}", "Button {id}", "Taste {id}");
         let (on_script, off_script) = Default::default();
         self.buttons.push(Button { id, name, at, on: Vec::new(), off: Vec::new(), on_script, off_script });
         id

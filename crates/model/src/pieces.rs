@@ -49,7 +49,7 @@ impl TrackLook {
 // ------------------------------------------------------------------ cutting
 
 const CUT: char = '✂';
-const CUT_WORDS: [&str; 2] = [", coupée", ", cut"];
+const CUT_WORDS: [&str; 3] = [", coupée", ", cut", ", gekürzt"];
 
 /// A cut piece: the whole one it comes from, how much track that one has, and how much is left here (mm).
 pub fn cut_of(id: &str) -> Option<(&str, f64, f64)> {
@@ -93,7 +93,10 @@ fn as_cut(mut def: PartDef, from: &PartDef) -> PartDef {
     def.system = from.system.clone();
     def.article = from.article.clone();
     def.category = from.category.clone();
-    def.description = format!("{}{}", whole_description(&from.description), CUT_WORDS[lang::en() as usize]);
+    def.description = format!("{}{}", whole_description(&from.description), {
+        let [fr, en, de] = CUT_WORDS;
+        lang::pick(fr, en, de)
+    });
     def
 }
 
@@ -111,19 +114,34 @@ impl Layout {
     /// Cut a piece near `at`: track with two ends anywhere, turnouts and crossings on a branch, clear
     /// of the points. Returns the piece that was cut and the new one.
     pub fn cut_part(&mut self, id: PartId, at: Vec2) -> Result<[PartId; 2], &'static str> {
-        let p = self.part(id).ok_or(lang::tr!("Cette pièce n'existe plus", "This piece no longer exists"))?;
+        let p = self.part(id).ok_or(lang::tr!(
+            "Cette pièce n'existe plus",
+            "This piece no longer exists",
+            "Dieses Teil gibt es nicht mehr"
+        ))?;
         let def = self.def_of(p).clone();
         if def.mover.is_some() || def.ends.len() < 2 {
-            return Err(lang::tr!("Cette pièce ne se coupe pas", "This piece cannot be cut"));
+            return Err(lang::tr!(
+                "Cette pièce ne se coupe pas",
+                "This piece cannot be cut",
+                "Dieses Teil lässt sich nicht trennen"
+            ));
         }
         if def.ends.len() > 2 {
             return self.cut_branch(id, &def, at);
         }
         let world = self.world_segments(p);
         let ends = self.world_end(id, 0).zip(self.world_end(id, 1));
-        let (e0, e1) = ends.ok_or(lang::tr!("Cette pièce ne se coupe pas", "This piece cannot be cut"))?;
-        let (a, b, cut) = flex::split(&world, e0.pos, at)
-            .ok_or(lang::tr!("Coupez un peu plus loin des extrémités", "Cut a little farther from the ends"))?;
+        let (e0, e1) = ends.ok_or(lang::tr!(
+            "Cette pièce ne se coupe pas",
+            "This piece cannot be cut",
+            "Dieses Teil lässt sich nicht trennen"
+        ))?;
+        let (a, b, cut) = flex::split(&world, e0.pos, at).ok_or(lang::tr!(
+            "Coupez un peu plus loin des extrémités",
+            "Cut a little farther from the ends",
+            "Trennen Sie etwas weiter von den Enden entfernt"
+        ))?;
         let halves =
             [flex_part(&def.scale, &a, e0, cut), flex_part(&def.scale, &b, Pose::new(cut.pos, cut.heading + PI), e1)];
         let named = |d: PartDef| if def.system == crate::FLEX_SYSTEM { d } else { as_cut(d, &def) };
@@ -134,7 +152,8 @@ impl Layout {
     fn cut_branch(&mut self, id: PartId, def: &PartDef, at: Vec2) -> Result<[PartId; 2], &'static str> {
         let too_close = lang::tr!(
             "Coupez sur une branche, à l'écart du croisement des voies",
-            "Cut on a branch, clear of where the tracks cross"
+            "Cut on a branch, clear of where the tracks cross",
+            "Trennen Sie auf einem Zweig, abseits der Stelle, wo sich die Gleise kreuzen"
         );
         let place = self.part(id).unwrap().transform;
         let at = place.inverse_apply(at);
@@ -157,7 +176,11 @@ impl Layout {
         };
         let end = if to_last { last } else { first }.unwrap();
         if s < 5.0 || len - s < 5.0 {
-            return Err(lang::tr!("Coupez un peu plus loin des extrémités", "Cut a little farther from the ends"));
+            return Err(lang::tr!(
+                "Coupez un peu plus loin des extrémités",
+                "Cut a little farther from the ends",
+                "Trennen Sie etwas weiter von den Enden entfernt"
+            ));
         }
         let (keep, off) = if to_last {
             (part_of(seg, 0.0, s), part_of(seg, s, len))

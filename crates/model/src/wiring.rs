@@ -145,18 +145,22 @@ pub fn supply(layout: &Layout, w: &Wiring, power: &Power, sim: &Sim) -> Diagram 
     let n = w.zones.len().max(1) as f32;
     let height = 40.0 + n * ROW;
     let mut d = Diagram {
-        title: lang::tr!("Alimentation de la voie", "Track power supply").into(),
+        title: lang::tr!("Alimentation de la voie", "Track power supply", "Stromversorgung der Gleise").into(),
         size: (800.0, height),
         ..Default::default()
     };
     let on = |z: ZoneId| !power.tripped.contains(&z) && if dcc { power.on } else { power.volts_of(z).abs() > 0.1 };
     if dcc {
-        let state = if power.on { lang::tr!("sous tension", "on") } else { lang::tr!("courant coupé", "power cut") };
+        let state = if power.on {
+            lang::tr!("sous tension", "on", "ein")
+        } else {
+            lang::tr!("courant coupé", "power cut", "Strom aus")
+        };
         d.case(
             (10.0, 30.0),
             (150.0, height - 60.0),
-            lang::tr!("Centrale DCC", "DCC command station"),
-            &[lang::tr!("et son booster", "and its booster").into(), state.into()],
+            lang::tr!("Centrale DCC", "DCC command station", "DCC-Zentrale"),
+            &[lang::tr!("et son booster", "and its booster", "und ihr Booster").into(), state.into()],
         );
         let end = 30.0 + (n - 1.0) * ROW + 62.0;
         d.wire(Ink::Red, power.on, &[(160.0, 46.0), (190.0, 46.0), (190.0, end - 26.0)]);
@@ -165,10 +169,15 @@ pub fn supply(layout: &Layout, w: &Wiring, power: &Power, sim: &Sim) -> Diagram 
         d.case(
             (10.0, 30.0),
             (150.0, height - 60.0),
-            lang::tr!("Transformateur", "Transformer"),
+            lang::tr!("Transformateur", "Transformer", "Trafo"),
             &[
-                lang::tr!("230 V → basse tension", "230 V → low voltage").into(),
-                lang::tr!("un seul, ou un par régulateur", "a single one, or one per throttle").into(),
+                lang::tr!("230 V → basse tension", "230 V → low voltage", "230 V → Kleinspannung").into(),
+                lang::tr!(
+                    "un seul, ou un par régulateur",
+                    "a single one, or one per throttle",
+                    "ein einziger oder einer je Fahrregler"
+                )
+                .into(),
             ],
         );
     }
@@ -180,25 +189,35 @@ pub fn supply(layout: &Layout, w: &Wiring, power: &Power, sim: &Sim) -> Diagram 
         let (title, lines) = if dcc {
             if has_module {
                 (
-                    lang::tr!("Module de boucle", "Loop module"),
-                    vec![lang::tr!("inverse la polarité seul", "reverses polarity by itself").to_owned()],
+                    lang::tr!("Module de boucle", "Loop module", "Kehrschleifenmodul"),
+                    vec![
+                        lang::tr!("inverse la polarité seul", "reverses polarity by itself", "polt von selbst um")
+                            .to_owned(),
+                    ],
                 )
             } else {
                 (
-                    lang::tr!("Détecteur", "Detector"),
-                    vec![lang::tr!("d'occupation (facultatif)", "of occupation (optional)").to_owned()],
+                    lang::tr!("Détecteur", "Detector", "Melder"),
+                    vec![
+                        lang::tr!(
+                            "d'occupation (facultatif)",
+                            "of occupation (optional)",
+                            "für Besetztmeldung (freiwillig)"
+                        )
+                        .to_owned(),
+                    ],
                 )
             }
         } else {
             let v = power.volts_of(z.id);
             let way = if v.abs() < 0.1 {
-                lang::tr!("arrêt", "stop")
+                lang::tr!("arrêt", "stop", "Halt")
             } else if v > 0.0 {
-                lang::tr!("sens +", "forward")
+                lang::tr!("sens +", "forward", "vorwärts")
             } else {
-                lang::tr!("sens −", "reverse")
+                lang::tr!("sens −", "reverse", "rückwärts")
             };
-            (lang::tr!("Régulateur", "Throttle"), vec![format!("{} · {way}", volts(v))])
+            (lang::tr!("Régulateur", "Throttle", "Fahrregler"), vec![format!("{} · {way}", volts(v))])
         };
         d.case((250.0, y + 14.0), (150.0, 62.0), title, &lines);
         if dcc {
@@ -216,7 +235,7 @@ pub fn supply(layout: &Layout, w: &Wiring, power: &Power, sim: &Sim) -> Diagram 
         d.dot((560.0, top), Ink::Red);
         d.dot((560.0, low), Ink::Blue);
         let state = if power.tripped.contains(&z.id) {
-            lang::tr!(" · COURT-CIRCUIT", " · SHORT CIRCUIT").to_owned()
+            lang::tr!(" · COURT-CIRCUIT", " · SHORT CIRCUIT", " · KURZSCHLUSS").to_owned()
         } else {
             let on: Vec<&str> = sim
                 .trains
@@ -234,6 +253,7 @@ pub fn supply(layout: &Layout, w: &Wiring, power: &Power, sim: &Sim) -> Diagram 
             lang::trf!(
                 "{:.1} m · {} raccordement{}",
                 "{:.1} m · {} feed{}",
+                "{0:.1} m · {1} [[Einspeisung|Einspeisungen]]{2:.0}",
                 z.length / 1000.0,
                 z.feeds.len(),
                 if z.feeds.len() > 1 { "s" } else { "" }
@@ -244,14 +264,16 @@ pub fn supply(layout: &Layout, w: &Wiring, power: &Power, sim: &Sim) -> Diagram 
     if !w.cuts.is_empty() {
         d.notes.push(lang::trf!(
             "Entre deux circuits, isolez les deux rails. Joints à préparer : {}, marqués d'un double trait sur le plan.", "Between two circuits, insulate both rails. Joints to prepare: {}, marked by a double line on \
-the plan.",
+the plan.", "Zwischen zwei Stromkreisen beide Schienen trennen. Vorzubereitende Trennstellen: {0}, auf \
+             dem Plan mit doppeltem Strich markiert.",
             w.cuts.len()
         ));
     }
     d.notes.push(
         lang::tr!(
             "Un raccordement tous les 2 m environ garde une tension régulière.",
-            "A feed every 2 m or so keeps the voltage even."
+            "A feed every 2 m or so keeps the voltage even.",
+            "Etwa alle 2 m eine Einspeisung hält die Spannung gleichmäßig."
         )
         .into(),
     );
@@ -259,14 +281,16 @@ the plan.",
         d.notes.push(
             lang::tr!(
                 "La voie porte en permanence le courant et les ordres ; chaque décodeur ne suit que son adresse.",
-                "The track always carries both power and commands; each decoder only follows its own address."
+                "The track always carries both power and commands; each decoder only follows its own address.",
+                "Das Gleis führt ständig Strom und Befehle; jeder Decoder folgt nur seiner eigenen Adresse."
             )
             .into(),
         );
     } else {
         d.notes.push(
             lang::tr!("Le rail de droite dans le sens de la marche est positif : inverser la tension inverse tous les trains du circuit.", "The right-hand rail in the direction of travel is positive: reversing the voltage reverses \
-every train on the circuit.")
+every train on the circuit.", "Die in Fahrtrichtung rechte Schiene ist positiv: Umpolen der Spannung kehrt alle Züge des \
+             Stromkreises um.")
                 .into(),
         );
     }
@@ -282,12 +306,17 @@ pub fn turnout(layout: &Layout, net: &Network, sim: &Sim, part: PartId, name: &s
     let height = 120.0 + rows * 50.0;
     let mut d = Diagram { title: name.to_owned(), size: (760.0, height), ..Default::default() };
     let label = |k: usize| match (k, positions) {
-        (0, _) => lang::tr!("Direct", "Straight").to_owned(),
-        (_, 2) => lang::tr!("Dévié", "Diverging").to_owned(),
-        _ => lang::trf!("Dévié {k}", "Diverging {k}"),
+        (0, _) => lang::tr!("Direct", "Straight", "Gerade").to_owned(),
+        (_, 2) => lang::tr!("Dévié", "Diverging", "Abzweig").to_owned(),
+        _ => lang::trf!("Dévié {k}", "Diverging {k}", "Abzweig {k}"),
     };
     let row = |k: usize| 76.0 + k as f32 * 50.0;
-    d.case((560.0, 20.0), (190.0, height - 40.0), lang::tr!("Moteur d'aiguillage", "Turnout motor"), &[]);
+    d.case(
+        (560.0, 20.0),
+        (190.0, height - 40.0),
+        lang::tr!("Moteur d'aiguillage", "Turnout motor", "Weichenantrieb"),
+        &[],
+    );
     let coil = |d: &mut Diagram, k: usize| {
         d.items.push(Item::Coil { at: (600.0, row(k) - 9.0), size: (70.0, 18.0), live: pulse && k == pos });
         d.text((710.0, row(k)), 11.0, 0.5, label(k));
@@ -295,16 +324,21 @@ pub fn turnout(layout: &Layout, net: &Network, sim: &Sim, part: PartId, name: &s
     if dcc {
         let motor = layout.control.motor(part);
         let on = motor.is_some();
-        let address = motor.map_or(lang::tr!("sans adresse", "no address").to_owned(), |m| {
-            lang::trf!("adresse {}", "address {}", m.address)
+        let address = motor.map_or(lang::tr!("sans adresse", "no address", "keine Adresse").to_owned(), |m| {
+            lang::trf!("adresse {}", "address {}", "Adresse {0}", m.address)
         });
-        d.case((10.0, 20.0), (170.0, height - 40.0), lang::tr!("Centrale DCC", "DCC command station"), &[]);
+        d.case(
+            (10.0, 20.0),
+            (170.0, height - 40.0),
+            lang::tr!("Centrale DCC", "DCC command station", "DCC-Zentrale"),
+            &[],
+        );
         d.wire(Ink::Red, on, &[(180.0, 60.0), (270.0, 60.0)]);
         d.wire(Ink::Blue, on, &[(180.0, 84.0), (270.0, 84.0)]);
         d.case(
             (270.0, 20.0),
             (170.0, height - 40.0),
-            lang::tr!("Décodeur d'accessoires", "Accessory decoder"),
+            lang::tr!("Décodeur d'accessoires", "Accessory decoder", "Zubehördecoder"),
             &[address],
         );
         for k in 0..positions {
@@ -323,11 +357,14 @@ pub fn turnout(layout: &Layout, net: &Network, sim: &Sim, part: PartId, name: &s
                 Some(p) => lang::trf!(
                     "Dernier ordre pour cette position : {} (dernier octet : contrôle).",
                     "Last command for this position: {} (last byte: check).",
+                    "Letzter Befehl für diese Stellung: {0} (letztes Byte: Prüfung).",
                     p.binary()
                 ),
                 None => lang::trf!(
                     "L'adresse {} n'existe pas en DCC : donnez-en une de 1 à {}. Aucun ordre n'est envoyé.",
                     "Address {} does not exist in DCC: give one from 1 to {}. No command is sent.",
+                    "Die Adresse {0} gibt es bei DCC nicht: Vergeben Sie eine von 1 bis {1}. Es wird kein Befehl \
+                     gesendet.",
                     m.address,
                     crate::dcc::MAX_ACCESSORY
                 ),
@@ -337,7 +374,9 @@ pub fn turnout(layout: &Layout, net: &Network, sim: &Sim, part: PartId, name: &s
             lang::tr!(
                 "Le décodeur se branche sur la voie ou sur le bus de la centrale : aucun fil jusqu'au pupitre.",
                 "The decoder connects to the track or to the command station's bus: no wire to the control \
-panel."
+panel.",
+                "Der Decoder wird an das Gleis oder an den Bus der Zentrale angeschlossen: kein Kabel zum \
+                 Stellpult."
             )
             .into(),
         );
@@ -345,13 +384,18 @@ panel."
         d.case(
             (10.0, 20.0),
             (130.0, height - 40.0),
-            lang::tr!("Alimentation", "Supply"),
-            &[lang::tr!("16 V accessoires", "16 V accessories").into()],
+            lang::tr!("Alimentation", "Supply", "Versorgung"),
+            &[lang::tr!("16 V accessoires", "16 V accessories", "16 V Zubehör").into()],
         );
         d.text((132.0, 60.0), 11.0, 1.0, "L");
         d.text((132.0, height - 30.0), 11.0, 1.0, "0");
         d.case((250.0, 54.0), (180.0, height - 104.0), "", &[]);
-        d.text((340.0, 70.0 - 26.0), 13.0, 0.5, lang::tr!("Pupitre (poussoirs)", "Control panel (push buttons)"));
+        d.text(
+            (340.0, 70.0 - 26.0),
+            13.0,
+            0.5,
+            lang::tr!("Pupitre (poussoirs)", "Control panel (push buttons)", "Stellpult (Taster)"),
+        );
         let common = 40.0;
         d.wire(
             Ink::Yellow,
@@ -383,14 +427,17 @@ panel."
             lang::tr!(
                 "Fil jaune : 16 V commun. Un fil bleu par sens, relié au 0 (brun) le temps d'une pression.",
                 "Yellow wire: 16 V common. One blue wire per direction, connected to 0 (brown) while the button \
-is pressed."
+is pressed.",
+                "Gelbes Kabel: 16 V gemeinsam. Je Richtung ein blaues Kabel, mit 0 (braun) verbunden, \
+                 solange der Taster gedrückt ist."
             )
             .into(),
         );
         d.notes.push(
             lang::tr!(
                 "Le moteur a des contacts de fin de course : le courant se coupe une fois l'aiguille arrivée.",
-                "The motor has limit switches: the current stops once the points have moved."
+                "The motor has limit switches: the current stops once the points have moved.",
+                "Der Antrieb hat Endschalter: Der Strom wird abgeschaltet, sobald die Weiche umgelegt ist."
             )
             .into(),
         );
@@ -399,7 +446,8 @@ is pressed."
         d.notes.push(
             lang::tr!(
                 "Un aiguillage triple a en réalité deux moteurs, donc deux paires de commandes.",
-                "A three-way turnout really has two motors, so two pairs of commands."
+                "A three-way turnout really has two motors, so two pairs of commands.",
+                "Eine Dreiwegweiche hat in Wirklichkeit zwei Antriebe, also zwei Befehlspaare."
             )
             .into(),
         );
@@ -410,14 +458,23 @@ is pressed."
 /// A light signal, and the stop section before it.
 pub fn signal(layout: &Layout, sim: &Sim, index: usize) -> Diagram {
     let dcc = layout.power.system == System::Dcc;
-    let mut d =
-        Diagram { title: lang::trf!("Signal {}", "Signal {}", index + 1), size: (760.0, 340.0), ..Default::default() };
+    let mut d = Diagram {
+        title: lang::trf!("Signal {}", "Signal {}", "Signal {0}", index + 1),
+        size: (760.0, 340.0),
+        ..Default::default()
+    };
     let Some(s) = layout.signals.get(index) else { return d };
     let aspect = sim.aspect(s.part, s.end);
     let (feed, what) = if dcc {
-        (lang::tr!("Décodeur de signaux", "Signal decoder"), lang::tr!("branché sur la voie", "connected to the track"))
+        (
+            lang::tr!("Décodeur de signaux", "Signal decoder", "Signaldecoder"),
+            lang::tr!("branché sur la voie", "connected to the track", "am Gleis angeschlossen"),
+        )
     } else {
-        (lang::tr!("Alimentation", "Supply"), lang::tr!("16 V accessoires", "16 V accessories"))
+        (
+            lang::tr!("Alimentation", "Supply", "Versorgung"),
+            lang::tr!("16 V accessoires", "16 V accessories", "16 V Zubehör"),
+        )
     };
     d.case((10.0, 20.0), (150.0, 180.0), feed, &[what.into()]);
     d.case((560.0, 20.0), (130.0, 180.0), "Signal", &[]);
@@ -425,7 +482,7 @@ pub fn signal(layout: &Layout, sim: &Sim, index: usize) -> Diagram {
     // common positive wire
     d.wire(Ink::Grey, true, &[(160.0, 60.0), (660.0, 60.0), (660.0, 170.0)]);
     d.items.push(Item::Diode { at: (480.0, 60.0) });
-    d.text((165.0, 50.0), 11.0, 0.0, lang::tr!("+ commun", "+ common"));
+    d.text((165.0, 50.0), 11.0, 0.0, lang::tr!("+ commun", "+ common", "+ gemeinsam"));
     for (k, (a, ink)) in lamps.into_iter().enumerate() {
         let y = 98.0 + k as f32 * 36.0;
         let lit = a == aspect;
@@ -441,9 +498,9 @@ pub fn signal(layout: &Layout, sim: &Sim, index: usize) -> Diagram {
         at: (25.0, 160.0),
         size: (120.0, 26.0),
         label: if s.closed {
-            lang::tr!("Rendre automatique", "Make automatic")
+            lang::tr!("Rendre automatique", "Make automatic", "Auf Automatik stellen")
         } else {
-            lang::tr!("Mettre à l'arrêt", "Set to stop")
+            lang::tr!("Mettre à l'arrêt", "Set to stop", "Auf Halt stellen")
         }
         .into(),
         on: s.closed,
@@ -453,7 +510,8 @@ pub fn signal(layout: &Layout, sim: &Sim, index: usize) -> Diagram {
         d.notes.push(
             lang::tr!(
                 "Ce schéma est celui d'un signal lumineux. Le bras d'un sémaphore est mû par un moteur, à brancher selon sa notice.",
-                "This diagram is for a light signal. The arm of a semaphore is moved by a motor: wire it as its instructions say."
+                "This diagram is for a light signal. The arm of a semaphore is moved by a motor: wire it as its instructions say.", "Dieser Schaltplan gilt für ein Lichtsignal. Der Flügel eines Formsignals wird von einem \
+                 Antrieb bewegt: Schließen Sie ihn nach seiner Anleitung an."
             )
             .into(),
         );
@@ -464,10 +522,16 @@ pub fn signal(layout: &Layout, sim: &Sim, index: usize) -> Diagram {
     d.rail((20.0, low), (740.0, low));
     if dcc {
         d.rail((20.0, top), (740.0, top));
-        d.text((380.0, 240.0), 12.0, 0.5, lang::tr!("La voie reste alimentée", "The track stays powered"));
+        d.text(
+            (380.0, 240.0),
+            12.0,
+            0.5,
+            lang::tr!("La voie reste alimentée", "The track stays powered", "Das Gleis bleibt unter Strom"),
+        );
         d.notes.push(
             lang::tr!("En DCC on ne coupe pas la voie : c'est la centrale ou un ordinateur qui arrête la locomotive par un ordre.", "In DCC the track is not cut: the command station or a computer stops the locomotive with a \
-command.")
+command.", "Bei DCC wird das Gleis nicht abgeschaltet: Die Zentrale oder ein Computer hält die \
+             Lokomotive mit einem Befehl an.")
                 .into(),
         );
     } else {
@@ -484,21 +548,23 @@ command.")
             12.0,
             0.5,
             if stop {
-                lang::tr!("Section d'arrêt : coupée", "Stopping section: off")
+                lang::tr!("Section d'arrêt : coupée", "Stopping section: off", "Halteabschnitt: aus")
             } else {
-                lang::tr!("Section d'arrêt : alimentée", "Stopping section: on")
+                lang::tr!("Section d'arrêt : alimentée", "Stopping section: on", "Halteabschnitt: ein")
             },
         );
         d.notes.push(
             lang::tr!("Un relais, commandé avec le feu rouge, coupe un rail devant le signal : la locomotive s'y arrête faute de courant.", "A relay, worked with the red light, cuts one rail before the signal: the locomotive stops \
-there for lack of current.")
+there for lack of current.", "Ein Relais, das mit dem roten Licht schaltet, trennt eine Schiene vor dem Signal: Die \
+             Lokomotive bleibt dort ohne Strom stehen.")
                 .into(),
         );
     }
     d.notes.push(
         lang::tr!(
             "Une résistance par DEL, fournie avec le signal : ne branchez jamais une DEL sans elle.",
-            "One resistor per LED, supplied with the signal: never connect an LED without it."
+            "One resistor per LED, supplied with the signal: never connect an LED without it.",
+            "Je LED ein Widerstand, der dem Signal beiliegt: Schließen Sie nie eine LED ohne ihn an."
         )
         .into(),
     );
@@ -509,7 +575,7 @@ there for lack of current.")
 pub fn reversing_loop(system: System) -> Diagram {
     let dcc = system == System::Dcc;
     let mut d = Diagram {
-        title: lang::tr!("Boucle de retournement", "Reversing loop").into(),
+        title: lang::tr!("Boucle de retournement", "Reversing loop", "Kehrschleife").into(),
         size: (760.0, 260.0),
         ..Default::default()
     };
@@ -519,18 +585,35 @@ pub fn reversing_loop(system: System) -> Diagram {
         d.rail((270.0, y), (560.0, y));
         d.rail((580.0, y), (740.0, y));
     }
-    d.text((130.0, 45.0), 13.0, 0.5, lang::tr!("Voie principale", "Main line"));
-    d.text((415.0, 45.0), 13.0, 0.5, lang::tr!("Boucle, isolée aux deux bouts", "Loop, insulated at both ends"));
-    d.text((660.0, 45.0), 13.0, 0.5, lang::tr!("Retour à l'aiguillage", "Back to the turnout"));
+    d.text((130.0, 45.0), 13.0, 0.5, lang::tr!("Voie principale", "Main line", "Hauptstrecke"));
+    d.text(
+        (415.0, 45.0),
+        13.0,
+        0.5,
+        lang::tr!(
+            "Boucle, isolée aux deux bouts",
+            "Loop, insulated at both ends",
+            "Schleife, an beiden Enden getrennt"
+        ),
+    );
+    d.text((660.0, 45.0), 13.0, 0.5, lang::tr!("Retour à l'aiguillage", "Back to the turnout", "Zurück zur Weiche"));
     let (title, line) = if dcc {
         (
-            lang::tr!("Module de boucle", "Loop module"),
-            lang::tr!("inverse au passage du train", "reverses as the train passes"),
+            lang::tr!("Module de boucle", "Loop module", "Kehrschleifenmodul"),
+            lang::tr!(
+                "inverse au passage du train",
+                "reverses as the train passes",
+                "polt um, wenn der Zug durchfährt"
+            ),
         )
     } else {
         (
-            lang::tr!("Inverseur double", "Double-pole reversing switch"),
-            lang::tr!("à basculer pendant que le train est dans la boucle", "to throw while the train is in the loop"),
+            lang::tr!("Inverseur double", "Double-pole reversing switch", "Zweipoliger Umpolschalter"),
+            lang::tr!(
+                "à basculer pendant que le train est dans la boucle",
+                "to throw while the train is in the loop",
+                "umzulegen, während der Zug in der Schleife ist"
+            ),
         )
     };
     d.case((250.0, 170.0), (330.0, 64.0), title, &[line.into()]);
@@ -547,20 +630,25 @@ pub fn reversing_loop(system: System) -> Diagram {
         lang::tr!(
             "En revenant sur elle-même, la voie met le rail + en face du rail − : sans coupure, court-circuit.",
             "Coming back on itself, the track puts the + rail opposite the − rail: without a gap, a short \
-circuit."
+circuit.",
+            "Kommt das Gleis zu sich selbst zurück, trifft die Schiene + auf die Schiene −: ohne \
+             Trennstelle ein Kurzschluss."
         )
         .into(),
     );
     d.notes.push(
         lang::tr!(
             "La partie isolée doit être plus longue que le plus long train : une roue métallique relie les deux côtés.",
-            "The insulated part must be longer than the longest train: a metal wheel bridges both sides."
+            "The insulated part must be longer than the longest train: a metal wheel bridges both sides.",
+            "Der getrennte Teil muss länger sein als der längste Zug: Ein Metallrad überbrückt beide \
+             Seiten."
         )
         .into(),
     );
     if !dcc {
         d.notes.push(lang::tr!("Ici, la boucle est un canton : son régulateur fait office d'inverseur. Réglez-le pour l'entrée, puis inversez la voie principale avant la sortie.", "Here the loop is a block: its throttle acts as the reversing switch. Set it for the way in, \
-then reverse the main line before the way out.").into());
+then reverse the main line before the way out.", "Hier ist die Schleife ein Block: Ihr Fahrregler dient als Umpolschalter. Stellen Sie ihn \
+         für die Einfahrt ein, dann polen Sie vor der Ausfahrt die Hauptstrecke um.").into());
     }
     d
 }

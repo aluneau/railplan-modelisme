@@ -493,11 +493,12 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
         &lang::trf!(
             "Table {} · {} pièces · {:.2} m de voie · {total} feuilles {} {} à l'échelle 1:1",
             "Table {} · {} pieces · {:.2} m of track · {total} {} {} sheets at 1:1",
+            "Platte {0} · {1} [[Teil|Teile]] · {2:.2} m Gleis · {total} Blätter {3} {4} im Maßstab 1:1",
             layout.table.describe(),
             analysis.item_count(),
             analysis.track_length / 1000.0,
             paper.name,
-            if grid.page.0 > grid.page.1 { lang::tr!("paysage", "landscape") } else { "portrait" }
+            if grid.page.0 > grid.page.1 { lang::tr!("paysage", "landscape", "quer") } else { "portrait" }
         ),
     );
     let plan_box = (MARGIN, MARGIN, land.0 * 0.62, land.1 - 2.0 * MARGIN - 16.0);
@@ -531,13 +532,19 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
     let lx = plan_box.0 + plan_box.2 + 8.0;
     let mut ly = land.1 - MARGIN - 22.0;
     ov.fill_gray(0.0);
-    ov.text(lx, ly, 4.0, 0.0, true, lang::tr!("Liste des pièces", "Parts list"));
+    ov.text(lx, ly, 4.0, 0.0, true, lang::tr!("Liste des pièces", "Parts list", "Stückliste"));
     ly -= 7.0;
     for b in &analysis.bom {
         let (q, what) = if b.is_flex() {
             (
                 format!("{:.2} m", b.length / 1000.0),
-                lang::trf!("{} ({} tronçons)", "{} ({} stretches)", b.description, b.count),
+                lang::trf!(
+                    "{} ({} tronçons)",
+                    "{} ({} stretches)",
+                    "{0} ({1} [[Stück|Stücke]])",
+                    b.description,
+                    b.count
+                ),
             )
         } else {
             (format!("{}×", b.count), format!("{}  {}", b.article, describe(&b.description)))
@@ -552,7 +559,7 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
     let cuts = layout.table.cut_list();
     if !cuts.is_empty() && ly > MARGIN + 10.0 {
         ly -= 3.0;
-        ov.text(lx, ly, 4.0, 0.0, true, lang::tr!("Bois à couper", "Wood to cut"));
+        ov.text(lx, ly, 4.0, 0.0, true, lang::tr!("Bois à couper", "Wood to cut", "Holzzuschnitt"));
         ly -= 7.0;
         for c in &cuts {
             ov.text(lx, ly, 3.0, 0.0, false, &crate::library::cut_text(c));
@@ -564,11 +571,31 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
     }
     ly -= 4.0;
     for line in [
-        lang::tr!("Imprimer à 100 % (taille réelle, sans ajustement).", "Print at 100% (real size, not fitted)."),
-        lang::tr!("Vérifier la barre de 10 cm sur chaque feuille.", "Check the 10 cm bar on every sheet."),
-        lang::tr!("Les feuilles se chevauchent de 1 cm : superposer", "Sheets overlap by 1 cm: lay the alignment"),
-        lang::tr!("les croix d'alignement, puis scotcher.", "crosses over each other, then tape."),
-        lang::tr!("Un trait en travers de la voie marque chaque raccord.", "A line across the track marks each joint."),
+        lang::tr!(
+            "Imprimer à 100 % (taille réelle, sans ajustement).",
+            "Print at 100% (real size, not fitted).",
+            "Mit 100 % drucken (Originalgröße, nicht anpassen)."
+        ),
+        lang::tr!(
+            "Vérifier la barre de 10 cm sur chaque feuille.",
+            "Check the 10 cm bar on every sheet.",
+            "Den 10-cm-Balken auf jedem Blatt nachmessen."
+        ),
+        lang::tr!(
+            "Les feuilles se chevauchent de 1 cm : superposer",
+            "Sheets overlap by 1 cm: lay the alignment",
+            "Die Blätter überlappen um 1 cm: Passkreuze"
+        ),
+        lang::tr!(
+            "les croix d'alignement, puis scotcher.",
+            "crosses over each other, then tape.",
+            "übereinanderlegen, dann zusammenkleben."
+        ),
+        lang::tr!(
+            "Un trait en travers de la voie marque chaque raccord.",
+            "A line across the track marks each joint.",
+            "Ein Strich quer zum Gleis zeigt jede Verbindung."
+        ),
     ] {
         if ly < MARGIN {
             break;
@@ -611,7 +638,7 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
             // header: sheet name and neighbours
             p.fill_gray(0.0);
             let name = sheet_name(c, r);
-            p.text(MARGIN, page_h - 6.0, 4.0, 0.0, true, &lang::trf!("Feuille {name}", "Sheet {name}"));
+            p.text(MARGIN, page_h - 6.0, 4.0, 0.0, true, &lang::trf!("Feuille {name}", "Sheet {name}", "Blatt {name}"));
             p.text(
                 page_w - MARGIN,
                 page_h - 6.0,
@@ -627,10 +654,10 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
                     .then(|| format!("{word} : {}", sheet_name(nc as usize, nr as usize)))
             };
             let around: Vec<String> = [
-                near(-1, 0, lang::tr!("gauche", "left")),
-                near(1, 0, lang::tr!("droite", "right")),
-                near(0, -1, lang::tr!("haut", "top")),
-                near(0, 1, lang::tr!("bas", "bottom")),
+                near(-1, 0, lang::tr!("gauche", "left", "links")),
+                near(1, 0, lang::tr!("droite", "right", "rechts")),
+                near(0, -1, lang::tr!("haut", "top", "oben")),
+                near(0, 1, lang::tr!("bas", "bottom", "unten")),
             ]
             .into_iter()
             .flatten()
@@ -644,7 +671,14 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
                 let h = if k % 5 == 0 { 2.0 } else { 1.0 };
                 p.line(Vec2::new(bx + k as f64 * 10.0, 5.0), Vec2::new(bx + k as f64 * 10.0, 5.0 + h));
             }
-            p.text(bx + 50.0, 1.8, 2.4, 0.5, false, lang::tr!("10 cm — vérifier l'échelle", "10 cm — check the scale"));
+            p.text(
+                bx + 50.0,
+                1.8,
+                2.4,
+                0.5,
+                false,
+                lang::tr!("10 cm — vérifier l'échelle", "10 cm — check the scale", "10 cm — Maßstab prüfen"),
+            );
             pages.push(p);
         }
     }

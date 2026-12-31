@@ -59,13 +59,14 @@ pub fn left_out(layout: &Layout) -> Option<String> {
     let mut what = Vec::new();
     match signals {
         0 => {}
-        1 => what.push(lang::tr!("1 signal", "1 signal").to_owned()),
-        n => what.push(lang::trf!("{n} signaux", "{n} signals")),
+        1 => what.push(lang::tr!("1 signal", "1 signal", "1 Signal").to_owned()),
+        n => what.push(lang::trf!("{n} signaux", "{n} signals", "{n} [[Signal|Signale]]")),
     }
     if routes > 0 {
         what.push(lang::trf!(
             "{routes} itinéraire{0} de bouton",
             "{routes} button route{0}",
+            "{routes} [[Fahrstraße|Fahrstraßen]] der Tasten{0:.0}",
             if routes == 1 { "" } else { "s" }
         ));
     }
@@ -235,8 +236,11 @@ fn write_control(o: &mut String, layout: &Layout, analysis: &crate::Analysis, in
     }
     for m in &c.motors {
         let Some(t) = index.get(&m.part) else { continue };
-        let name =
-            if m.name.is_empty() { lang::trf!("Aiguillage {}", "Turnout {}", m.address) } else { m.name.clone() };
+        let name = if m.name.is_empty() {
+            lang::trf!("Aiguillage {}", "Turnout {}", "Weiche {0}", m.address)
+        } else {
+            m.name.clone()
+        };
         let _ = writeln!(o, "SWITCHMOTOR {} {t} {} \"{}\" \"\" \"\"", new_index(), quoted(&name), m.address);
     }
     if !c.sensors.is_empty() {

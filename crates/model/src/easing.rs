@@ -65,14 +65,16 @@ impl Layout {
     pub fn soften(&mut self, ids: &[PartId], ease: Ease) -> Result<(PartId, f64), &'static str> {
         let row = self.row(ids).ok_or(lang::tr!(
             "Choisissez des voies qui se suivent, sans aiguillage",
-            "Choose tracks in a row, without turnouts"
+            "Choose tracks in a row, without turnouts",
+            "Wählen Sie aufeinanderfolgende Gleise ohne Weichen"
         ))?;
         let ((first, e0), (last, e1)) = (row[0], row[row.len() - 1]);
         let far = 1 - e1;
         let (a, b) = (self.world_end(first, e0).unwrap(), self.world_end(last, far).unwrap());
         let segs = flex::eased(a.reversed(), b.reversed(), ease.reach()).ok_or(lang::tr!(
             "Ces voies tournent trop pour une seule courbe : choisissez-en moins",
-            "These tracks turn too much for a single curve: choose fewer"
+            "These tracks turn too much for a single curve: choose fewer",
+            "Diese Gleise sind für einen einzigen Bogen zu stark gebogen: Wählen Sie weniger"
         ))?;
         let radius = flex::min_radius(&segs).unwrap_or(f64::INFINITY);
         let old = self.part(first).unwrap().clone();
@@ -99,7 +101,11 @@ impl Layout {
 
     /// Replace flexible track by plain curves and straights, as few as follow it closely.
     pub fn plain_curves(&mut self, id: PartId) -> Result<Vec<PartId>, &'static str> {
-        let refuse = lang::tr!("Seule la voie flexible se change ainsi", "Only flexible track can be changed this way");
+        let refuse = lang::tr!(
+            "Seule la voie flexible se change ainsi",
+            "Only flexible track can be changed this way",
+            "Nur Flexgleis lässt sich so ändern"
+        );
         let p = self.part(id).ok_or(refuse)?;
         let def = self.def_of(p);
         if def.system != crate::FLEX_SYSTEM || def.ends.len() != 2 {

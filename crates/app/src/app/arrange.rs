@@ -77,18 +77,30 @@ impl CurveBy {
         [
             (
                 CurveBy::Center,
-                lang::tr!("Par le centre", "By its centre"),
-                lang::tr!("Le centre, le départ, puis jusqu'où tourner", "The centre, the start, then how far to turn"),
+                lang::tr!("Par le centre", "By its centre", "Über den Mittelpunkt"),
+                lang::tr!(
+                    "Le centre, le départ, puis jusqu'où tourner",
+                    "The centre, the start, then how far to turn",
+                    "Mittelpunkt, Anfang, dann wie weit der Bogen geht"
+                ),
             ),
             (
                 CurveBy::Chord,
-                lang::tr!("Par la corde", "By its chord"),
-                lang::tr!("Les deux bouts, puis le bombement", "Both ends, then the bulge"),
+                lang::tr!("Par la corde", "By its chord", "Über die Sehne"),
+                lang::tr!(
+                    "Les deux bouts, puis le bombement",
+                    "Both ends, then the bulge",
+                    "Beide Enden, dann die Wölbung"
+                ),
             ),
             (
                 CurveBy::Tangent,
-                lang::tr!("Par la tangente", "By its tangent"),
-                lang::tr!("Le départ, la direction, puis l'arrivée", "The start, the direction, then the end"),
+                lang::tr!("Par la tangente", "By its tangent", "Über die Tangente"),
+                lang::tr!(
+                    "Le départ, la direction, puis l'arrivée",
+                    "The start, the direction, then the end",
+                    "Anfang, Richtung, dann Ende"
+                ),
             ),
         ]
     }
@@ -105,36 +117,55 @@ impl CurveBy {
     pub(super) fn hint(self, clicked: usize) -> &'static str {
         match (self, clicked) {
             (CurveBy::Center, 0) => {
-                lang::tr!("Courbe : cliquez le centre · Échap : terminer", "Curve: click the centre · Esc: finish")
+                lang::tr!(
+                    "Courbe : cliquez le centre · Échap : terminer",
+                    "Curve: click the centre · Esc: finish",
+                    "Bogen: Mittelpunkt anklicken · Esc: fertig"
+                )
             }
             (CurveBy::Center, 1) => lang::tr!(
                 "Cliquez le départ de la courbe : il donne le rayon",
-                "Click the start of the curve: it gives the radius"
+                "Click the start of the curve: it gives the radius",
+                "Anfang des Bogens anklicken: Er bestimmt den Radius"
             ),
             (CurveBy::Center, _) => lang::tr!(
                 "Cliquez jusqu'où tourner · ⇧ : rayon au centimètre, angle à 5°",
-                "Click how far to turn · ⇧: radius to the centimetre, angle to 5°"
+                "Click how far to turn · ⇧: radius to the centimetre, angle to 5°",
+                "Klicken, wie weit der Bogen geht · ⇧: Radius auf den Zentimeter, Winkel auf 5°"
             ),
             (CurveBy::Chord, 0) => {
-                lang::tr!("Courbe : cliquez un bout · Échap : terminer", "Curve: click one end · Esc: finish")
+                lang::tr!(
+                    "Courbe : cliquez un bout · Échap : terminer",
+                    "Curve: click one end · Esc: finish",
+                    "Bogen: ein Ende anklicken · Esc: fertig"
+                )
             }
-            (CurveBy::Chord, 1) => lang::tr!("Cliquez l'autre bout", "Click the other end"),
+            (CurveBy::Chord, 1) => {
+                lang::tr!("Cliquez l'autre bout", "Click the other end", "Das andere Ende anklicken")
+            }
             (CurveBy::Chord, _) => lang::tr!(
                 "Écartez la souris pour bomber la courbe, puis cliquez · ⇧ : rayon au centimètre",
-                "Move the mouse away to bulge the curve, then click · ⇧: radius to the centimetre"
+                "Move the mouse away to bulge the curve, then click · ⇧: radius to the centimetre",
+                "Maus wegbewegen, um den Bogen zu wölben, dann klicken · ⇧: Radius auf den Zentimeter"
             ),
             (CurveBy::Tangent, 0) => {
                 lang::tr!(
                     "Courbe : cliquez le départ, ou un point orange pour le prolonger · Échap : terminer",
-                    "Curve: click the start, or an orange dot to carry it on · Esc: finish"
+                    "Curve: click the start, or an orange dot to carry it on · Esc: finish",
+                    "Bogen: Anfang anklicken, oder einen orangen Punkt zum Weiterbauen · Esc: fertig"
                 )
             }
             (CurveBy::Tangent, 1) => {
-                lang::tr!("Cliquez dans la direction du départ", "Click in the direction of the start")
+                lang::tr!(
+                    "Cliquez dans la direction du départ",
+                    "Click in the direction of the start",
+                    "In die Anfangsrichtung klicken"
+                )
             }
             (CurveBy::Tangent, _) => lang::tr!(
                 "Cliquez l'arrivée · ⇧ : rayon au centimètre, angle à 5°",
-                "Click the end · ⇧: radius to the centimetre, angle to 5°"
+                "Click the end · ⇧: radius to the centimetre, angle to 5°",
+                "Ende anklicken · ⇧: Radius auf den Zentimeter, Winkel auf 5°"
             ),
         }
     }
@@ -169,56 +200,67 @@ impl RailApp {
     pub(super) fn show_menu(&mut self, ui: &mut Ui) {
         ui.set_min_width(290.0);
         let show = &mut self.settings.show;
-        ui.label(bold(lang::tr!("Nom des pièces", "Names of the pieces")));
+        ui.label(bold(lang::tr!("Nom des pièces", "Names of the pieces", "Beschriftung der Teile")));
         ui.horizontal(|ui| {
             for (n, label) in [
-                (Names::None, lang::tr!("Aucun", "None")),
-                (Names::Article, lang::tr!("Référence", "Article")),
-                (Names::Length, lang::tr!("Référence et longueur", "Article and length")),
-                (Names::Number, lang::tr!("Numéro", "Number")),
+                (Names::None, lang::tr!("Aucun", "None", "Keine")),
+                (Names::Article, lang::tr!("Référence", "Article", "Artikelnummer")),
+                (Names::Length, lang::tr!("Référence et longueur", "Article and length", "Artikelnummer und Länge")),
+                (Names::Number, lang::tr!("Numéro", "Number", "Nummer")),
             ] {
                 ui.selectable_value(&mut show.names, n, label);
             }
         });
         if show.names != Names::None {
             ui.add(
-                egui::Slider::new(&mut show.name_size, 8.0..=20.0).text(lang::tr!("Taille", "Size")).show_value(false),
+                egui::Slider::new(&mut show.name_size, 8.0..=20.0)
+                    .text(lang::tr!("Taille", "Size", "Größe"))
+                    .show_value(false),
             );
             ui.label(
-                RichText::new(lang::tr!("Glissez un nom pour le déplacer.", "Drag a name to move it."))
-                    .small()
-                    .color(self.pal.text_weak),
+                RichText::new(lang::tr!(
+                    "Glissez un nom pour le déplacer.",
+                    "Drag a name to move it.",
+                    "Beschriftung ziehen, um sie zu verschieben."
+                ))
+                .small()
+                .color(self.pal.text_weak),
             );
         }
         ui.separator();
-        ui.checkbox(&mut show.ties, lang::tr!("Traverses", "Sleepers"));
-        ui.checkbox(&mut show.ends, lang::tr!("Extrémités libres", "Free ends"));
-        ui.checkbox(&mut show.scenery, lang::tr!("Décor", "Scenery"));
+        ui.checkbox(&mut show.ties, lang::tr!("Traverses", "Sleepers", "Schwellen"));
+        ui.checkbox(&mut show.ends, lang::tr!("Extrémités libres", "Free ends", "Freie Enden"));
+        ui.checkbox(&mut show.scenery, lang::tr!("Décor", "Scenery", "Landschaft"));
         ui.horizontal(|ui| {
-            ui.label(lang::tr!("Voies en tunnel", "Track in tunnels"));
+            ui.label(lang::tr!("Voies en tunnel", "Track in tunnels", "Gleise im Tunnel"));
             for (t, label) in [
-                (Tunnels::Faded, lang::tr!("estompées", "faded")),
-                (Tunnels::Plain, lang::tr!("normales", "shown")),
-                (Tunnels::Hidden, lang::tr!("cachées", "hidden")),
+                (Tunnels::Faded, lang::tr!("estompées", "faded", "blass")),
+                (Tunnels::Plain, lang::tr!("normales", "shown", "normal")),
+                (Tunnels::Hidden, lang::tr!("cachées", "hidden", "ausgeblendet")),
             ] {
                 ui.selectable_value(&mut show.tunnels, t, label);
             }
         });
         ui.separator();
-        ui.checkbox(&mut show.clearance, lang::tr!("Gabarit des véhicules", "Clearances")).on_hover_text(lang::tr!(
-            "La place que prend une longue voiture ; en rouge, là où deux voies sont trop proches",
-            "The room a long coach takes; in red, where two tracks are too close"
-        ));
+        ui.checkbox(&mut show.clearance, lang::tr!("Gabarit des véhicules", "Clearances", "Lichtraum")).on_hover_text(
+            lang::tr!(
+                "La place que prend une longue voiture ; en rouge, là où deux voies sont trop proches",
+                "The room a long coach takes; in red, where two tracks are too close",
+                "Der Platz, den ein langer Wagen braucht; rot, wo zwei Gleise zu nah beieinander liegen"
+            ),
+        );
         if show.clearance {
             let usual = Car::coach(self.layout.main_scale().map_or(87.0, |s| catalog::scale_ratio(&s)));
             let mut car = show.car.unwrap_or((usual.length, usual.width));
             let was = car;
             ui.horizontal(|ui| {
-                ui.label(lang::tr!("Voiture", "Coach"));
-                ui.add(small_field(&mut car.0, 40.0..=1500.0)).on_hover_text(lang::tr!("Longueur", "Length"));
+                ui.label(lang::tr!("Voiture", "Coach", "Wagen"));
+                ui.add(small_field(&mut car.0, 40.0..=1500.0)).on_hover_text(lang::tr!("Longueur", "Length", "Länge"));
                 ui.label("×");
-                ui.add(small_field(&mut car.1, 5.0..=200.0)).on_hover_text(lang::tr!("Largeur", "Width"));
-                if show.car.is_some() && ui.small_button(lang::tr!("Voiture type", "Usual coach")).clicked() {
+                ui.add(small_field(&mut car.1, 5.0..=200.0)).on_hover_text(lang::tr!("Largeur", "Width", "Breite"));
+                if show.car.is_some()
+                    && ui.small_button(lang::tr!("Voiture type", "Usual coach", "Üblicher Wagen")).clicked()
+                {
                     show.car = None;
                 }
             });
@@ -227,11 +269,15 @@ impl RailApp {
             }
         }
         ui.separator();
-        ui.checkbox(&mut show.magnet, lang::tr!("Aimanter les voies et les tracés", "Snap tracks and lines"))
-            .on_hover_text(lang::tr!(
-                "Ce qu'on approche d'une extrémité s'y raccorde tout seul",
-                "What comes near an end joins it by itself"
-            ));
+        ui.checkbox(
+            &mut show.magnet,
+            lang::tr!("Aimanter les voies et les tracés", "Snap tracks and lines", "Gleise und Linien einrasten"),
+        )
+        .on_hover_text(lang::tr!(
+            "Ce qu'on approche d'une extrémité s'y raccorde tout seul",
+            "What comes near an end joins it by itself",
+            "Was einem Ende nahe kommt, verbindet sich von selbst"
+        ));
     }
 
     // ------------------------------------------------------------------ names of the pieces
@@ -357,7 +403,7 @@ impl RailApp {
 
     pub(super) fn curve_button(&mut self, ui: &mut Ui) {
         let on = self.arrange.curve.as_ref().map(|c| c.0);
-        ui.menu_button(lang::tr!("Courbe libre ▾", "Single curve ▾"), |ui| {
+        ui.menu_button(lang::tr!("Courbe libre ▾", "Single curve ▾", "Freier Bogen ▾"), |ui| {
             ui.set_min_width(290.0);
             for (by, label, tip) in CurveBy::all() {
                 let text = super::two_tone(&format!("{label}\n"), tip, &self.pal);
@@ -370,7 +416,8 @@ impl RailApp {
         .response
         .on_hover_text(lang::tr!(
             "Une courbe du rayon voulu, posée n'importe où",
-            "A curve of the radius you want, laid anywhere"
+            "A curve of the radius you want, laid anywhere",
+            "Ein Bogen mit beliebigem Radius, frei verlegt"
         ));
     }
 
@@ -418,7 +465,8 @@ impl RailApp {
             self.notify(
                 lang::tr!(
                     "Cette courbe est impossible : cliquez ailleurs",
-                    "This curve is impossible: click somewhere else"
+                    "This curve is impossible: click somewhere else",
+                    "Dieser Bogen ist nicht möglich: Klicken Sie woandershin"
                 ),
                 ToastKind::Info,
             );
@@ -438,7 +486,9 @@ impl RailApp {
         if self.arrange.align {
             return Some(lang::tr!(
                 "Cliquez une voie, un trait du décor ou un bord de table auquel s'aligner · Échap : annuler",
-                "Click a track, a line of the scenery or a table edge to align with · Esc: cancel"
+                "Click a track, a line of the scenery or a table edge to align with · Esc: cancel",
+                "Gleis, Linie der Landschaft oder Plattenkante anklicken, an der ausgerichtet wird · Esc: \
+                 abbrechen"
             ));
         }
         self.arrange.curve.as_ref().map(|(by, pts)| by.hint(pts.len()))
@@ -474,7 +524,7 @@ impl RailApp {
                 self.tag(
                     painter,
                     at(w) + UVec2::splat(16.0),
-                    &lang::trf!("Pivoter de {}°", "Turn by {}°", fr(turn.to_degrees(), 1)),
+                    &lang::trf!("Pivoter de {}°", "Turn by {}°", "Um {0}° drehen", fr(turn.to_degrees(), 1)),
                 );
             }
             return;
@@ -494,7 +544,7 @@ impl RailApp {
                     self.cam.len(c.distance(now)),
                     Stroke::new(1.0, pal.accent.gamma_multiply(0.4)),
                 );
-                let text = lang::trf!("Rayon {}", "Radius {}", model::units::small(c.distance(now)));
+                let text = lang::trf!("Rayon {}", "Radius {}", "Radius {0}", model::units::small(c.distance(now)));
                 self.tag(painter, at(now) + UVec2::splat(16.0), &text);
             }
             (_, [a]) => {
@@ -513,11 +563,12 @@ impl RailApp {
                         lang::trf!(
                             "Rayon {} · {}° · {long}",
                             "Radius {} · {}° · {long}",
+                            "Radius {0} · {1}° · {long}",
                             model::units::small(r),
                             fr(a.to_degrees(), 1)
                         )
                     }
-                    None => lang::trf!("Droite · {long}", "Straight · {long}"),
+                    None => lang::trf!("Droite · {long}", "Straight · {long}", "Gerade · {long}"),
                 };
                 self.tag(painter, at(now) + UVec2::splat(16.0), &text);
             }
@@ -548,12 +599,13 @@ impl RailApp {
                 if a.abs() > 1e-9 {
                     self.rotate_selection(a);
                 }
-                self.notify(lang::tr!("Aligné ✔", "Aligned ✔"), ToastKind::Success);
+                self.notify(lang::tr!("Aligné ✔", "Aligned ✔", "Ausgerichtet ✔"), ToastKind::Success);
             }
             None => self.notify(
                 lang::tr!(
                     "Cliquez sur une voie, un trait ou un bord de table",
-                    "Click a track, a line or a table edge"
+                    "Click a track, a line or a table edge",
+                    "Klicken Sie ein Gleis, eine Linie oder eine Plattenkante an"
                 ),
                 ToastKind::Info,
             ),
@@ -568,7 +620,10 @@ impl RailApp {
                 self.edit(|now| *now = l);
                 self.selection.clear();
                 self.build.last_attach = None;
-                self.notify(lang::tr!("Voie coupée en deux", "Track cut in two"), ToastKind::Success);
+                self.notify(
+                    lang::tr!("Voie coupée en deux", "Track cut in two", "Gleis in zwei Stücke getrennt"),
+                    ToastKind::Success,
+                );
             }
             Err(e) => self.notify(e, ToastKind::Info),
         }
@@ -581,18 +636,19 @@ impl RailApp {
         let gauge = catalog::gauge_mm(&self.layout.def_of(p).scale);
         let was = p.look;
         let mut look = was;
-        egui::CollapsingHeader::new(lang::tr!("Apparence de la voie", "Look of the track")).id_salt("look").show(
-            ui,
-            |ui| {
+        egui::CollapsingHeader::new(lang::tr!("Apparence de la voie", "Look of the track", "Aussehen der Gleise"))
+            .id_salt("look")
+            .show(ui, |ui| {
                 let mut ties = !look.no_ties;
-                ui.checkbox(&mut ties, lang::tr!("Traverses", "Sleepers")).on_hover_text(lang::tr!(
+                ui.checkbox(&mut ties, lang::tr!("Traverses", "Sleepers", "Schwellen")).on_hover_text(lang::tr!(
                     "Sans traverses : une voie noyée dans une rue ou un dépôt",
-                    "No sleepers: track sunk in a street or a depot"
+                    "No sleepers: track sunk in a street or a depot",
+                    "Ohne Schwellen: Gleis in einer Straße oder im Betriebswerk"
                 ));
                 look.no_ties = !ties;
                 ui.horizontal(|ui| {
                     let mut bed = look.bed != Some(0.0);
-                    ui.checkbox(&mut bed, lang::tr!("Ballast", "Ballast"));
+                    ui.checkbox(&mut bed, lang::tr!("Ballast", "Ballast", "Schotter"));
                     if bed != (look.bed != Some(0.0)) {
                         look.bed = if bed { None } else { Some(0.0) };
                     }
@@ -600,28 +656,27 @@ impl RailApp {
                         let mut w = look.bed_width(gauge);
                         if ui
                             .add(small_field(&mut w, gauge..=gauge * 12.0))
-                            .on_hover_text(lang::tr!("Largeur", "Width"))
+                            .on_hover_text(lang::tr!("Largeur", "Width", "Breite"))
                             .changed()
                         {
                             look.bed = Some(w);
                         }
-                        if look.bed.is_some() && ui.small_button(lang::tr!("Normal", "Normal")).clicked() {
+                        if look.bed.is_some() && ui.small_button(lang::tr!("Normal", "Normal", "Normal")).clicked() {
                             look.bed = None;
                         }
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label(lang::tr!("Trait des rails", "Rails drawn"));
+                    ui.label(lang::tr!("Trait des rails", "Rails drawn", "Schienenstärke"));
                     for (w, label) in [
-                        (0, lang::tr!("fin", "thin")),
-                        (1, lang::tr!("moyen", "medium")),
-                        (2, lang::tr!("épais", "thick")),
+                        (0, lang::tr!("fin", "thin", "dünn")),
+                        (1, lang::tr!("moyen", "medium", "mittel")),
+                        (2, lang::tr!("épais", "thick", "dick")),
                     ] {
                         ui.selectable_value(&mut look.weight, w, label);
                     }
                 });
-            },
-        );
+            });
         if look != was {
             let ids = self.selection.clone();
             // only what was changed, so that the other pieces keep the rest of theirs
@@ -653,12 +708,16 @@ impl RailApp {
                 self.notify(
                     keys(lang::tr!(
                         "Version enregistrée retrouvée · ⌘Z pour reprendre votre travail",
-                        "Saved version is back · ⌘Z to return to your work"
+                        "Saved version is back · ⌘Z to return to your work",
+                        "Gespeicherte Fassung wieder da · ⌘Z bringt Ihre Arbeit zurück"
                     )),
                     ToastKind::Success,
                 );
             }
-            Err(e) => self.notify(lang::trf!("Ouverture impossible : {e}", "Cannot open: {e}"), ToastKind::Error),
+            Err(e) => self.notify(
+                lang::trf!("Ouverture impossible : {e}", "Cannot open: {e}", "Öffnen nicht möglich: {e}"),
+                ToastKind::Error,
+            ),
         }
     }
 
@@ -688,13 +747,24 @@ impl RailApp {
             self.edit(|now| *now = l);
         }
         let mut msg = match changed {
-            0 => lang::tr!("Toutes les pièces sont déjà à jour", "All pieces are up to date already").to_owned(),
-            n => lang::trf!("{n} modèle{0} mis à jour", "{n} model{0} updated", plural(n)),
+            0 => lang::tr!(
+                "Toutes les pièces sont déjà à jour",
+                "All pieces are up to date already",
+                "Alle Teile sind bereits aktuell"
+            )
+            .to_owned(),
+            n => lang::trf!(
+                "{n} modèle{0} mis à jour",
+                "{n} model{0} updated",
+                "{n} [[Teiletyp|Teiletypen]] aktualisiert{0:.0}",
+                plural(n)
+            ),
         };
         if unknown > 0 {
             msg += &lang::trf!(
                 " · {unknown} introuvable{} dans les catalogues",
                 " · {unknown} not found{0:.0} in the catalogues",
+                " · {unknown} nicht in den Katalogen gefunden{0:.0}",
                 plural(unknown)
             );
         }
@@ -710,7 +780,7 @@ impl RailApp {
         let a = self.analysis().clone();
         let mut open = true;
         let mut go = false;
-        egui::Window::new(lang::tr!("Imprimer à taille réelle", "Print at real size"))
+        egui::Window::new(lang::tr!("Imprimer à taille réelle", "Print at real size", "In Originalgröße drucken"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -719,11 +789,11 @@ impl RailApp {
             .show(ctx, |ui| {
                 ui.set_width(380.0);
                 ui.horizontal(|ui| {
-                    ui.label(lang::tr!("Papier", "Paper"));
+                    ui.label(lang::tr!("Papier", "Paper", "Papier"));
                     let now = crate::pdf::paper(&self.settings.paper);
                     egui::ComboBox::from_id_salt("paper").selected_text(now.label()).width(230.0).show_named(
                         ui,
-                        lang::tr!("Papier", "Paper"),
+                        lang::tr!("Papier", "Paper", "Papier"),
                         |ui| {
                             for p in crate::pdf::PAPERS {
                                 if ui.selectable_label(p.name == now.name, p.label()).clicked() {
@@ -739,19 +809,24 @@ impl RailApp {
                 ui.label(lang::trf!(
                     "{n} feuille{0} à assembler, et une page d'aperçu avec la liste des pièces.",
                     "{n} sheet{0} to put together, and an overview page with the parts list.",
+                    "{n} [[Blatt|Blätter]] zum Zusammenkleben und eine Übersichtsseite mit Stückliste.{0:.0}",
                     plural(n)
                 ));
                 ui.label(
                     RichText::new(lang::tr!(
                         "À l'impression, choisissez 100 % : ni ajusté, ni réduit.",
-                        "When printing, choose 100%: neither fitted nor reduced."
+                        "When printing, choose 100%: neither fitted nor reduced.",
+                        "Beim Drucken 100 % wählen: weder anpassen noch verkleinern."
                     ))
                     .small()
                     .color(self.pal.text_weak),
                 );
                 ui.add_space(8.0);
                 go = ui
-                    .add_enabled(n > 0, egui::Button::new(lang::tr!("Enregistrer le PDF…", "Save the PDF…")))
+                    .add_enabled(
+                        n > 0,
+                        egui::Button::new(lang::tr!("Enregistrer le PDF…", "Save the PDF…", "PDF speichern…")),
+                    )
                     .clicked();
             });
         self.arrange.print &= open && !go;
@@ -809,11 +884,18 @@ impl RailApp {
         }
         self.edit(|l| l.group_all(&parts, &decor, tie));
         let msg = if tie {
-            lang::tr!("groupés : ils se déplacent ensemble", "grouped: they move together")
+            lang::tr!(
+                "groupés : ils se déplacent ensemble",
+                "grouped: they move together",
+                "gruppiert: Sie bewegen sich gemeinsam"
+            )
         } else {
-            lang::tr!("séparés", "ungrouped")
+            lang::tr!("séparés", "ungrouped", "nicht mehr gruppiert")
         };
-        self.notify(lang::trf!("{n} éléments {msg}", "{n} items {msg}"), ToastKind::Info);
+        self.notify(
+            lang::trf!("{n} éléments {msg}", "{n} items {msg}", "{n} [[Element|Elemente]] {msg}"),
+            ToastKind::Info,
+        );
     }
 
     pub(super) fn group_row(&mut self, ui: &mut Ui) {
@@ -823,11 +905,13 @@ impl RailApp {
         }
         let tied = self.layout.decor.iter().any(|d| d.group.is_some() && Some(d.id) == self.decor.sel);
         ui.horizontal(|ui| {
-            ui.label(lang::trf!("{n} éléments choisis", "{n} items chosen"));
-            if !tied && ui.button(lang::tr!("Grouper", "Group")).on_hover_text(keys("⌘G")).clicked() {
+            ui.label(lang::trf!("{n} éléments choisis", "{n} items chosen", "{n} [[Element|Elemente]] ausgewählt"));
+            if !tied && ui.button(lang::tr!("Grouper", "Group", "Gruppieren")).on_hover_text(keys("⌘G")).clicked() {
                 self.group_chosen(true);
             }
-            if tied && ui.button(lang::tr!("Dégrouper", "Ungroup")).on_hover_text(keys("⇧⌘G")).clicked() {
+            if tied
+                && ui.button(lang::tr!("Dégrouper", "Ungroup", "Gruppe auflösen")).on_hover_text(keys("⇧⌘G")).clicked()
+            {
                 self.group_chosen(false);
             }
         });
