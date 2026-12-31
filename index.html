@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <script>
+    // First visit in French: go to the French page. An explicit choice always wins.
+    var lang = null;
+    try { lang = localStorage.getItem("railplan-lang"); } catch (e) {}
+    if (!lang) {
+      lang = (navigator.languages || [navigator.language || "en"])
+        .map(function (l) { return l.slice(0, 2).toLowerCase(); })
+        .filter(function (l) { return l === "fr" || l === "en"; })[0];
+    }
+    if (lang === "fr") location.replace("fr/" + location.search + location.hash);
+
+    // Which button to show. No information leaves the browser.
+    (function (d, ua) {
+      d.className = "js";
+      var device = /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "phone"
+        : /Win/.test(ua) ? "windows" : /Mac/.test(ua) ? "mac" : /Linux/.test(ua) ? "linux" : "";
+      if (device) d.dataset.device = device;
+    })(document.documentElement, navigator.userAgent);
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>railplan: design your model railway and watch it run</title>
+  <meta name="description" content="A free program for Mac, Windows and Linux. Lay your track on screen, see your layout in 3D and run trains on it before you buy or build anything.">
+  <link rel="canonical" href="https://aluneau.github.io/railplan-modelisme/">
+  <link rel="alternate" hreflang="en" href="https://aluneau.github.io/railplan-modelisme/">
+  <link rel="alternate" hreflang="fr" href="https://aluneau.github.io/railplan-modelisme/fr/">
+  <link rel="alternate" hreflang="x-default" href="https://aluneau.github.io/railplan-modelisme/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="railplan">
+  <meta property="og:locale" content="en_GB">
+  <meta property="og:url" content="https://aluneau.github.io/railplan-modelisme/">
+  <meta property="og:title" content="See your model railway run before you build it">
+  <meta property="og:description" content="A free program for Mac, Windows and Linux. Lay your track on screen, see your layout in 3D and run trains on it before you buy or build anything.">
+  <meta property="og:image" content="https://aluneau.github.io/railplan-modelisme/assets/img/card-en.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The railplan window: a model railway in 3D on its table, with three trains, a station and a village">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#e9f0df" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101713" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/img/icon-64.png">
+  <link rel="apple-touch-icon" href="assets/img/icon-180.png">
+  <link rel="preload" href="assets/font/barlow-condensed-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#top">Skip to the content</a>
+
+  <header class="top wrap">
+    <div class="brand"><img src="assets/img/icon-64.png" width="32" height="32" alt="">railplan</div>
+    <nav aria-label="Language and download">
+      <a class="lang" data-lang-link href="fr/" lang="fr" hreflang="fr">Français</a>
+      <a class="btn btn-small" href="#download">Download</a>
+    </nav>
+  </header>
+
+  <div class="page">
+    <div class="line track-v" aria-hidden="true">
+      <span class="dot"></span>
+      <svg class="loco" width="24" height="66" viewBox="0 0 24 66"><rect x="1" y="1" width="22" height="64" rx="6" fill="#b3202e" stroke="#17211b" stroke-width="1.5"/><path d="M12 9v38" stroke="#d5d9dd" stroke-width="9"/><path d="M4 55h16" stroke="#17211b" stroke-width="6"/></svg>
+      <svg class="line-end" aria-hidden="true" width="48" height="26" viewBox="0 0 48 26"><path d="M17 0v13M31 0v13" stroke="var(--rail)" stroke-width="4"/><rect x="1" y="12" width="46" height="13" rx="2" fill="#b3202e"/><path d="M12 12h9v13h-9zM27 12h9v13h-9z" fill="#fff"/></svg>
+    </div>
+
+    <main class="wrap" id="top" tabindex="-1">
+
+      <section class="hero">
+        <div class="hero-text">
+          <h1>See your model railway run before you build it.</h1>
+          <p>railplan is a free program for your computer. Lay the track of your model railway on screen, look at it in 3D, and send the trains off. No sawdust, nothing to buy first.</p>
+          <div>
+            <a class="btn btn-main" href="#download" data-main><span class="d d-unknown">Download railplan</span><span class="d d-mac">Download for Mac</span><span class="d d-windows">Download for Windows</span><span class="d d-linux">Download for Linux</span><span class="d d-phone">Send the link to my computer</span></a>
+            <p class="said" role="status"></p>
+            <p class="small"><span class="d d-unknown">Free, for Mac, Windows and Linux.</span><span class="d d-mac">Free. Also for Windows and Linux.</span><span class="d d-windows">Free. Also for Mac and Linux.</span><span class="d d-linux">Free. Also for Mac and Windows.</span><span class="d d-phone">railplan runs on a computer: Mac, Windows or Linux. Here, you can watch the film and lay your first oval.</span></p>
+            <p class="more"><a href="#film">Watch the film (one minute)</a></p>
+          </div>
+        </div>
+        <div class="shot" data-loop="assets/video/hero-loop-en.mp4"><img src="assets/img/hero-en-1280.webp" srcset="assets/img/hero-en-720.webp 720w, assets/img/hero-en-1280.webp 1280w" sizes="(min-width: 1184px) 850px, (min-width: 1100px) 56vw, 100vw" width="1280" height="800" alt="The railplan window: a model railway in 3D on its table, with a red express and two goods trains on two ovals, a village, a pond and a station. On the left, the speed of each train." fetchpriority="high"><button class="toggle needs-js" type="button" data-on="true" aria-label="Pause the animation" data-pause="Pause the animation" data-play="Play the animation"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5v15L17.5 10z"/></svg></button></div>
+      </section>
+
+      <section id="film">
+        <p class="sign">Film</p>
+        <div class="film-head">
+          <h2>From an empty table to the driver’s cab</h2>
+          <p>One layout, built before your eyes in one minute. Everything you see was filmed in railplan. The film is silent.</p>
+        </div>
+        <div class="film">
+          <video controls playsinline muted preload="none" width="1920" height="1080" poster="assets/img/film-poster-en-1280.webp" src="assets/video/film-en.mp4" aria-label="Film: a layout built in railplan"></video>
+          <button class="play needs-js" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2v16l14-8z"/></svg>Play the film</button>
+        </div>
+        <details>
+          <summary>The film in words</summary>
+          <p>The film lasts one minute and shows the whole railplan window. On an empty table, someone sets the size, then clicks track pieces in the catalogue; each one joins the last. The loop closes and the checks turn green. A station, five houses, a road and a pond appear. A red train is placed on the track, its speed is set, and it leaves. The view changes to 3D and turns around the table, then moves into the driver’s cab. At the end, a window lists the 24 pieces to buy.</p>
+        </details>
+      </section>
+
+      <section id="try">
+        <p class="sign">Your turn</p>
+        <div class="game done">
+          <div class="game-head">
+            <h2>Lay your first oval, right here</h2>
+            <p class="game-during">In railplan, each piece joins the one before it. The orange dot shows where the next one goes. Try it.</p>
+          </div>
+          <div class="table">
+            <svg viewBox="0 0 720 400" role="img" aria-label="A small train running round a finished oval." data-done="A small train running round a finished oval." data-during="A table with a track being laid, {n} pieces out of 8.">
+          <rect class="g-wood" width="720" height="400" rx="6"/><rect class="g-grass" x="10" y="10" width="700" height="380"/>
+          <path class="g-grid" d="M70 10V390M130 10V390M190 10V390M250 10V390M310 10V390M370 10V390M430 10V390M490 10V390M550 10V390M610 10V390M670 10V390M10 70H710M10 130H710M10 190H710M10 250H710M10 310H710M10 370H710"/>
+          <path class="g-road" d="M190 236 L330 226 L540 240"/>
+          <path class="g-water" d="M196 150l44-26 52 8 14 34-34 26-58-6z"/>
+          <g transform="translate(372 128) rotate(-6)"><path class="g-roof" d="M0 0h48v17H0z"/><path class="g-shade" d="M0 17h48v17H0z"/></g><g transform="translate(446 136) rotate(9)"><path class="g-roof" d="M0 0h42v16H0z"/><path class="g-shade" d="M0 16h42v16H0z"/></g>
+          <g class="piece" style="--dx:0px;--dy:0px"><path id="p1" d="M240 320 L480 320" fill="none"/><use class="p-bed" href="#p1"/><use class="p-ties" href="#p1"/><use class="p-rails" href="#p1"/><use class="p-mid" href="#p1"/><use class="p-ties2" href="#p1"/></g>
+          <g class="piece" style="--dx:46px;--dy:-14px"><path id="p2" d="M480 320 A120 120 0 0 0 583.9 260" fill="none"/><use class="p-bed" href="#p2"/><use class="p-ties" href="#p2"/><use class="p-rails" href="#p2"/><use class="p-mid" href="#p2"/><use class="p-ties2" href="#p2"/></g>
+          <g class="piece" style="--dx:16px;--dy:-46px"><path id="p3" d="M583.9 260 A120 120 0 0 0 583.9 140" fill="none"/><use class="p-bed" href="#p3"/><use class="p-ties" href="#p3"/><use class="p-rails" href="#p3"/><use class="p-mid" href="#p3"/><use class="p-ties2" href="#p3"/></g>
+          <g class="piece" style="--dx:-22px;--dy:-44px"><path id="p4" d="M583.9 140 A120 120 0 0 0 480 80" fill="none"/><use class="p-bed" href="#p4"/><use class="p-ties" href="#p4"/><use class="p-rails" href="#p4"/><use class="p-mid" href="#p4"/><use class="p-ties2" href="#p4"/></g>
+          <g class="piece" style="--dx:-48px;--dy:0px"><path id="p5" d="M480 80 L240 80" fill="none"/><use class="p-bed" href="#p5"/><use class="p-ties" href="#p5"/><use class="p-rails" href="#p5"/><use class="p-mid" href="#p5"/><use class="p-ties2" href="#p5"/></g>
+          <g class="piece" style="--dx:-46px;--dy:14px"><path id="p6" d="M240 80 A120 120 0 0 0 136.1 140" fill="none"/><use class="p-bed" href="#p6"/><use class="p-ties" href="#p6"/><use class="p-rails" href="#p6"/><use class="p-mid" href="#p6"/><use class="p-ties2" href="#p6"/></g>
+          <g class="piece" style="--dx:-16px;--dy:46px"><path id="p7" d="M136.1 140 A120 120 0 0 0 136.1 260" fill="none"/><use class="p-bed" href="#p7"/><use class="p-ties" href="#p7"/><use class="p-rails" href="#p7"/><use class="p-mid" href="#p7"/><use class="p-ties2" href="#p7"/></g>
+          <g class="piece" style="--dx:22px;--dy:44px"><path id="p8" d="M136.1 260 A120 120 0 0 0 240 320" fill="none"/><use class="p-bed" href="#p8"/><use class="p-ties" href="#p8"/><use class="p-rails" href="#p8"/><use class="p-mid" href="#p8"/><use class="p-ties2" href="#p8"/></g>
+          <path id="oval-loop" d="M240 320 L480 320 A120 120 0 0 0 480 80 L240 80 A120 120 0 0 0 240 320 Z" fill="none"/>
+          <g class="g-dot" transform="translate(480 320)"><circle class="ring" r="13"/><circle r="13"/></g>
+          <g class="g-train"><g transform="translate(430 320)"><rect x="-26" y="-11" width="52" height="22" rx="5" fill="#b3202e" stroke="#17211b" stroke-width="1.5"/><path d="M-20 0h30" stroke="#d5d9dd" stroke-width="8"/><path d="M17 -8v16" stroke="#17211b" stroke-width="5"/></g><g transform="translate(372 320)"><rect x="-26" y="-10" width="52" height="20" rx="3" fill="#e9e3d2" stroke="#17211b" stroke-width="1.5"/><path d="M-20 0h40" stroke="#9aa0a8" stroke-width="7"/></g><g transform="translate(314 320)"><rect x="-26" y="-10" width="52" height="20" rx="3" fill="#e9e3d2" stroke="#17211b" stroke-width="1.5"/><path d="M-20 0h40" stroke="#9aa0a8" stroke-width="7"/></g></g>
+            </svg>
+            <button class="toggle needs-js" type="button" data-on="true" aria-label="Pause the animation" data-pause="Pause the animation" data-play="Play the animation"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5v15L17.5 10z"/></svg></button>
+          </div>
+          <div class="game-ctl">
+            <div class="game-during needs-js">
+              <p class="status" role="status" data-text="Piece {n} of 8 laid."></p>
+              <button class="btn btn-main" type="button" data-lay>Lay the next piece</button>
+            </div>
+            <div class="game-done">
+              <h3 tabindex="-1">The loop is closed. All aboard!</h3>
+              <p>That is how a layout starts in railplan. The real program has turnouts, bridges, tunnels, and room for your ideas.</p>
+              <div class="needs-js"><a class="btn btn-main" href="#download" data-main><span class="d d-unknown">Download railplan</span><span class="d d-mac">Download for Mac</span><span class="d d-windows">Download for Windows</span><span class="d d-linux">Download for Linux</span><span class="d d-phone">Send the link to my computer</span></a><button class="btn" type="button" data-again>Start again</button><p class="said" role="status"></p></div>
+            </div>
+            <p class="small">A drawing for this page, not the program itself.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="does">
+        <p class="sign">The journey</p>
+        <h2>From an idea to a layout on your table</h2>
+        <ol class="stops">
+        <li class="stop">
+          <div class="shot"><img src="assets/img/plan-en-1280.webp" srcset="assets/img/plan-en-720.webp 720w, assets/img/plan-en-1280.webp 1280w" sizes="(min-width: 1184px) 630px, (min-width: 720px) 55vw, 94vw" width="1280" height="800" alt="The plan of a layout on a 250 by 140 cm table: two ovals, a siding, a station, a village and a pond. Beside it, railplan confirms that the loop is closed and lists the 48 pieces." loading="lazy" decoding="async"></div>
+          <div><h3>Draw it at its real size</h3><p>Type in the size of your table, then click the pieces one after another. railplan tells you when the loop is closed, and points out any joint that does not quite meet. So you know it fits before you open a single box.</p></div>
+        </li>
+        <li class="stop">
+          <div class="shot"><img src="assets/img/view3d-en-1280.webp" srcset="assets/img/view3d-en-720.webp 720w, assets/img/view3d-en-1280.webp 1280w" sizes="(min-width: 1184px) 630px, (min-width: 720px) 55vw, 94vw" width="1280" height="800" alt="The same layout in 3D: a red express runs past the station, a goods train passes behind five houses with red roofs, and both lines go through a tunnel." loading="lazy" decoding="async"></div>
+          <div><h3>Walk around it in 3D</h3><p>One key, and your plan stands up: tunnels, bridges, station, village. Turn round it as you would round a real table. Slopes that are too steep and bridges that are too low are flagged.</p></div>
+        </li>
+        <li class="stop">
+          <div class="shot" data-loop="assets/video/cab-loop.mp4"><img src="assets/img/cab-1280.webp" srcset="assets/img/cab-720.webp 720w, assets/img/cab-1280.webp 1280w" sizes="(min-width: 1184px) 630px, (min-width: 720px) 55vw, 94vw" width="1280" height="800" alt="The view from a driver’s cab: the track curves towards a tunnel, beside a green locomotive." loading="lazy" decoding="async"><button class="toggle needs-js" type="button" data-on="true" aria-label="Pause the animation" data-pause="Pause the animation" data-play="Play the animation"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5v15L17.5 10z"/></svg></button></div>
+          <div><h3>Run your trains, and climb aboard</h3><p>Put a train on the track, move the slider and it leaves. Click a turnout to change its route. Trains stop at red signals. And if you like, take the driver’s seat.</p></div>
+        </li>
+        <li class="stop">
+          <div class="shot"><img src="assets/img/order-en.webp" width="697" height="398" loading="lazy" decoding="async" alt="The shopping list: for each piece, how many are needed, how many you have and how many to buy."></div>
+          <div><h3>Buy only what is missing</h3><p>railplan counts the pieces for you. Tell it which ones you already own and it lists the rest, with a link to search for each one in the shops. You can also print the plan at real size on ordinary sheets of paper and lay your track on top.</p></div>
+        </li>
+        </ol>
+        <p class="also"><b>Also on board:</b> flexible track, turntables, spiral ramps, pieces you design yourself, coupling and uncoupling cars, wooden frames with their cutting list, wiring diagrams, and a simulation of the electricity for those who want it.</p>
+      </section>
+
+      <section id="pieces">
+        <p class="sign">The catalogue</p>
+        <h2>Your track is probably in the box</h2>
+        <p class="total"><b>5,286</b> <span>track pieces, ready to lay</span></p>
+        <div class="counts">
+          <table class="board">
+            <caption>Track pieces by kind</caption>
+            <thead class="vh"><tr><th scope="col">Kind</th><th scope="col">About how many</th></tr></thead>
+            <tbody>
+            <tr><th scope="row">Turnouts (points)</th><td><span class="vh">2,200</span><span class="flaps" aria-hidden="true"><i style="--n:0">2</i><i class="sep">,</i><i style="--n:1">2</i><i style="--n:2">0</i><i style="--n:3">0</i></span></td></tr>
+            <tr><th scope="row">Straights</th><td><span class="vh">1,320</span><span class="flaps" aria-hidden="true"><i style="--n:2">1</i><i class="sep">,</i><i style="--n:3">3</i><i style="--n:4">2</i><i style="--n:5">0</i></span></td></tr>
+            <tr><th scope="row">Curves</th><td><span class="vh">1,170</span><span class="flaps" aria-hidden="true"><i style="--n:4">1</i><i class="sep">,</i><i style="--n:5">1</i><i style="--n:6">7</i><i style="--n:7">0</i></span></td></tr>
+            <tr><th scope="row">Crossings</th><td><span class="vh">420</span><span class="flaps" aria-hidden="true"><i style="--n:6">4</i><i style="--n:7">2</i><i style="--n:8">0</i></span></td></tr>
+            </tbody>
+          </table>
+          <div class="makes">
+            <h3>From the wooden train to the garden railway</h3>
+            <p>Märklin C, K and M, Trix C, Roco geoLine, Fleischmann, Piko A, Peco, Kato, Tillig, Hornby, Atlas, Lionel, LGB… and even BRIO and LEGO track.</p>
+            <ul>
+              <li>337 libraries of pieces, 236 of them with track</li>
+              <li>More than 30 scales and gauges, from tiny T and Z to the garden</li>
+              <li>About 1,500 buildings and structures, mostly from American makes</li>
+            </ul>
+            <p>Yours is not there? Draw it from a few measurements and it joins your own library.</p>
+          </div>
+        </div>
+        <p class="small note">Catalogue entries counted in version 0.1.2; the same piece can appear in more than one library. Figures by kind are rounded, and buffer stops and special pieces complete the total. Brand names belong to their owners. railplan is independent of them.</p>
+      </section>
+
+      <section id="start">
+        <p class="sign">First layout</p>
+        <div class="begin">
+          <h2>Never built a layout? Start here.</h2>
+          <div class="shot"><img src="assets/img/oval-1280.webp" srcset="assets/img/oval-720.webp 720w, assets/img/oval-1280.webp 1280w" sizes="(min-width: 1184px) 630px, (min-width: 720px) 55vw, 94vw" width="1280" height="800" alt="A simple oval of track on its table, seen from above." loading="lazy" decoding="async"></div>
+          <ol class="ways">
+          <li><strong>Take an oval.</strong> Three are ready made: a simple one, one with a siding to park a train, one where two trains can pass.</li>
+          <li><strong>Follow the guided tour.</strong> It builds a small layout in front of you. Take over whenever you like.</li>
+          <li><strong>Borrow an idea.</strong> Open one of the 19 example layouts, run trains on it, change what you like.</li>
+          </ol>
+        </div>
+        <p class="guide"><a href="https://github.com/aluneau/railplan-modelisme/blob/main/docs/guide.md#a-first-layout-in-five-minutes">Read the first five minutes, step by step</a></p>
+      </section>
+
+      <section id="download">
+        <p class="sign">Download</p>
+        <h2>Ready to leave?</h2>
+        <p class="lead d-not-phone">railplan is free, in English, French and German. Choose your computer.</p>
+        <p class="lead"><span class="d d-phone">railplan does not run on phones or tablets. Send yourself the link and open it on your computer.</span></p>
+        <div class="send"><a class="btn btn-main" href="#download" data-main><span class="d d-unknown">Download railplan</span><span class="d d-mac">Download for Mac</span><span class="d d-windows">Download for Windows</span><span class="d d-linux">Download for Linux</span><span class="d d-phone">Send the link to my computer</span></a><p class="said" role="status"></p></div>
+
+        <!-- TO UPDATE AT EACH RELEASE: the three addresses and sizes below, and the version line under them.
+             The main buttons take their address from this list.
+             The version number is also in the note of #pieces and in the last answer of #questions. See README.md. -->
+        <ul class="systems">
+          <li data-system="mac">
+            <div><h3>Mac <span class="tag" hidden>Your computer</span></h3><p>Recent Macs (Apple silicon) and Intel Macs. 16 MB</p></div>
+            <a class="btn" data-help="mac" href="https://github.com/aluneau/railplan-modelisme/releases/download/v0.1.2/railplan-0.1.2-macos.zip">Download for Mac</a>
+          </li>
+          <li data-system="windows">
+            <div><h3>Windows <span class="tag" hidden>Your computer</span></h3><p>64-bit. 8 MB</p></div>
+            <a class="btn" data-help="windows" href="https://github.com/aluneau/railplan-modelisme/releases/download/v0.1.2/railplan-0.1.2-windows.zip">Download for Windows</a>
+          </li>
+          <li data-system="linux">
+            <div><h3>Linux <span class="tag" hidden>Your computer</span></h3><p>64-bit Intel or AMD; Ubuntu 22.04, Debian 12 or newer. 12 MB</p></div>
+            <a class="btn" data-help="linux" href="https://github.com/aluneau/railplan-modelisme/releases/download/v0.1.2/railplan-0.1.2-linux-x86_64.tar.gz">Download for Linux</a>
+          </li>
+        </ul>
+        <p class="version small">Version 0.1.2. <a href="https://github.com/aluneau/railplan-modelisme/releases/latest">All versions on GitHub</a></p>
+        <!-- END OF THE PART TO UPDATE -->
+
+        <div class="first">
+          <h3 id="first-time">The first time you open it</h3>
+        <p>Your computer will probably show a warning. railplan is not signed: it does not carry the certificate by which Apple and Microsoft recognise a software publisher. The warning means “we do not know who made this”, not “we found a problem”. Download railplan only from the links on this page, then follow the steps for your computer. You do this once.</p>
+        <details id="install-mac">
+          <summary>On a Mac</summary>
+          <ol>
+            <li>Open the downloaded file, then drag <b>railplan</b> into your <b>Applications</b> folder.</li>
+            <li>Open railplan. macOS refuses: that is expected. Close the message without moving railplan to the bin.</li>
+            <li>Open <b>System Settings</b>, then <b>Privacy &amp; Security</b>. Scroll down to the message about railplan.</li>
+            <li>Click <b>Open Anyway</b> and confirm. From then on, it opens like any other program.</li>
+          </ol>
+        </details>
+        <details id="install-windows">
+          <summary>On Windows</summary>
+          <ol>
+            <li>Right-click the downloaded file and choose <b>Extract All</b>. railplan needs its whole folder.</li>
+            <li>In the new folder, open <b>railplan.exe</b>.</li>
+            <li>If a warning appears, click <b>More info</b>, then <b>Run anyway</b>.</li>
+          </ol>
+        </details>
+        <details id="install-linux">
+          <summary>On Linux</summary>
+          <ol>
+            <li>Unpack the downloaded file.</li>
+            <li>Run <code>railplan/bin/railplan</code>.</li>
+            <li>To add it to your applications menu, run <code>railplan/install.sh</code>.</li>
+          </ol>
+        </details>
+        <p>Stuck? <a href="https://github.com/aluneau/railplan-modelisme/issues">Tell us on GitHub</a> what you see on screen.</p>
+        <p>The program is open source: anyone can read how it is made. <a href="https://github.com/aluneau/railplan-modelisme">See the source code</a></p>
+        </div>
+      </section>
+
+      <section id="questions">
+        <p class="sign">Questions</p>
+        <h2>Before you leave the platform</h2>
+        <div class="faq">
+          <details>
+            <summary>Is it really free?</summary>
+            <p>Yes. railplan is free and open source, under the GPL licence. You can use it, copy it and pass it on.</p>
+          </details>
+          <details>
+            <summary>Do I need to know about computers or technical drawing?</summary>
+            <p>No. If you can open a file and click, you can lay an oval. The line at the bottom of the window always says what a click will do.</p>
+          </details>
+          <details>
+            <summary>Does it work on a tablet or a phone?</summary>
+            <p>No, only on a computer: Mac, Windows or Linux.</p>
+          </details>
+          <details>
+            <summary>Can it drive my real trains?</summary>
+            <p>No. The trains run on the screen. railplan helps you prepare the real layout: plan, shopping list, wiring diagrams.</p>
+          </details>
+          <details>
+            <summary>I use XTrackCAD. Can I open my layouts?</summary>
+            <p>Yes. railplan opens <code>.xtc</code> files and saves them too, except signals and button routes, which that format cannot hold. It uses the same track libraries.</p>
+          </details>
+          <details>
+            <summary>Is it finished?</summary>
+            <p>It works, and it is still young: this is version 0.1.2. If something goes wrong, the <b>?</b> menu prepares a report for you to send. railplan sends nothing by itself.</p>
+          </details>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="stop-h" aria-hidden="true"><div class="track-h"></div><svg  aria-hidden="true" width="26" height="48" viewBox="0 0 26 48"><path d="M0 17h13M0 31h13" stroke="var(--rail)" stroke-width="4"/><rect x="12" y="1" width="13" height="46" rx="2" fill="#b3202e"/><path d="M12 12h13v9H12zM12 27h13v9H12z" fill="#fff"/></svg></div>
+  <footer class="foot wrap">
+    <ul>
+      <li><a href="https://github.com/aluneau/railplan-modelisme">Source code</a></li>
+      <li><a href="https://github.com/aluneau/railplan-modelisme/blob/main/docs/guide.md">User guide</a></li>
+      <li><a href="https://github.com/aluneau/railplan-modelisme/issues">Report a problem</a></li>
+      <li><a href="https://github.com/aluneau/railplan-modelisme/releases/latest">All versions</a></li>
+      <li><a class="lang" data-lang-link href="fr/" lang="fr" hreflang="fr">Français</a></li>
+    </ul>
+    <p class="small">railplan is free software under the GPL-3.0-or-later licence. Its track libraries and example layouts come from XTrackCAD. railplan is not affiliated with XTrackCAD, nor with the manufacturers named here; their names belong to them.</p>
+    <p class="small">This page has no cookies and no trackers.</p>
+  </footer>
+
+  <div id="send-words" hidden data-subject="railplan, to open on my computer" data-body="Design a model railway and run trains on it: {url}" data-copied="Link copied. Paste it into a message to yourself."></div>
+</body>
+</html>
