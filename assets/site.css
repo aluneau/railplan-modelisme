@@ -266,7 +266,6 @@ section:first-child { padding-top: 0; }
 .play svg { width: 22px; height: 22px; fill: currentColor; }
 .play:hover { background: #17211b; }
 @media (min-width: 720px) { .play { left: 24px; bottom: 24px; min-height: 80px; padding: 16px 38px 16px 30px; font-size: 1.875rem; } .play svg { width: 34px; height: 34px; } }
-.film + details { margin-top: 16px; }
 
 /* ---------- Details ---------- */
 
