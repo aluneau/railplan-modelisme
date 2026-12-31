@@ -267,7 +267,7 @@ impl RailApp {
         self.layout = l;
         self.reset_live();
         self.selection.clear();
-        (self.active_end, self.last_attach, self.drag) = (None, None, None);
+        (self.build.active_end, self.build.last_attach, self.build.drag) = (None, None, None);
         self.rev += 1;
     }
 
@@ -281,8 +281,8 @@ impl RailApp {
         self.set_mode(a.mode);
         self.view3d.on = a.view_3d;
         (self.cam, self.fit_pending) = (a.cam, false);
-        self.trains_touched = false;
-        self.saved_rev = if a.dirty { self.rev.wrapping_sub(1) } else { self.rev };
+        self.saving.trains_touched = false;
+        self.saving.rev = if a.dirty { self.rev.wrapping_sub(1) } else { self.rev };
     }
 
     /// Go on working from the step on screen: it becomes a new layout, and the work put aside can be
@@ -291,7 +291,7 @@ impl RailApp {
         let Some(l) = self.player.as_ref().map(|p| p.layouts[p.at].clone()) else { return };
         self.stop_player();
         self.edit(|now| *now = l);
-        self.sim = Default::default();
+        self.run.sim = Default::default();
         self.fit_pending = true;
         self.notify(
             lang::tr!(
@@ -425,8 +425,8 @@ impl RailApp {
 
     fn tour(&mut self) -> Option<Demo> {
         use model::decor::{Preset, Shape};
-        let i = self.lib.find("Trix C-Track")?;
-        let parts = self.lib.get(i).ok()?.parts.clone();
+        let i = self.cat.lib.find("Trix C-Track")?;
+        let parts = self.cat.lib.get(i).ok()?.parts.clone();
         let find = |k: &str| parts.iter().find(|p| p.article.ends_with(k)).cloned();
         let (straight, curve, turnout, back, bumper) =
             (find("188")?, find("130")?, find("611")?, find("224")?, find("977")?);

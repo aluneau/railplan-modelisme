@@ -12,9 +12,7 @@ use egui::{
     Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2 as UVec2,
 };
 use geom::{Bounds, Pose, Vec2};
-use model::elevation::Elevations;
-use model::network::{Network, Step};
-use model::sim::Sim;
+use model::network::Step;
 use model::templates::{self, Template};
 use model::{Analysis, EndRef, History, Layout, PartId};
 use operate::{Mode, Tool};
@@ -211,19 +209,16 @@ pub struct RailApp {
     pal: Palette,
     settings: Settings,
 
-    lib: Library,
-    cat_idx: Option<usize>,
-    cat_query: String,
-    search: String,
-    kind_filter: Option<PartKind>,
+    /// The catalogues and what the panel shows of them.
+    cat: catalogue::CatalogPanel,
 
     layout: Layout,
     history: History,
     rev: u64,
-    saved_rev: u64,
+    /// What stands between the work and its file.
+    saving: saving::Saving,
     analysis: Analysis,
     analysis_rev: u64,
-    file: Option<PathBuf>,
 
     cam: Camera,
     fit_pending: bool,
@@ -231,29 +226,13 @@ pub struct RailApp {
     /// The view as last fitted, until it is moved.
     fitted: Option<Camera>,
     selection: Vec<PartId>,
-    active_end: Option<EndRef>,
-    last_attach: Option<LastAttach>,
-    hovered_card: Option<Arc<PartDef>>,
-    context_part: Option<PartId>,
-    drag: Option<Drag>,
+    /// Laying track: where it goes on, and what the mouse holds.
+    build: building::BuildUi,
     toast: Option<(String, f64, ToastKind)>,
-    leaving: Option<Leave>,
-    /// File named when the program was started, while unsaved work waits for an answer.
-    named: Option<PathBuf>,
-    /// The user agreed to close: do not ask again, keep no draft.
-    quit_ok: bool,
     /// Started for a demonstration: leaves the user's draft alone.
     demo: bool,
-    /// Revision last kept aside as a draft.
-    draft_rev: u64,
-    /// A speed or a decoder was changed since the last save.
-    trains_touched: bool,
     /// The field being edited and the revision it left, so that one edit is one undo step.
     field_edit: Option<(String, Option<egui::Id>, u64)>,
-    /// The train last taken off the track, to put it back.
-    removed_train: Option<model::sim::Train>,
-    /// Background image that could not be read.
-    bg_missing: Option<String>,
     show_help: bool,
     /// Window title last asked for.
     title: String,
@@ -261,14 +240,8 @@ pub struct RailApp {
 
     // operating mode
     mode: Mode,
-    tool: Tool,
-    sim: Sim,
-    net: Network,
-    net_rev: u64,
-    playing: bool,
-    time_factor: f64,
-    new_train_cars: usize,
-    selected_train: Option<u32>,
+    /// Running trains: what moves, and what is chosen.
+    run: operate::RunUi,
     stock: stock_ui::StockUi,
     ctl: control_ui::ControlUi,
     elec: power_ui::PowerUi,
@@ -280,54 +253,25 @@ pub struct RailApp {
     finder: finder::Finder,
     examples: examples::Examples,
     report: report::Report,
-    /// Buildings of the libraries, read when first asked for.
-    buildings: Option<Vec<catalog::structures::Building>>,
-    building_query: String,
 
-    // heights mode
-    elev: Elevations,
-    elev_rev: u64,
-    height_edit: Option<relief::HeightEdit>,
-    profile_start: Option<Step>,
+    /// Heights mode: the heights computed, and the one being edited.
+    relief: relief::ReliefUi,
 
-    // flex track tool
-    flex_tool: bool,
+    /// The flexible track tool.
+    flex: flex_tool::FlexUi,
     shape: track_shape::ShapeUi,
-    flex_from: Option<EndRef>,
-    context_world: Option<Vec2>,
     show_order: bool,
     shelf: shelf_ui::ShelfUi,
-    /// Trains saved in the layout have been put on the track.
-    trains_restored: bool,
 
-    // helix, parallel track
-    helix_form: Option<model::shaping::Helix>,
-    parallel_gap: Option<f64>,
-    parallel_preview: Option<Vec<geom::Segment>>,
+    /// Helix and parallel track being set up.
+    forms: shaping_tools::ShapingUi,
 
-    // décor mode
-    decor_tool: decor_mode::DecorTool,
-    decor_preset: model::decor::Preset,
-    decor_sel: Option<model::decor::DecorId>,
-    decor_pts: Vec<Vec2>,
-    decor_drag: Option<DecorDrag>,
+    /// Scenery mode: the tool, what is chosen, and what the next item looks like.
+    decor: decor_mode::DecorUi,
     turn: Option<turning::Turn>,
-    decor_style: model::decor::Style,
-    /// How arcs are drawn: from three points unless chosen otherwise.
-    arc_by: Option<arrange::CurveBy>,
-    /// Point of the chosen item that was clicked.
-    decor_point: Option<usize>,
-    /// More scenery chosen with ⇧.
-    decor_more: Vec<model::decor::DecorId>,
     arrange: arrange::Arrange,
-    /// First of two lines to join.
-    line_to_join: Option<model::decor::DecorId>,
-    /// Distance of the next parallel line (mm).
-    line_gap: f64,
-    bg_tex: Option<(String, egui::TextureHandle, [usize; 2])>,
-    calib: Option<(Vec2, Option<Vec2>)>,
-    calib_mm: f64,
-    focus_text: bool,
+    /// The background picture and its setting to scale.
+    backdrop: decor_mode::BackdropUi,
 
     /// "Créer une pièce" window.
     designer: part_designer::PartDesigner,
@@ -336,7 +280,6 @@ pub struct RailApp {
     table_ui: table_edit::TableUi,
     // turntables and traversers
     table_form: tables::TableForm,
-    bridge_anim: Vec<(PartId, model::sim::BridgeMove, f64)>,
 }
 
 impl RailApp {
@@ -366,50 +309,27 @@ impl RailApp {
         let mut app = RailApp {
             pal,
             settings,
-            lib,
-            cat_idx,
-            cat_query: String::new(),
-            search: String::new(),
-            kind_filter: None,
+            cat: catalogue::CatalogPanel::new(lib, cat_idx),
             layout: Layout::default(),
             history: History::default(),
             rev: 0,
-            saved_rev: 0,
+            saving: Default::default(),
             analysis: Analysis::default(),
             analysis_rev: u64::MAX,
-            file: None,
             cam: Camera::new(),
             fit_pending: true,
             view3d: Default::default(),
             fitted: None,
             selection: Vec::new(),
-            active_end: None,
-            last_attach: None,
-            hovered_card: None,
-            context_part: None,
-            drag: None,
+            build: Default::default(),
             toast: None,
-            leaving: None,
-            named: None,
-            quit_ok: false,
             demo,
-            draft_rev: 0,
-            trains_touched: false,
             field_edit: None,
-            removed_train: None,
-            bg_missing: None,
             show_help: false,
             title: String::new(),
             pointer_world: None,
             mode: Mode::Build,
-            tool: Tool::Drive,
-            sim: Sim::default(),
-            net: Network::default(),
-            net_rev: u64::MAX,
-            playing: false,
-            time_factor: 1.0,
-            new_train_cars: 3,
-            selected_train: None,
+            run: Default::default(),
             stock: Default::default(),
             ctl: Default::default(),
             elec: Default::default(),
@@ -421,46 +341,22 @@ impl RailApp {
             finder: Default::default(),
             examples: Default::default(),
             report: Default::default(),
-            buildings: None,
-            building_query: String::new(),
-            elev: Elevations::default(),
-            elev_rev: u64::MAX,
-            height_edit: None,
-            profile_start: None,
-            flex_tool: false,
+            relief: Default::default(),
+            flex: Default::default(),
             shape: Default::default(),
-            flex_from: None,
-            context_world: None,
             show_order: false,
             shelf: Default::default(),
-            trains_restored: false,
-            helix_form: None,
-            parallel_gap: None,
-            parallel_preview: None,
-            decor_tool: decor_mode::DecorTool::Select,
-            decor_preset: model::decor::Preset::Building,
-            decor_sel: None,
-            decor_pts: Vec::new(),
-            decor_drag: None,
+            forms: Default::default(),
+            decor: Default::default(),
             turn: None,
-            decor_style: Default::default(),
-            arc_by: None,
-            decor_point: None,
-            decor_more: Vec::new(),
             arrange: Default::default(),
-            line_to_join: None,
-            line_gap: 20.0,
-            bg_tex: None,
-            calib: None,
-            calib_mm: 1000.0,
-            focus_text: false,
+            backdrop: Default::default(),
             designer: part_designer::PartDesigner::new(),
 
             table_ui: Default::default(),
             table_form: tables::TableForm::default(),
-            bridge_anim: Vec::new(),
         };
-        if app.lib.entries.is_empty() {
+        if app.cat.lib.entries.is_empty() {
             app.notify(
                 lang::tr!("Aucun catalogue trouvé : ouvrez un fichier .xtp", "No catalogue found: open an .xtp file"),
                 ToastKind::Error,
@@ -509,7 +405,7 @@ impl RailApp {
                 "handlaid" => self.demo_shaping(true),
                 "operate" => {
                     self.set_mode(Mode::Operate);
-                    self.playing = true;
+                    self.run.playing = true;
                 }
                 "near" => self.view3d.zoom(1.45),
                 "clearance" => {
@@ -556,8 +452,8 @@ impl RailApp {
                     self.layout.set_structure(&ids[10..13], Structure::Bridge);
                     self.rev += 1;
                     self.lay_parallel(ids[6], -77.5);
-                    self.active_end = None;
-                    self.helix_form =
+                    self.build.active_end = None;
+                    self.forms.helix =
                         Some(model::shaping::Helix { radius: 250.0, turns: 2.25, rise: 90.0, left: true });
                 }
 
@@ -653,7 +549,7 @@ impl RailApp {
                         self.rev += 1;
                     }
                     self.set_mode(Mode::Relief);
-                    self.profile_start = ids.first().map(|&part| Step { part, path: 0, forward: true });
+                    self.relief.profile_start = ids.first().map(|&part| Step { part, path: 0, forward: true });
                 }
                 s if self.demo_table(s) => {}
                 s if s.starts_with("open:") => self.open_path(std::path::Path::new(&s[5..])),
@@ -671,10 +567,10 @@ impl RailApp {
         if self.analysis_rev != self.rev {
             self.analysis = self.layout.analyze();
             self.analysis_rev = self.rev;
-            if let Some(e) = self.active_end
+            if let Some(e) = self.build.active_end
                 && !self.analysis.is_open(e)
             {
-                self.active_end = None;
+                self.build.active_end = None;
             }
             self.selection.retain(|id| self.layout.part(*id).is_some());
         }
@@ -705,24 +601,24 @@ impl RailApp {
         if self.history.undo(&mut self.layout) {
             self.rev += 1;
             // the piece it would flip or replace may be gone
-            self.last_attach = None;
+            self.build.last_attach = None;
         }
     }
 
     fn redo(&mut self) {
         if self.history.redo(&mut self.layout) {
             self.rev += 1;
-            self.last_attach = None;
+            self.build.last_attach = None;
         }
     }
 
     fn dirty(&self) -> bool {
-        self.rev != self.saved_rev || self.trains_touched
+        self.rev != self.saving.rev || self.saving.trains_touched
     }
 
     fn mark_saved(&mut self) {
-        self.saved_rev = self.rev;
-        self.trains_touched = false;
+        self.saving.rev = self.rev;
+        self.saving.trains_touched = false;
     }
 
     fn notify(&mut self, msg: impl Into<String>, kind: ToastKind) {
@@ -730,7 +626,7 @@ impl RailApp {
     }
 
     fn catalog_parts(&mut self) -> Vec<Arc<PartDef>> {
-        match self.cat_idx.map(|i| self.lib.get(i)) {
+        match self.cat.idx.map(|i| self.cat.lib.get(i)) {
             Some(Ok(l)) => l.parts.clone(),
             _ => Vec::new(),
         }
@@ -752,17 +648,17 @@ impl RailApp {
             _ => (0..n).filter(|&e| e != via).collect(),
         };
         self.analysis();
-        self.active_end =
+        self.build.active_end =
             order.into_iter().filter(|&e| e != via).map(|end| EndRef { part, end }).find(|r| self.analysis.is_open(*r));
     }
 
     fn place_part(&mut self, def: Arc<PartDef>) {
         self.analysis();
-        let target = self.active_end.and_then(|e| self.layout.world_end(e.part, e.end));
+        let target = self.build.active_end.and_then(|e| self.layout.world_end(e.part, e.end));
         let closed_before = self.analysis.is_closed();
         let id = if let Some(target) = target {
             let id = self.edit(|l| l.attach_part(&def, 0, target));
-            self.last_attach = Some(LastAttach { part: id, via: 0, target });
+            self.build.last_attach = Some(LastAttach { part: id, via: 0, target });
             id
         } else {
             let anchor = if self.layout.parts.is_empty() {
@@ -774,7 +670,7 @@ impl RailApp {
             };
             let b = def.bounds();
             let t = Pose::new(anchor - b.center() + Vec2::new(b.center().x, 0.0), 0.0);
-            self.last_attach = None;
+            self.build.last_attach = None;
             self.edit(|l| l.add_part(&def, t))
         };
         self.selection = vec![id];
@@ -789,14 +685,14 @@ impl RailApp {
         };
         if closed && !closed_before {
             self.notify(lang::tr!("Circuit fermé ✔", "Loop closed ✔"), ToastKind::Success);
-        } else if self.active_end.is_none() && any_open && self.last_attach.is_some() {
+        } else if self.build.active_end.is_none() && any_open && self.build.last_attach.is_some() {
             self.notify(lang::tr!("Raccordé ✔", "Connected ✔"), ToastKind::Success);
         }
     }
 
     /// Tab: flip the last placed part by connecting it through its next end.
     fn cycle_orientation(&mut self) {
-        let Some(mut la) = self.last_attach else {
+        let Some(mut la) = self.build.last_attach else {
             self.notify(
                 lang::tr!("Tab change le sens de la dernière pièce posée", "Tab turns the last piece round"),
                 ToastKind::Info,
@@ -810,7 +706,7 @@ impl RailApp {
         let closed_before = self.analysis().is_closed();
         la.via = (la.via + 1) % n;
         self.edit(|l| l.reattach(la.part, la.via, la.target));
-        self.last_attach = Some(la);
+        self.build.last_attach = Some(la);
         self.continuation(la.part, la.via);
         self.after_place(closed_before);
     }
@@ -834,11 +730,11 @@ impl RailApp {
             l.remove_decor(&mates);
         });
         self.selection.clear();
-        self.last_attach = None;
-        self.active_end = reopen;
+        self.build.last_attach = None;
+        self.build.active_end = reopen;
         self.analysis();
         if let Some(r) = reopen {
-            self.active_end = Some(r);
+            self.build.active_end = Some(r);
         }
     }
 
@@ -852,15 +748,15 @@ impl RailApp {
             .filter_map(|id| self.layout.part(*id))
             .fold(Bounds::EMPTY, |b, p| b.union(self.layout.part_bounds(p)));
         self.edit(|l| l.rotate(&sel, b.center(), angle));
-        self.last_attach = None;
+        self.build.last_attach = None;
     }
 
     fn apply_template(&mut self, t: Template) {
         let parts = self.catalog_parts();
         let parts = if parts.iter().any(|p| p.system.contains("C-Track") && p.article.ends_with("188")) {
             parts
-        } else if let Some(i) = self.lib.find("Trix C-Track") {
-            self.cat_idx = Some(i);
+        } else if let Some(i) = self.cat.lib.find("Trix C-Track") {
+            self.cat.idx = Some(i);
             self.catalog_parts()
         } else {
             parts
@@ -870,8 +766,8 @@ impl RailApp {
         match res {
             Ok(()) => {
                 self.selection.clear();
-                self.active_end = None;
-                self.last_attach = None;
+                self.build.active_end = None;
+                self.build.last_attach = None;
                 self.fit_pending = true;
                 let back = if replaced {
                     lang::tr!(" · Annuler rend le réseau précédent", " · Undo brings the previous layout back")
@@ -892,24 +788,24 @@ impl RailApp {
     /// Do something that closes the current layout, asking first if it has unsaved changes.
     fn leave(&mut self, ctx: &egui::Context, what: Leave) {
         if self.dirty() {
-            self.leaving = Some(what);
+            self.saving.leaving = Some(what);
         } else {
             self.leave_now(ctx, what);
         }
     }
 
     fn leave_now(&mut self, ctx: &egui::Context, what: Leave) {
-        self.leaving = None;
+        self.saving.leaving = None;
         match what {
             Leave::Quit => {
-                self.quit_ok = true;
+                self.saving.quit_ok = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Leave::New => self.new_layout(),
             Leave::Open => self.open(),
             Leave::Example(i) => self.open_example(i),
             Leave::Named => {
-                if let Some(path) = self.named.take() {
+                if let Some(path) = self.saving.named.take() {
                     self.open_path(&path);
                 }
             }
@@ -917,7 +813,7 @@ impl RailApp {
     }
 
     fn leave_window(&mut self, ctx: &egui::Context) {
-        let Some(what) = self.leaving else { return };
+        let Some(what) = self.saving.leaving else { return };
         let pal = self.pal;
         let title = match what {
             Leave::Quit => {
@@ -951,7 +847,7 @@ impl RailApp {
                     self.save(false);
                     // cancelling the file dialog keeps everything as it was
                     if self.dirty() {
-                        self.leaving = None;
+                        self.saving.leaving = None;
                     } else {
                         self.leave_now(ui.ctx(), what);
                     }
@@ -960,22 +856,22 @@ impl RailApp {
                     self.leave_now(ui.ctx(), what);
                 }
                 if ui.button(lang::tr!("Annuler", "Cancel")).clicked() {
-                    self.leaving = None;
+                    self.saving.leaving = None;
                 }
             });
         });
         if modal.should_close() {
-            self.leaving = None;
+            self.saving.leaving = None;
         }
     }
 
     /// The layout as it is saved: with the trains on the track.
     fn document(&mut self) -> Layout {
         let mut l = self.layout.clone();
-        if self.trains_restored {
+        if self.run.restored {
             self.network();
-            l.trains = self.sim.snapshot(&self.net);
-            l.turnouts = self.sim.turnouts();
+            l.trains = self.run.sim.snapshot(&self.run.net);
+            l.turnouts = self.run.sim.turnouts();
         }
         l
     }
@@ -989,7 +885,7 @@ impl RailApp {
         match named {
             Some(path) if !kept => self.open_path(&path),
             // the unsaved work is on another file
-            Some(path) if !same => (self.named, self.leaving) = (Some(path), Some(Leave::Named)),
+            Some(path) if !same => (self.saving.named, self.saving.leaving) = (Some(path), Some(Leave::Named)),
             _ => {}
         }
     }
@@ -998,7 +894,7 @@ impl RailApp {
     fn restore_draft(&mut self, d: Draft) -> bool {
         let Ok(l) = Layout::from_json(&d.json) else { return false };
         self.layout = l;
-        self.file = d.file;
+        self.saving.file = d.file;
         self.rev += 1;
         self.fit_pending = true;
         self.notify(
@@ -1013,12 +909,12 @@ impl RailApp {
 
     /// Forget what belongs to the layout that was open and is not in its file: another one takes its place.
     fn reset_live(&mut self) {
-        self.sim = Default::default();
+        self.run.sim = Default::default();
         self.elec = Default::default();
         self.buttons = Default::default();
         self.ctl = Default::default();
-        self.removed_train = None;
-        self.trains_restored = false;
+        self.run.removed = None;
+        self.run.restored = false;
     }
 
     fn new_layout(&mut self) {
@@ -1027,12 +923,12 @@ impl RailApp {
         self.layout.table = table;
         self.reset_live();
         self.history.clear();
-        self.file = None;
+        self.saving.file = None;
         self.rev += 1;
         self.mark_saved();
         self.selection.clear();
-        self.active_end = None;
-        self.last_attach = None;
+        self.build.active_end = None;
+        self.build.last_attach = None;
         self.fit_pending = true;
     }
 
@@ -1088,7 +984,7 @@ impl RailApp {
         self.settings.last_dir = path.parent().map(Into::into);
         if is_xtc {
             // an import is a new document: saving writes railplan's own format
-            self.file = None;
+            self.saving.file = None;
             let mut msg = lang::trf!(
                 "Importé : {} pièces, {} tronçons de voie flexible",
                 "Imported: {} pieces, {} stretches of flexible track",
@@ -1109,16 +1005,16 @@ impl RailApp {
             self.notify(msg, if report.skipped_total() > 0 { ToastKind::Info } else { ToastKind::Success });
         } else {
             self.mark_saved();
-            self.file = Some(path.to_owned());
+            self.saving.file = Some(path.to_owned());
         }
         self.selection.clear();
-        self.active_end = None;
-        self.last_attach = None;
+        self.build.active_end = None;
+        self.build.last_attach = None;
         self.fit_pending = true;
     }
 
     fn save(&mut self, save_as: bool) {
-        let path = match (&self.file, save_as) {
+        let path = match (&self.saving.file, save_as) {
             (Some(p), false) => p.clone(),
             _ => {
                 let name = format!("{}.railplan.json", self.layout.name);
@@ -1132,7 +1028,7 @@ impl RailApp {
         match result {
             Ok(()) => {
                 self.settings.last_dir = path.parent().map(Into::into);
-                self.file = Some(path);
+                self.saving.file = Some(path);
                 self.mark_saved();
                 self.notify(lang::tr!("Enregistré", "Saved"), ToastKind::Success);
             }
@@ -1208,10 +1104,10 @@ impl RailApp {
         else {
             return;
         };
-        match self.lib.add_path(&path) {
-            Some(i) => match self.lib.get(i) {
+        match self.cat.lib.add_path(&path) {
+            Some(i) => match self.cat.lib.get(i) {
                 Ok(l) => {
-                    self.cat_idx = Some(i);
+                    self.cat.idx = Some(i);
                     self.notify(
                         lang::trf!("Catalogue « {} » : {} pièces", "Catalogue “{}”: {} pieces", l.name, l.parts.len()),
                         ToastKind::Success,
@@ -1291,7 +1187,7 @@ impl RailApp {
         let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let take = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         // a question or a film has the keys
-        if self.leaving.is_some() || self.player.is_some() {
+        if self.saving.leaving.is_some() || self.player.is_some() {
             return;
         }
         if self.finder.open && take(Modifiers::NONE, Key::Escape) {
@@ -1356,8 +1252,8 @@ impl RailApp {
         }
         if self.mode == Mode::Relief {
             if take(none, Key::Escape) {
-                self.height_edit = None;
-                self.profile_start = None;
+                self.relief.edit = None;
+                self.relief.profile_start = None;
             }
             if take(none, Key::F) {
                 self.fit_pending = true;
@@ -1398,17 +1294,17 @@ impl RailApp {
             } else if self.edit_ui.ruler.is_some() || self.edit_ui.bring {
                 self.edit_ui.ruler = None;
                 self.edit_ui.bring = false;
-            } else if self.helix_form.is_some() || self.table_form.open.is_some() {
-                self.helix_form = None;
+            } else if self.forms.helix.is_some() || self.table_form.open.is_some() {
+                self.forms.helix = None;
                 self.table_form.open = None;
-            } else if self.flex_from.is_some() {
-                self.flex_from = None;
-            } else if self.flex_tool {
-                self.flex_tool = false;
+            } else if self.flex.from.is_some() {
+                self.flex.from = None;
+            } else if self.flex.on {
+                self.flex.on = false;
             } else {
                 self.selection.clear();
-                self.active_end = None;
-                self.last_attach = None;
+                self.build.active_end = None;
+                self.build.last_attach = None;
             }
         }
         if take(none, Key::V) {
@@ -1472,7 +1368,7 @@ impl RailApp {
                     self.save(true);
                     ui.close();
                 }
-                let can = self.file.is_some() && self.dirty();
+                let can = self.saving.file.is_some() && self.dirty();
                 let b =
                     egui::Button::new(lang::tr!("Revenir à la version enregistrée", "Go back to the saved version"))
                         .min_size(UVec2::new(270.0, 0.0));
@@ -1789,7 +1685,7 @@ impl RailApp {
         ui.horizontal_centered(|ui| {
             let operate_hint = match self.mode {
                 // a tool in hand says what to do, in 3D too
-                Mode::Operate if self.view3d.on && self.tool != Tool::Drive => Some(self.operate_status()),
+                Mode::Operate if self.view3d.on && self.run.tool != Tool::Drive => Some(self.operate_status()),
                 _ if self.view3d.on => Some(self.status_3d().to_owned()),
                 Mode::Operate => Some(self.operate_status()),
                 Mode::Relief => Some(
@@ -1807,7 +1703,7 @@ impl RailApp {
                 lang::tr!("Cliquez le point orange de la voie à amener ici · Échap : annuler", "Click the orange dot of the track to bring here · Esc: cancel")
             } else if let Some(h) = self.curve_hint().or_else(|| self.shaping_hint()) {
                 h
-            } else if self.active_end.is_some() {
+            } else if self.build.active_end.is_some() {
                 lang::tr!("Cliquez une pièce du catalogue — ou S droite · C courbe · G/D aiguillage · Tab : changer le sens · ⌫ : retirer", "Click a piece in the catalogue — or S straight · C curve · G/D turnout left/right · Tab: turn \
 round · ⌫: remove")
             } else if empty {
@@ -1848,7 +1744,8 @@ round · ⌫: remove")
         ui.add_space(2.0);
 
         // catalogue chooser
-        let current = self.cat_idx.and_then(|i| self.lib.entries.get(i)).map_or("—".to_owned(), |e| e.title.clone());
+        let current =
+            self.cat.idx.and_then(|i| self.cat.lib.entries.get(i)).map_or("—".to_owned(), |e| e.title.clone());
         let mut chosen = None;
         egui::ComboBox::from_id_salt("catalog")
             .selected_text(current)
@@ -1856,11 +1753,11 @@ round · ⌫: remove")
             .height(420.0)
             .show_named(ui, lang::tr!("Catalogue", "Catalogue"), |ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.cat_query)
+                    egui::TextEdit::singleline(&mut self.cat.query)
                         .hint_text(lang::tr!("Filtrer les marques…", "Filter the makes…")),
                 );
-                let q = self.cat_query.to_lowercase();
-                for (i, e) in self.lib.entries.iter().enumerate() {
+                let q = self.cat.query.to_lowercase();
+                for (i, e) in self.cat.lib.entries.iter().enumerate() {
                     if !q.is_empty() && !e.title.to_lowercase().contains(&q) {
                         continue;
                     }
@@ -1869,15 +1766,15 @@ round · ⌫: remove")
                         &lang::trf!("   {} · {} pièces", "   {} · {} pieces", e.scales.join(", "), e.count),
                         &pal,
                     );
-                    if ui.selectable_label(Some(i) == self.cat_idx, label).clicked() {
+                    if ui.selectable_label(Some(i) == self.cat.idx, label).clicked() {
                         chosen = Some(i);
                     }
                 }
             });
         if let Some(i) = chosen {
-            self.cat_idx = Some(i);
-            self.kind_filter = None;
-            self.settings.catalog = self.lib.entries.get(i).map(|e| e.title.clone());
+            self.cat.idx = Some(i);
+            self.cat.kind = None;
+            self.settings.catalog = self.cat.lib.entries.get(i).map(|e| e.title.clone());
         }
         ui.horizontal(|ui| {
             if ui.small_button(lang::tr!("Ouvrir un catalogue .xtp…", "Open an .xtp catalogue…")).clicked() {
@@ -1896,7 +1793,7 @@ round · ⌫: remove")
         });
         ui.add_space(6.0);
         ui.add(
-            egui::TextEdit::singleline(&mut self.search)
+            egui::TextEdit::singleline(&mut self.cat.search)
                 .hint_text(lang::tr!("🔍  62188, R2, aiguillage…", "🔍  62188, R2, turnout…"))
                 .desired_width(f32::INFINITY),
         );
@@ -1904,7 +1801,7 @@ round · ⌫: remove")
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(
-                    egui::Button::selectable(self.flex_tool, lang::tr!("〰 Voie flexible", "〰 Flexible track"))
+                    egui::Button::selectable(self.flex.on, lang::tr!("〰 Voie flexible", "〰 Flexible track"))
                         .min_size(UVec2::new(0.0, 26.0)),
                 )
                 .on_hover_text(lang::tr!(
@@ -1920,9 +1817,9 @@ round · ⌫: remove")
         });
         self.helix_panel(ui);
         self.table_tools(ui);
-        if self.flex_tool {
+        if self.flex.on {
             ui.label(
-                RichText::new(if self.flex_from.is_none() {
+                RichText::new(if self.flex.from.is_none() {
                     lang::tr!("Cliquez une extrémité libre pour commencer.", "Click a free end to begin.").to_owned()
                 } else {
                     keys(lang::tr!("Cliquez où finir la voie, ou sur une autre extrémité pour les relier. ⇧ : droite · Échap : terminer.", "Click where the track should end, or another end to join them. ⇧: straight · Esc: finish."))
@@ -1933,7 +1830,7 @@ round · ⌫: remove")
             self.ease_choice(ui);
         }
 
-        let parts = match self.cat_idx.map(|i| self.lib.get(i)) {
+        let parts = match self.cat.idx.map(|i| self.cat.lib.get(i)) {
             Some(Ok(l)) => {
                 if l.skipped > 0 {
                     ui.label(
@@ -1959,22 +1856,22 @@ round · ⌫: remove")
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if ui.selectable_label(self.kind_filter.is_none(), lang::tr!("Tout", "All")).clicked() {
-                self.kind_filter = None;
+            if ui.selectable_label(self.cat.kind.is_none(), lang::tr!("Tout", "All")).clicked() {
+                self.cat.kind = None;
             }
             for k in &kinds {
-                if ui.selectable_label(self.kind_filter == Some(*k), k.label()).clicked() {
-                    self.kind_filter = if self.kind_filter == Some(*k) { None } else { Some(*k) };
+                if ui.selectable_label(self.cat.kind == Some(*k), k.label()).clicked() {
+                    self.cat.kind = if self.cat.kind == Some(*k) { None } else { Some(*k) };
                 }
             }
         });
         ui.add_space(4.0);
 
-        let q = self.search.to_lowercase();
+        let q = self.cat.search.to_lowercase();
         let words: Vec<&str> = q.split_whitespace().collect();
         let visible: Vec<&Arc<PartDef>> = parts
             .iter()
-            .filter(|p| self.kind_filter.is_none_or(|k| p.kind == k))
+            .filter(|p| self.cat.kind.is_none_or(|k| p.kind == k))
             .filter(|p| {
                 let hay = format!("{} {}", p.search_text(), describe(&p.description).to_lowercase());
                 words.iter().all(|w| hay.contains(w))
@@ -2042,7 +1939,7 @@ round · ⌫: remove")
             }
         });
         // the turntable / traverser form shows its part at the active end while open
-        self.hovered_card = hovered.or_else(|| self.table_preview());
+        self.cat.hovered = hovered.or_else(|| self.table_preview());
         if let Some(p) = clicked {
             self.place_part(p);
         }
@@ -2091,7 +1988,7 @@ round · ⌫: remove")
             pal.text_weak,
         );
         ui.add_space(4.0);
-        let tip = if self.active_end.is_some() {
+        let tip = if self.build.active_end.is_some() {
             lang::tr!("Cliquer : ajouter à l'extrémité active", "Click: add to the active end")
         } else {
             lang::tr!("Cliquer : poser la pièce", "Click: lay the piece")
@@ -2350,7 +2247,7 @@ round · ⌫: remove")
         let can_turn = !edit_table
             && !self.arrange.busy()
             && !self.shaping()
-            && !self.flex_tool
+            && !self.flex.on
             && self.edit_ui.ruler.is_none()
             && !self.edit_ui.bring;
         let turn_at = |me: &Self, p: Pos2| can_turn && end_under(me, p).is_none() && me.turn_corner_at(p).is_some();
@@ -2366,7 +2263,7 @@ round · ⌫: remove")
             }
         } else if self.shaping_input(&resp, &ctx) || self.names_input(&resp, &ctx) {
             // a handle, a turnout or a name took the pointer
-        } else if resp.clicked() && self.flex_tool {
+        } else if resp.clicked() && self.flex.on {
             self.flex_click(hovered_end, world, shift_now);
         } else if resp.clicked() && self.edit_ui.ruler.is_some() {
             if let Some(w) = world {
@@ -2379,8 +2276,8 @@ round · ⌫: remove")
         } else if resp.clicked() {
             let shift = shift_now;
             if let Some(e) = hovered_end {
-                self.active_end = Some(e);
-                self.last_attach = None;
+                self.build.active_end = Some(e);
+                self.build.last_attach = None;
             } else if let Some(id) = hovered_part {
                 if shift != self.settings.habits.click_adds {
                     let mates = self.layout.with_groups(&[id]);
@@ -2397,9 +2294,9 @@ round · ⌫: remove")
             }
         }
         if !edit_table && resp.secondary_clicked() {
-            self.context_part = hovered_part;
+            self.build.menu_part = hovered_part;
             self.edit_ui.context_end = hovered_end;
-            self.context_world = world;
+            self.build.menu_at = world;
             if let Some(id) = hovered_part
                 && !self.selection.contains(&id)
             {
@@ -2413,7 +2310,7 @@ round · ⌫: remove")
             let shift = ctx.input(|i| i.modifiers.shift);
             let press = ctx.input(|i| i.pointer.press_origin()).or(hover);
             let on_part = press.and_then(|p| self.layout.pick(self.cam.to_world(p), pick_tol));
-            self.drag = Some(if shift {
+            self.build.drag = Some(if shift {
                 Drag::Box { start: press.unwrap_or_default() }
             } else if let Some(p) = press.filter(|p| turn_at(self, *p)) {
                 self.start_turn(p);
@@ -2432,11 +2329,11 @@ round · ⌫: remove")
         if resp.dragged() {
             let delta = resp.drag_delta();
             let now = ctx.input(|i| i.pointer.latest_pos()).map(|p| self.cam.to_world(p));
-            let place = now.map(|w| match self.drag {
+            let place = now.map(|w| match self.build.drag {
                 Some(Drag::Move { grab, .. }) => self.grid_point(w - grab),
                 _ => w,
             });
-            match &mut self.drag {
+            match &mut self.build.drag {
                 Some(Drag::Pan) => self.cam.pan(delta),
                 Some(Drag::Turn) => {
                     if let Some(p) = ctx.input(|i| i.pointer.latest_pos()) {
@@ -2456,14 +2353,14 @@ round · ⌫: remove")
                         .then(|| self.layout.find_snap(&sel, SNAP_PX / self.cam.scale, SNAP_ANGLE))
                         .flatten();
                     self.rev += 1;
-                    self.last_attach = None;
+                    self.build.last_attach = None;
                 }
                 _ => {}
             }
         }
         if resp.drag_stopped() {
             self.turn = None;
-            match self.drag.take() {
+            match self.build.drag.take() {
                 Some(Drag::Move { moved: true, snap: Some(m), .. }) => {
                     let sel = self.selection.clone();
                     self.layout.transform_group(&sel, m);
@@ -2490,7 +2387,7 @@ round · ⌫: remove")
         self.draw_decor_under(&painter, &ctx);
         self.draw_clearance(&painter);
         let on_corner = hover.is_some_and(|p| turn_at(self, p));
-        let hl_part = if self.drag.is_none() && !edit_table && !on_corner { hovered_part } else { None };
+        let hl_part = if self.build.drag.is_none() && !edit_table && !on_corner { hovered_part } else { None };
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
             let look = if self.selection.contains(&p.id) {
@@ -2521,7 +2418,7 @@ round · ⌫: remove")
         self.draw_ruler(&painter, world);
 
         // ghost preview of the catalogue card under the mouse
-        if let (Some(def), Some(e)) = (&self.hovered_card, self.active_end)
+        if let (Some(def), Some(e)) = (&self.cat.hovered, self.build.active_end)
             && let Some(target) = self.layout.world_end(e.part, e.end)
         {
             let t = Pose::mating_transform(def.ends[0], target);
@@ -2553,7 +2450,7 @@ round · ⌫: remove")
         let t = ctx.input(|i| i.time);
         let pulse = ((t * 2.2).sin() * 0.5 + 0.5) as f32;
         for (r, e) in a.free_ends() {
-            let active = self.active_end == Some(*r);
+            let active = self.build.active_end == Some(*r);
             if !active && (self.settings.show.ends || hovered_end == Some(*r)) {
                 render::draw_open_end(&painter, &self.cam, e, false, 0.0, &pal);
                 if hovered_end == Some(*r) {
@@ -2561,10 +2458,10 @@ round · ⌫: remove")
                 }
             }
         }
-        if let Some(e) = self.active_end.and_then(|e| self.layout.world_end(e.part, e.end)) {
+        if let Some(e) = self.build.active_end.and_then(|e| self.layout.world_end(e.part, e.end)) {
             render::draw_open_end(&painter, &self.cam, &e, true, pulse, &pal);
             // what to do next, right where the user is looking
-            if self.hovered_card.is_none() && self.drag.is_none() && !self.flex_tool {
+            if self.cat.hovered.is_none() && self.build.drag.is_none() && !self.flex.on {
                 let at = self.cam.to_screen(e.pos) + UVec2::new(18.0, -34.0);
                 let text = lang::tr!(
                     "Choisissez une pièce à gauche — S droite · C courbe · G/D aiguillage · Tab : sens",
@@ -2578,12 +2475,12 @@ round · ⌫: remove")
             ctx.request_repaint();
         }
 
-        if self.flex_tool {
+        if self.flex.on {
             self.flex_preview(&painter, hovered_end, world, shift_now);
         }
 
         // snap preview while dragging
-        if let Some(Drag::Move { snap: Some(m), .. }) = &self.drag {
+        if let Some(Drag::Move { snap: Some(m), .. }) = &self.build.drag {
             let sel = self.selection.clone();
             if let Some(&(_, e)) = a.open.iter().find(|(r, e)| {
                 sel.contains(&r.part)
@@ -2594,7 +2491,7 @@ round · ⌫: remove")
             }
         }
 
-        if let Some(Drag::Box { start }) = &self.drag
+        if let Some(Drag::Box { start }) = &self.build.drag
             && let Some(h) = hover
         {
             let r = Rect::from_two_pos(*start, h);
@@ -2602,11 +2499,11 @@ round · ⌫: remove")
             painter.rect_stroke(r, 4.0, Stroke::new(1.0, pal.accent), StrokeKind::Inside);
         }
 
-        let free = can_turn && self.drag.is_none() && hover.is_some() && hovered_end.is_none();
+        let free = can_turn && self.build.drag.is_none() && hover.is_some() && hovered_end.is_none();
         self.draw_turning(&painter, free);
 
         // tooltip-like label for hovered part
-        if let (Some(id), Some(hp), None) = (hl_part, hover, &self.drag)
+        if let (Some(id), Some(hp), None) = (hl_part, hover, &self.build.drag)
             && let Some(p) = self.layout.part(id)
         {
             let d = self.layout.def_of(p);
@@ -2619,11 +2516,11 @@ round · ⌫: remove")
         }
 
         // context menu
-        let ctx_part = self.context_part;
+        let ctx_part = self.build.menu_part;
         resp.context_menu(|ui| {
             if ctx_part.is_none() {
                 if let Some(e) = self.edit_ui.context_end {
-                    let other = self.active_end.is_some_and(|a| a != e);
+                    let other = self.build.active_end.is_some_and(|a| a != e);
                     let b = egui::Button::new(lang::tr!(
                         "Amener cette voie à l'extrémité active",
                         "Bring this track to the active end"
@@ -2664,7 +2561,7 @@ round · ⌫: remove")
                 .and_then(|id| self.layout.part(id))
                 .is_some_and(|p| self.layout.def_of(p).ends.len() > 1 && self.layout.def_of(p).mover.is_none());
             if cuts
-                && let (Some(id), Some(w)) = (ctx_part, self.context_world)
+                && let (Some(id), Some(w)) = (ctx_part, self.build.menu_at)
                 && ui.button(lang::tr!("✂ Couper ici", "✂ Cut here")).clicked()
             {
                 self.cut_here(id, w);
@@ -2673,7 +2570,7 @@ round · ⌫: remove")
             let is_flex = ctx_part
                 .and_then(|id| self.layout.part(id))
                 .is_some_and(|p| self.layout.def_of(p).system == model::FLEX_SYSTEM);
-            if is_flex && let (Some(id), Some(w)) = (ctx_part, self.context_world) {
+            if is_flex && let (Some(id), Some(w)) = (ctx_part, self.build.menu_at) {
                 let tip = lang::tr!(
                     "Deux poignées pour donner à la voie la forme voulue",
                     "Two handles to give the track the shape you want"
@@ -3118,14 +3015,14 @@ impl eframe::App for RailApp {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.stop_player();
         }
-        if ctx.input(|i| i.viewport().close_requested()) && self.dirty() && !self.quit_ok {
+        if ctx.input(|i| i.viewport().close_requested()) && self.dirty() && !self.saving.quit_ok {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.leaving = Some(Leave::Quit);
+            self.saving.leaving = Some(Leave::Quit);
         }
         if ctx.input(|i| i.pointer.any_pressed()) {
             self.field_edit = None;
         }
-        if self.rev != self.draft_rev || self.trains_touched {
+        if self.rev != self.saving.draft_rev || self.saving.trains_touched {
             // wake up for the next automatic save, even if nothing moves meanwhile
             ctx.request_repaint_after(self.auto_save_interval());
         }
@@ -3141,7 +3038,8 @@ impl eframe::App for RailApp {
         let title = format!(
             "{}{} — railplan",
             if self.dirty() { "● " } else { "" },
-            self.file
+            self.saving
+                .file
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map_or(lang::tr!("Sans titre", "Untitled").into(), |n| n.to_string_lossy().into_owned())
@@ -3278,18 +3176,20 @@ impl eframe::App for RailApp {
             // while a demonstration plays, the work put aside is what matters
             let json = match &self.player {
                 Some(p) => p.work().map(Layout::to_json),
-                None => (self.dirty() && !self.quit_ok).then(|| self.document().to_json()),
+                None => (self.dirty() && !self.saving.quit_ok).then(|| self.document().to_json()),
             };
-            let draft = json.map(|json| Draft { json, file: self.file.clone() });
+            let draft = json.map(|json| Draft { json, file: self.saving.file.clone() });
             eframe::set_value(storage, "draft", &draft);
-            self.draft_rev = self.rev;
+            self.saving.draft_rev = self.rev;
         }
     }
 }
 
 mod arrange;
 mod big_picture;
+mod building;
 mod buttons;
+mod catalogue;
 mod control_ui;
 mod decor_mode;
 mod edit_ui;
@@ -3303,6 +3203,7 @@ mod power_ui;
 mod recorder;
 mod relief;
 mod report;
+mod saving;
 mod shaping_tools;
 mod shelf_ui;
 mod showcase;

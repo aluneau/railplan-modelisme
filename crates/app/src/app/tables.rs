@@ -104,7 +104,7 @@ impl RailApp {
                     .clicked()
                 {
                     self.table_form.open = if on { None } else { Some(kind) };
-                    if self.flex_tool {
+                    if self.flex.on {
                         self.toggle_flex();
                     }
                 }
@@ -211,7 +211,7 @@ impl RailApp {
                 );
             }
             ui.add_space(4.0);
-            let label = if self.active_end.is_some() {
+            let label = if self.build.active_end.is_some() {
                 lang::tr!("Ajouter à l'extrémité active", "Add to the active end")
             } else {
                 lang::tr!("Poser", "Lay")
@@ -271,10 +271,10 @@ impl RailApp {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);
         let r = match near {
-            Some(end) => self.sim.bridge_to_exit(net, id, end),
+            Some(end) => self.run.sim.bridge_to_exit(net, id, end),
             None => {
                 let n = net.nodes.get(&id).map_or(1, |n| n.positions);
-                self.sim.move_bridge(net, id, (self.sim.position(id) + 1) % n.max(1), false)
+                self.run.sim.move_bridge(net, id, (self.run.sim.position(id) + 1) % n.max(1), false)
             }
         };
         match r {
@@ -283,8 +283,8 @@ impl RailApp {
                 ToastKind::Info,
             ),
             Ok(m) => {
-                self.bridge_anim.retain(|(p, _, _)| *p != id);
-                self.bridge_anim.push((id, m, now));
+                self.run.bridge_anim.retain(|(p, _, _)| *p != id);
+                self.run.bridge_anim.push((id, m, now));
                 if m.carried > 0 && m.from == m.to {
                     self.notify(
                         lang::tr!(
@@ -302,7 +302,7 @@ impl RailApp {
     /// The part of a bridge move still to be shown: the local motion that takes
     /// the bridge back from where it now is to where it is drawn.
     pub(super) fn bridge_lag(&self, id: PartId, now: f64) -> Option<Pose> {
-        let (_, m, start) = self.bridge_anim.iter().find(|(p, _, _)| *p == id)?;
+        let (_, m, start) = self.run.bridge_anim.iter().find(|(p, _, _)| *p == id)?;
         let k = ((now - start) / duration(m)).clamp(0.0, 1.0);
         // ease in and out
         let k = k * k * (3.0 - 2.0 * k);
@@ -311,8 +311,8 @@ impl RailApp {
 
     /// Forget finished animations; true while one is still running.
     pub(super) fn bridge_anim_running(&mut self, now: f64) -> bool {
-        self.bridge_anim.retain(|(_, m, start)| now - start < duration(m));
-        !self.bridge_anim.is_empty()
+        self.run.bridge_anim.retain(|(_, m, start)| now - start < duration(m));
+        !self.run.bridge_anim.is_empty()
     }
 
     /// A world point on a moving bridge, where it is drawn during the animation.
@@ -356,10 +356,10 @@ impl RailApp {
             let net = self.network().clone();
             if let Some(p) = self.layout.part(tt_id) {
                 let at = p.transform.apply(geom::Vec2::new(60.0, 0.0));
-                let _ = self.sim.place(&net, at, 0);
+                let _ = self.run.sim.place(&net, at, 0);
             }
-            let _ = self.sim.move_bridge(&net, tt_id, 2, false);
-            let _ = self.sim.move_bridge(&net, tv_id, 1, false);
+            let _ = self.run.sim.move_bridge(&net, tt_id, 2, false);
+            let _ = self.run.sim.move_bridge(&net, tv_id, 1, false);
         }
     }
 }

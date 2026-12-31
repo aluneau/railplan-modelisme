@@ -76,9 +76,9 @@ impl RailApp {
                 self.stock.from_stock = true;
             }
         });
-        let placing = self.tool == super::operate::Tool::PlaceTrain;
+        let placing = self.run.tool == super::operate::Tool::PlaceTrain;
         if !self.stock.from_stock {
-            let unit = if self.new_train_cars < 2 {
+            let unit = if self.run.new_cars < 2 {
                 lang::tr!(" voiture", " coach")
             } else {
                 lang::tr!(" voitures", " coaches")
@@ -90,7 +90,7 @@ impl RailApp {
                 {
                     self.toggle_place_train();
                 }
-                ui.add(crate::library::num(&mut self.new_train_cars).range(0..=12).suffix(unit))
+                ui.add(crate::library::num(&mut self.run.new_cars).range(0..=12).suffix(unit))
                     .on_hover_text(lang::tr!("Nombre de voitures ou wagons", "Number of coaches or wagons"));
             });
             return;
@@ -212,7 +212,7 @@ impl RailApp {
 
     fn toggle_place_train(&mut self) {
         use super::operate::Tool;
-        self.tool = if self.tool == Tool::PlaceTrain { Tool::Drive } else { Tool::PlaceTrain };
+        self.run.tool = if self.run.tool == Tool::PlaceTrain { Tool::Drive } else { Tool::PlaceTrain };
     }
 
     /// Put the next train on the track at `at`: the composition, or a quick train.
@@ -223,12 +223,12 @@ impl RailApp {
     ) -> Result<u32, &'static str> {
         let consist = self.composition();
         if !self.stock.from_stock || consist.is_empty() {
-            return self.sim.place(net, at, self.new_train_cars);
+            return self.run.sim.place(net, at, self.run.new_cars);
         }
         let name = consist.iter().find(|v| v.kind == VehicleKind::Loco).map(|v| v.name.clone());
-        let id = self.sim.place_consist(net, at, consist)?;
+        let id = self.run.sim.place_consist(net, at, consist)?;
         if let Some(n) = name.filter(|n| !n.is_empty()) {
-            self.sim.train_mut(id).unwrap().name = n;
+            self.run.sim.train_mut(id).unwrap().name = n;
         }
         Ok(id)
     }

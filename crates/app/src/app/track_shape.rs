@@ -210,7 +210,7 @@ impl RailApp {
             Ok(id) => {
                 self.edit(|now| *now = l);
                 self.selection.clear();
-                self.active_end = Some(handlaid::branch_end(id));
+                self.build.active_end = Some(handlaid::branch_end(id));
                 self.notify(
                     lang::tr!(
                         "Aiguillage posé : continuez depuis la voie déviée",
@@ -422,10 +422,10 @@ turnouts. Trains are taken away."),
             let form = self.shape.scale.take().unwrap();
             self.stop_shaping();
             self.edit(|l| l.rescale(&form.to, k, form.resize && form.table));
-            self.sim.trains.clear();
-            (self.selected_train, self.removed_train) = (None, None);
+            self.run.sim.trains.clear();
+            (self.run.selected, self.run.removed) = (None, None);
             self.selection.clear();
-            self.active_end = None;
+            self.build.active_end = None;
             self.fit_pending = true;
             self.notify(lang::trf!("Réseau passé en {}", "Layout changed to {}", name(&form.to)), ToastKind::Success);
         } else if !open {

@@ -602,7 +602,7 @@ impl RailApp {
             if self.table_ui.edit {
                 self.set_mode(super::Mode::Build);
                 self.selection.clear();
-                self.active_end = None;
+                self.build.active_end = None;
             }
         }
         if self.table_ui.edit {

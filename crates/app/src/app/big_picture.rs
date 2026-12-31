@@ -147,9 +147,9 @@ impl RailApp {
     pub(super) fn start_big_picture(&mut self, path: PathBuf, whole: bool, width: f64, ppp: f64) {
         // nothing chosen, nothing blinking on the picture
         self.selection.clear();
-        self.decor_sel = None;
-        self.decor_more.clear();
-        self.active_end = None;
+        self.decor.sel = None;
+        self.decor.more.clear();
+        self.build.active_end = None;
         self.fit_pending = false;
         let big = Big::new(path, self.picture_area(whole), width, self.cam, ppp);
         self.cam = big.camera();

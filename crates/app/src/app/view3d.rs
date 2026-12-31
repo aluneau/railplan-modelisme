@@ -210,11 +210,11 @@ impl RailApp {
         self.view3d.on = !self.view3d.on;
         if self.view3d.on {
             // drawing tools work on the flat plan
-            self.flex_tool = false;
-            self.flex_from = None;
+            self.flex.on = false;
+            self.flex.from = None;
             self.table_ui.edit = false;
-            self.helix_form = None;
-            self.height_edit = None;
+            self.forms.helix = None;
+            self.relief.edit = None;
             self.set_decor_tool(decor_mode::DecorTool::Select);
             if !self.view3d.moved {
                 self.fit_3d();
@@ -226,10 +226,10 @@ impl RailApp {
 
     /// A tool that draws on the plan was picked: show the plan.
     pub(super) fn leave_3d_for_tools(&mut self) {
-        let drawing = self.flex_tool
+        let drawing = self.flex.on
             || self.table_editing()
-            || self.helix_form.is_some()
-            || (self.mode == Mode::Decor && self.decor_tool != decor_mode::DecorTool::Select);
+            || self.forms.helix.is_some()
+            || (self.mode == Mode::Decor && self.decor.tool != decor_mode::DecorTool::Select);
         if self.view3d.on && drawing {
             self.view3d.on = false;
             self.fit_pending = true;
@@ -626,7 +626,7 @@ impl RailApp {
         let operate = self.mode == Mode::Operate;
         for p in self.layout.parts.iter().filter(|p| self.layout.layer_visible(p.layer)) {
             let Some(node) = net.nodes.get(&p.id) else { continue };
-            let (g, pos) = (node.gauge, self.sim.position(p.id));
+            let (g, pos) = (node.gauge, self.run.sim.position(p.id));
             if node.bridge {
                 let lag = self.bridge_lag(p.id, now).unwrap_or(Pose::IDENTITY);
                 let seg = node.def.segments[pos].transformed(&lag).transformed(&p.transform);
@@ -651,7 +651,8 @@ impl RailApp {
             }
         }
         if operate {
-            let busy: HashSet<PartId> = self.sim.trains.iter().flat_map(|t| t.parts().collect::<Vec<_>>()).collect();
+            let busy: HashSet<PartId> =
+                self.run.sim.trains.iter().flat_map(|t| t.parts().collect::<Vec<_>>()).collect();
             for b in &self.layout.control.blocks {
                 let color = if b.parts.iter().any(|p| busy.contains(p)) { self.pal.error } else { rgb(b.color) };
                 for id in &b.parts {
@@ -690,7 +691,7 @@ impl RailApp {
             let aspect = if s.closed {
                 Aspect::Stop
             } else if operate {
-                self.sim.aspect(s.part, s.end)
+                self.run.sim.aspect(s.part, s.end)
             } else {
                 Aspect::Clear
             };
@@ -717,7 +718,7 @@ impl RailApp {
             }
         }
         let in_cab = (self.view3d.view == View::Cab).then(|| self.camera_train()).flatten().map(|t| t.id);
-        for t in &self.sim.trains {
+        for t in &self.run.sim.trains {
             let last = t.consist.len().saturating_sub(1);
             for (k, a, b) in self.vehicle_ends(t, net, elev, &heights, now) {
                 if in_cab == Some(t.id) && k == 0 {
@@ -817,7 +818,7 @@ impl RailApp {
     }
 
     fn camera_train(&self) -> Option<&Train> {
-        self.sim.trains.iter().find(|t| Some(t.id) == self.selected_train).or(self.sim.trains.first())
+        self.run.sim.trains.iter().find(|t| Some(t.id) == self.run.selected).or(self.run.sim.trains.first())
     }
 
     /// Move the camera with its train.
@@ -1002,7 +1003,7 @@ impl RailApp {
     ) -> Option<u32> {
         let heights = Heights::new(elev);
         let mut best: Option<(f32, u32)> = None;
-        for t in &self.sim.trains {
+        for t in &self.run.sim.trains {
             for (_, a, b) in self.vehicle_ends(t, net, elev, &heights, now) {
                 let up = V3::UP * (1.3 * t.gauge);
                 let Some((_, far)) = shot.project(a, rect) else { continue };
@@ -1034,21 +1035,21 @@ impl RailApp {
         let track = self.track_under(at, rect, 26.0);
         match self.mode {
             Mode::Operate => {
-                if self.tool == Tool::Drive
+                if self.run.tool == Tool::Drive
                     && let Some(id) = self.train_under(net, elev, shot, rect, at, now)
                 {
-                    self.selected_train = Some(id);
+                    self.run.selected = Some(id);
                     return;
                 }
-                let signal = matches!(self.tool, Tool::Drive | Tool::Signals)
+                let signal = matches!(self.run.tool, Tool::Drive | Tool::Signals)
                     .then(|| self.signal_under(elev, shot, rect, at))
                     .flatten();
                 let sensor =
-                    (self.tool == Tool::Sensors).then(|| self.sensor_under_3d(net, elev, shot, rect, at)).flatten();
+                    (self.run.tool == Tool::Sensors).then(|| self.sensor_under_3d(net, elev, shot, rect, at)).flatten();
                 match signal.or(sensor).or(track.map(|(_, p)| p.xy())) {
                     // the plan's own click, at the same place on the layout
                     Some(w) => self.operate_click(net, w, now),
-                    None if self.tool == Tool::Drive => self.selected_train = None,
+                    None if self.run.tool == Tool::Drive => self.run.selected = None,
                     None => {}
                 }
             }
@@ -1064,8 +1065,8 @@ impl RailApp {
                     })
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, e)) = end {
-                    self.active_end = Some(e);
-                    self.last_attach = None;
+                    self.build.active_end = Some(e);
+                    self.build.last_attach = None;
                 } else if let Some((id, _)) = track {
                     self.selection = vec![id];
                 } else {
@@ -1115,9 +1116,9 @@ impl RailApp {
             }
             if self.mode == Mode::Operate {
                 let heights = Heights::new(elev);
-                for t in &self.sim.trains {
+                for t in &self.run.sim.trains {
                     if let Some(&(_, a, b)) = self.vehicle_ends(t, net, elev, &heights, now).first() {
-                        let chosen = self.selected_train == Some(t.id);
+                        let chosen = self.run.selected == Some(t.id);
                         let text = format!("{} · {:.0} km/h", t.name, t.speed_kmh());
                         let (fill, fg) = if chosen { (pal.accent, Color32::WHITE) } else { (pal.card, pal.text) };
                         tag(a.lerp(b, 0.5) + V3::UP * (3.6 * t.gauge), &text, fill.gamma_multiply(0.9), fg);
@@ -1128,7 +1129,7 @@ impl RailApp {
         if self.mode == Mode::Build {
             for (r, p) in &self.analysis.open {
                 if let Some((q, _)) = shot.project(V3::on(p.pos, elev.height_at(*r) + 6.0), rect) {
-                    let active = self.active_end == Some(*r);
+                    let active = self.build.active_end == Some(*r);
                     let c = if active { pal.accent } else { pal.open_end };
                     painter.circle(q, if active { 7.0 } else { 5.0 }, c, Stroke::new(2.0, Color32::WHITE));
                 }
@@ -1175,7 +1176,7 @@ impl RailApp {
 
     /// Camera choice, at the top of the 3D view.
     pub(super) fn camera_overlay(&mut self, ctx: &egui::Context, canvas: Rect) {
-        if self.sim.trains.is_empty() || self.mode != Mode::Operate {
+        if self.run.sim.trains.is_empty() || self.mode != Mode::Operate {
             if self.view3d.view != View::Free {
                 self.view3d.view = View::Free;
             }

@@ -60,7 +60,7 @@ impl RailApp {
     /// What can be turned now, and the box around it.
     fn turn_frame(&self) -> Option<Frame> {
         let decor = match self.mode {
-            Mode::Decor if self.decor_tool == DecorTool::Select && self.decor_sel.is_some() => self.decor_chosen(),
+            Mode::Decor if self.decor.tool == DecorTool::Select && self.decor.sel.is_some() => self.decor_chosen(),
             Mode::Build => Vec::new(),
             _ => return None,
         };
@@ -142,7 +142,7 @@ impl RailApp {
         t.done = target;
         self.turn = Some(t);
         self.rev += 1;
-        self.last_attach = None;
+        self.build.last_attach = None;
     }
 
     /// The arrows, the pointer, and the angle while turning. `free`: nothing else is under the pointer.

@@ -303,8 +303,8 @@ impl RailApp {
         ];
         for (id, consist, name, kmh) in runs {
             let at = self.layout.world_segments(self.layout.part(id).unwrap())[0].point_at(5.0);
-            let Ok(train) = self.sim.place_consist(&net, at, consist) else { continue };
-            let t = self.sim.train_mut(train).unwrap();
+            let Ok(train) = self.run.sim.place_consist(&net, at, consist) else { continue };
+            let t = self.run.sim.train_mut(train).unwrap();
             if !t.trail[0].forward {
                 t.reverse(&net);
             }
@@ -312,13 +312,13 @@ impl RailApp {
             t.set_speed = t.mm_s(kmh);
             if name == lang::tr!("Express", "Express") {
                 t.color = coach;
-                self.selected_train = Some(train);
+                self.run.selected = Some(train);
             }
         }
         for _ in 0..200 {
-            self.sim.step(&net, &self.layout.signals, 0.02);
+            self.run.sim.step(&net, &self.layout.signals, 0.02);
         }
-        self.playing = true;
+        self.run.playing = true;
     }
 
     /// `film:<kind>:<frames>:<directory>`
@@ -365,7 +365,7 @@ impl RailApp {
         let (frame, kind) = (film.frame, film.kind.clone());
         if frame >= film.frames {
             self.film = None;
-            self.quit_ok = true;
+            self.saving.quit_ok = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -391,7 +391,7 @@ impl RailApp {
     fn film_trains(&mut self) {
         let net = self.network().clone();
         for _ in 0..4 {
-            self.sim.step(&net, &self.layout.signals, FILM_STEP / 4.0);
+            self.run.sim.step(&net, &self.layout.signals, FILM_STEP / 4.0);
         }
     }
 

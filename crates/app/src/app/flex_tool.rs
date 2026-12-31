@@ -27,15 +27,22 @@ impl FlexPlan {
 
 use model::units::len as cm;
 
+/// The flexible track tool.
+#[derive(Default)]
+pub struct FlexUi {
+    pub on: bool,
+    pub from: Option<EndRef>,
+}
+
 impl RailApp {
     pub(super) fn toggle_flex(&mut self) {
-        self.flex_tool = !self.flex_tool;
+        self.flex.on = !self.flex.on;
         // start from the end being extended, if any
-        self.flex_from = if self.flex_tool { self.active_end } else { None };
+        self.flex.from = if self.flex.on { self.build.active_end } else { None };
     }
 
     pub(super) fn flex_plan(&self, hovered_end: Option<EndRef>, world: Vec2, straight: bool) -> Option<FlexPlan> {
-        let from = self.flex_from?;
+        let from = self.flex.from?;
         let start = self.layout.world_end(from.part, from.end)?;
         let scale = self.layout.def_of(self.layout.part(from.part)?).scale.clone();
         if let Some(e) = hovered_end.filter(|e| *e != from) {
@@ -50,9 +57,9 @@ impl RailApp {
 
     /// A click while the flex tool is on.
     pub(super) fn flex_click(&mut self, hovered_end: Option<EndRef>, world: Option<Vec2>, straight: bool) {
-        let Some(from) = self.flex_from else {
+        let Some(from) = self.flex.from else {
             match hovered_end {
-                Some(e) => self.flex_from = Some(e),
+                Some(e) => self.flex.from = Some(e),
                 None => self.notify(
                     lang::tr!(
                         "Cliquez d'abord une extrémité libre (point orange)",
@@ -84,15 +91,15 @@ impl RailApp {
         let def = Arc::new(def);
         let id = self.edit(|l| l.add_part(&def, place));
         if plan.joins.is_some() {
-            self.flex_from = None;
+            self.flex.from = None;
             self.notify(
                 lang::tr!("Voies reliées par de la voie flexible ✔", "Tracks joined by flexible track ✔"),
                 ToastKind::Success,
             );
         } else {
-            self.flex_from = Some(EndRef { part: id, end: 1 });
+            self.flex.from = Some(EndRef { part: id, end: 1 });
         }
-        self.active_end = None;
+        self.build.active_end = None;
     }
 
     /// Ghost of the flex track under the pointer, with its length and tightest radius.
@@ -104,12 +111,12 @@ impl RailApp {
         straight: bool,
     ) {
         let pal = self.pal;
-        if let Some(from) = self.flex_from
+        if let Some(from) = self.flex.from
             && let Some(e) = self.layout.world_end(from.part, from.end)
         {
             render::draw_open_end(painter, &self.cam, &e, true, 0.8, &pal);
         }
-        let (Some(w), Some(from)) = (world, self.flex_from) else { return };
+        let (Some(w), Some(from)) = (world, self.flex.from) else { return };
         let Some(start) = self.layout.world_end(from.part, from.end) else { return };
         let Some(plan) = self.flex_plan(hovered_end, w, straight) else { return };
         let (def, place) = plan.def_and_place(start);

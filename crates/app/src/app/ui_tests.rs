@@ -34,7 +34,7 @@ fn closed_without_gaps(h: &mut Harness<'_, RailApp>) -> bool {
 fn starts_with_trix_c_catalogue_and_empty_state() {
     let mut h = harness();
     let app = h.state();
-    let title = &app.lib.entries[app.cat_idx.unwrap()].title;
+    let title = &app.cat.lib.entries[app.cat.idx.unwrap()].title;
     assert_eq!(title, "Trix C-Track HO-Scale");
     h.get_by_label_contains("Commencez votre réseau");
     screenshot(&mut h, "01_empty");
@@ -58,7 +58,7 @@ fn keyboard_builds_a_full_oval() {
     }
     assert_eq!(h.state().layout.parts.len(), 20);
     assert!(closed_without_gaps(&mut h), "open: {:?}", h.state_mut().analysis().open);
-    assert!(h.state().active_end.is_none(), "nothing left to extend");
+    assert!(h.state().build.active_end.is_none(), "nothing left to extend");
 }
 
 #[test]
@@ -67,11 +67,11 @@ fn tab_flips_the_last_curve() {
     press(&mut h, Key::S);
     press(&mut h, Key::C);
     let app = h.state();
-    let e = app.active_end.unwrap();
+    let e = app.build.active_end.unwrap();
     let left = app.layout.world_end(e.part, e.end).unwrap();
     press(&mut h, Key::Tab);
     let app = h.state();
-    let e = app.active_end.unwrap();
+    let e = app.build.active_end.unwrap();
     let right = app.layout.world_end(e.part, e.end).unwrap();
     let start = app.layout.world_end(app.layout.parts[0].id, 1).unwrap();
     assert!(left.pos.y > start.pos.y + 40.0, "first bends left");
@@ -90,7 +90,7 @@ fn backspace_removes_and_building_resumes_at_the_same_joint() {
     let second = h.state().layout.parts[1].id;
     press(&mut h, Key::Backspace);
     assert_eq!(h.state().layout.parts.len(), 2);
-    assert_eq!(h.state().active_end.map(|e| e.part), Some(second));
+    assert_eq!(h.state().build.active_end.map(|e| e.part), Some(second));
     press(&mut h, Key::C);
     let a = h.state_mut().analysis().clone();
     assert_eq!(a.joints.len(), 2);
@@ -152,7 +152,7 @@ fn dragging_far_leaves_the_piece_loose_and_undo_restores_it() {
 #[test]
 fn search_filters_the_catalogue() {
     let mut h = harness();
-    h.state_mut().search = "aiguillage gauche".into();
+    h.state_mut().cat.search = "aiguillage gauche".into();
     h.run_steps(2);
     h.get_by_label_contains("Aiguillage gauche 188,3 mm");
     assert!(h.query_by_label_contains("Droite 188,3 mm").is_none());
@@ -174,11 +174,11 @@ fn screenshots_of_main_states() {
 fn hovering_a_card_previews_it_and_clicking_attaches_it() {
     let mut h = harness();
     press(&mut h, Key::S);
-    h.state_mut().kind_filter = Some(PartKind::Curve);
+    h.state_mut().cat.kind = Some(PartKind::Curve);
     h.run_steps(2);
     h.get_by_label("62130 Courbe R1=360 mm 30°").hover();
     h.run_steps(2);
-    assert_eq!(h.state().hovered_card.as_ref().map(|d| d.article.as_str()), Some("62130"));
+    assert_eq!(h.state().cat.hovered.as_ref().map(|d| d.article.as_str()), Some("62130"));
     screenshot(&mut h, "07_ghost_preview");
     h.get_by_label("62130 Courbe R1=360 mm 30°").click();
     h.run_steps(2);
@@ -261,7 +261,7 @@ fn r_rotates_selection_by_15_degrees_and_escape_clears() {
     let back = h.state().layout.part(id).unwrap().transform.heading;
     assert!(geom::angle_diff(back, before) < 1e-9);
     press(&mut h, Key::Escape);
-    assert!(h.state().selection.is_empty() && h.state().active_end.is_none());
+    assert!(h.state().selection.is_empty() && h.state().build.active_end.is_none());
 }
 
 #[test]
@@ -305,20 +305,20 @@ fn shrinking_the_table_flags_pieces_off_table() {
 #[test]
 fn every_bundled_catalogue_can_be_browsed_and_built_with() {
     let mut h = harness();
-    let n = h.state().lib.entries.len();
+    let n = h.state().cat.lib.entries.len();
     assert!(n > 200);
     let mut used = 0;
     for i in 0..n {
         let app = h.state_mut();
-        app.cat_idx = Some(i);
-        app.kind_filter = None;
+        app.cat.idx = Some(i);
+        app.cat.kind = None;
         let parts = app.catalog_parts();
         if parts.is_empty() {
             continue;
         }
         app.layout = Layout::default();
         app.rev += 1;
-        app.active_end = None;
+        app.build.active_end = None;
         // one of each kind, chained when possible
         for k in PartKind::ALL {
             if let Some(p) = parts.iter().find(|p| p.kind == k) {
@@ -374,37 +374,37 @@ fn place_a_train_set_its_speed_and_run_it() {
     operate(&mut h, Template::Oval);
     h.get_by_label_contains("Ajouter un train").click();
     h.run_steps(2);
-    assert_eq!(h.state().tool, Tool::PlaceTrain);
+    assert_eq!(h.state().run.tool, Tool::PlaceTrain);
     let id = h.state().layout.parts[3].id;
     let at = on_part(&h, id, 50.0);
     click_canvas(&mut h, at);
-    assert_eq!(h.state().sim.trains.len(), 1, "a train was placed");
-    assert_eq!(h.state().tool, Tool::Drive);
+    assert_eq!(h.state().run.sim.trains.len(), 1, "a train was placed");
+    assert_eq!(h.state().run.tool, Tool::Drive);
     // throttle with the keyboard, then start
     for _ in 0..6 {
         press(&mut h, Key::ArrowUp);
     }
-    let t = &h.state().sim.trains[0];
+    let t = &h.state().run.sim.trains[0];
     assert!((t.kmh(t.set_speed) - 60.0).abs() < 1e-6);
     press(&mut h, Key::Space);
-    assert!(h.state().playing);
+    assert!(h.state().run.playing);
     h.run_steps(120);
-    let t = &h.state().sim.trains[0];
+    let t = &h.state().run.sim.trains[0];
     assert!(t.odometer > 50.0, "the train moved: {}", t.odometer);
     screenshot(&mut h, "20_operate");
     // R turns it round (the head goes to the other end), ⌫ removes it
     let net = h.state_mut().network().clone();
-    let t = &h.state().sim.trains[0];
+    let t = &h.state().run.sim.trains[0];
     let (head, len) = (t.point_behind(&net, 0.0).unwrap().0, t.length());
     press(&mut h, Key::R);
-    let new_head = h.state().sim.trains[0].point_behind(&net, 0.0).unwrap().0;
+    let new_head = h.state().run.sim.trains[0].point_behind(&net, 0.0).unwrap().0;
     assert!(new_head.distance(head) > len * 0.7, "head moved to the other end");
     press(&mut h, Key::Backspace);
-    assert!(h.state().sim.trains.is_empty());
+    assert!(h.state().run.sim.trains.is_empty());
     // back to building stops the clock
     h.get_by_label("✏ Construire").click();
     h.run_steps(2);
-    assert!(!h.state().playing);
+    assert!(!h.state().run.playing);
 }
 
 #[test]
@@ -413,12 +413,12 @@ fn clicking_a_turnout_throws_it() {
     operate(&mut h, Template::OvalWithPassingLoop);
     let net = h.state_mut().network().clone();
     let id = *net.nodes.iter().find(|(_, n)| n.positions > 1).unwrap().0;
-    assert_eq!(h.state().sim.position(id), 0);
+    assert_eq!(h.state().run.sim.position(id), 0);
     let at = on_part(&h, id, 60.0);
     click_canvas(&mut h, at);
-    assert_eq!(h.state().sim.position(id), 1);
+    assert_eq!(h.state().run.sim.position(id), 1);
     click_canvas(&mut h, at);
-    assert_eq!(h.state().sim.position(id), 0);
+    assert_eq!(h.state().run.sim.position(id), 0);
 }
 
 #[test]
@@ -475,11 +475,11 @@ fn trains_stop_at_a_closed_signal() {
     for s in &mut h.state_mut().layout.signals {
         s.closed = true;
     }
-    h.state_mut().time_factor = 4.0;
+    h.state_mut().run.time_factor = 4.0;
     h.run_steps(900);
     let app = h.state();
-    assert!(app.sim.trains.iter().all(|t| t.speed == 0.0), "everyone waits at a red signal");
-    assert!(app.sim.trains.iter().all(|t| t.status == model::sim::Status::AtSignal));
+    assert!(app.run.sim.trains.iter().all(|t| t.speed == 0.0), "everyone waits at a red signal");
+    assert!(app.run.sim.trains.iter().all(|t| t.status == model::sim::Status::AtSignal));
     screenshot(&mut h, "21_closed_signals");
 }
 
@@ -496,7 +496,7 @@ fn clicking_a_joint_sets_its_height_and_the_grade_follows() {
     let e = h.state_mut().elevations().clone();
     let at = h.state().cam.to_screen(e.pos[5]);
     click_canvas(&mut h, at);
-    assert!(h.state().height_edit.is_some(), "the height editor opened");
+    assert!(h.state().relief.edit.is_some(), "the height editor opened");
     h.get_by_label("10").click(); // quick value: 10 cm
     h.run_steps(3);
     assert_eq!(h.state().layout.heights.len(), 1);
@@ -516,16 +516,16 @@ fn clicking_a_joint_sets_its_height_and_the_grade_follows() {
 fn clicking_a_track_shows_its_profile() {
     let mut h = harness();
     h.state_mut().demo("oval,relief");
-    h.state_mut().profile_start = None;
+    h.state_mut().relief.profile_start = None;
     h.run_steps(3);
     let id = h.state().layout.parts[3].id;
     let at = on_part(&h, id, 60.0);
     click_canvas(&mut h, at);
-    assert_eq!(h.state().profile_start.map(|s| s.part), Some(id));
+    assert_eq!(h.state().relief.profile_start.map(|s| s.part), Some(id));
     h.get_by_label_contains("Profil en long");
     h.get_by_label("✕").click();
     h.run_steps(2);
-    assert!(h.state().profile_start.is_none());
+    assert!(h.state().relief.profile_start.is_none());
 }
 
 // ---------------------------------------------------------------- flex track
@@ -546,12 +546,12 @@ fn flex_tool_draws_from_an_end_then_joins_another_end() {
     h.run_steps(3);
     h.get_by_label("〰 Voie flexible").click();
     h.run_steps(2);
-    assert!(h.state().flex_tool);
+    assert!(h.state().flex.on);
     // it starts from the end being extended (the first straight's far end); clicking an end also picks it
-    h.state_mut().flex_from = None;
+    h.state_mut().flex.from = None;
     let a = h.state().cam.to_screen(far.pos);
     click_canvas(&mut h, a);
-    assert_eq!(h.state().flex_from, Some(EndRef { part: first, end: 1 }));
+    assert_eq!(h.state().flex.from, Some(EndRef { part: first, end: 1 }));
     // free flex to a point ahead, then join the second straight's near end
     let mid = h.state().cam.to_screen(far.pos + Vec2::new(250.0, 20.0));
     click_canvas(&mut h, mid);
@@ -561,7 +561,7 @@ fn flex_tool_draws_from_an_end_then_joins_another_end() {
     let b = h.state().cam.to_screen(target.pos);
     click_canvas(&mut h, b);
     assert_eq!(h.state().layout.parts.len(), 4);
-    assert!(h.state().flex_from.is_none(), "joining ends the run");
+    assert!(h.state().flex.from.is_none(), "joining ends the run");
     let a = h.state_mut().analysis().clone();
     assert!(a.gaps.is_empty(), "joined exactly: {:?}", a.gaps);
     assert_eq!(a.joints.len(), 3);
@@ -574,11 +574,11 @@ fn flex_tool_draws_from_an_end_then_joins_another_end() {
 #[test]
 fn flex_track_can_be_cut() {
     let mut h = harness();
-    h.state_mut().flex_tool = true;
+    h.state_mut().flex.on = true;
     press(&mut h, Key::S);
     let first = h.state().layout.parts[0].id;
     let far = h.state().layout.world_end(first, 1).unwrap();
-    h.state_mut().flex_from = Some(EndRef { part: first, end: 1 });
+    h.state_mut().flex.from = Some(EndRef { part: first, end: 1 });
     h.state_mut().flex_click(None, Some(far.pos + Vec2::new(400.0, 0.0)), true);
     let flex_id = h.state().layout.parts[1].id;
     h.state_mut().cut_here(flex_id, far.pos + Vec2::new(150.0, 0.0));
@@ -616,7 +616,7 @@ fn draw_a_building_label_it_and_move_it() {
     let mut h = harness();
     decor_mode(&mut h);
     press(&mut h, Key::B);
-    assert_eq!(h.state().decor_tool, decor_mode::DecorTool::Rect);
+    assert_eq!(h.state().decor.tool, decor_mode::DecorTool::Rect);
     let (a, b) = {
         let app = h.state();
         (app.cam.to_screen(Vec2::new(800.0, 400.0)), app.cam.to_screen(Vec2::new(1000.0, 500.0)))
@@ -627,7 +627,7 @@ fn draw_a_building_label_it_and_move_it() {
     let model::decor::Shape::Rect { w, h: depth, preset, .. } = d[0].shape.clone() else { panic!("{:?}", d[0]) };
     assert!((w - 200.0).abs() < 3.0 && (depth - 100.0).abs() < 3.0, "{w} × {depth}");
     assert_eq!(preset, model::decor::Preset::Building);
-    assert_eq!(h.state().decor_sel, Some(d[0].id));
+    assert_eq!(h.state().decor.sel, Some(d[0].id));
     // select tool: drag it 10 cm to the right
     press(&mut h, Key::Escape);
     let (c, e) = {
@@ -642,7 +642,7 @@ fn draw_a_building_label_it_and_move_it() {
     h.run_steps(2);
     let model::decor::Shape::Rect { center, .. } = h.state().layout.decor[0].shape.clone() else { panic!() };
     assert!((center.x - 900.0).abs() < 3.0);
-    h.state_mut().decor_sel = Some(h.state().layout.decor[0].id);
+    h.state_mut().decor.sel = Some(h.state().layout.decor[0].id);
     press(&mut h, Key::Backspace);
     assert!(h.state().layout.decor.is_empty());
 }
@@ -704,16 +704,16 @@ fn helix_is_laid_from_the_active_end_with_its_heights() {
     h.run_steps(2);
     let last = h.state().layout.parts.last().unwrap().id;
     h.state_mut().edit(|l| l.remove(&[last]));
-    h.state_mut().active_end = None;
+    h.state_mut().build.active_end = None;
     let e = h.state_mut().analysis().open[0].0;
-    h.state_mut().active_end = Some(e);
+    h.state_mut().build.active_end = Some(e);
     h.get_by_label("Hélicoïde").click();
     h.run_steps(3);
     h.get_by_label("Poser l'hélicoïde").click();
     h.run_steps(3);
     let app = h.state_mut();
     let id = app.layout.parts.last().unwrap().id;
-    assert!(app.helix_form.is_none(), "the form closes");
+    assert!(app.forms.helix.is_none(), "the form closes");
     assert!(app.analysis().joints.iter().any(|j| j.0.part == id || j.1.part == id), "joined to the track");
     let top = app.layout.heights.iter().find(|m| m.part == id && m.end == 1).unwrap().height;
     assert!(top > 150.0, "{top}");
@@ -786,12 +786,12 @@ fn designing_a_straight_saves_it_to_my_parts_and_places_it() {
     let def = app.layout.def_of(&app.layout.parts[0]);
     assert_eq!(def.description, "Droite 250 mm");
     assert!((def.length() - 250.0).abs() < 1e-3);
-    assert_eq!(app.lib.entries[app.cat_idx.unwrap()].title, "Mes pièces");
+    assert_eq!(app.cat.lib.entries[app.cat.idx.unwrap()].title, "Mes pièces");
     let cat = catalog::Catalog::load(&path).unwrap();
     assert_eq!(cat.parts.len(), 1);
     assert_eq!(cat.parts[0].id, def.id);
     // it is listed and searchable like any other part
-    h.state_mut().search = "250".into();
+    h.state_mut().cat.search = "250".into();
     h.run_steps(2);
     h.get_by_label(" Droite 250 mm").click();
     h.run_steps(2);
@@ -828,8 +828,8 @@ fn own_parts_can_be_edited_and_deleted() {
     h.state_mut().delete_own_part(&id);
     h.run_steps(2);
     let app = h.state();
-    assert!(app.lib.entries.iter().all(|e| e.title != "Mes pièces"));
-    assert_eq!(app.lib.entries[app.cat_idx.unwrap()].title, "Trix C-Track HO-Scale");
+    assert!(app.cat.lib.entries.iter().all(|e| e.title != "Mes pièces"));
+    assert_eq!(app.cat.lib.entries[app.cat.idx.unwrap()].title, "Trix C-Track HO-Scale");
     assert_eq!(app.layout.parts.len(), 1);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
@@ -920,13 +920,13 @@ fn a_train_made_up_from_the_rolling_stock() {
     h.get_by_label_contains("3 véhicules");
     h.get_by_label("+ Poser ce train").click();
     h.run_steps(2);
-    assert_eq!(h.state().tool, Tool::PlaceTrain);
+    assert_eq!(h.state().run.tool, Tool::PlaceTrain);
     let id = h.state().layout.parts[3].id;
     let at = on_part(&h, id, 50.0);
     click_canvas(&mut h, at);
     let app = h.state();
-    assert_eq!(app.sim.trains.len(), 1);
-    let t = &app.sim.trains[0];
+    assert_eq!(app.run.sim.trains.len(), 1);
+    let t = &app.run.sim.trains[0];
     assert_eq!(t.name, "BR 218");
     assert_eq!(t.consist.iter().map(|v| v.length).collect::<Vec<_>>(), vec![189.0, 282.0, 282.0]);
     screenshot(&mut h, "30_consist");
@@ -938,7 +938,7 @@ fn a_train_made_up_from_the_rolling_stock() {
     let id = h.state().layout.parts[13].id;
     let at = on_part(&h, id, 50.0);
     click_canvas(&mut h, at);
-    assert_eq!(h.state().sim.trains[1].consist.len(), 4, "a locomotive and 3 coaches");
+    assert_eq!(h.state().run.sim.trains[1].consist.len(), 4, "a locomotive and 3 coaches");
 }
 
 #[test]
@@ -975,7 +975,7 @@ fn blocks_show_occupancy_and_sensors_count_passing_trains() {
     operate(&mut h, Template::Oval);
     h.get_by_label("+ Nouveau canton").click();
     h.run_steps(2);
-    assert_eq!(h.state().tool, Tool::Blocks);
+    assert_eq!(h.state().run.tool, Tool::Blocks);
     let ids: Vec<PartId> = h.state().layout.parts.iter().map(|p| p.id).collect();
     for k in [2, 3, 4] {
         let at = on_part(&h, ids[k], 40.0);
@@ -984,7 +984,7 @@ fn blocks_show_occupancy_and_sensors_count_passing_trains() {
     assert_eq!(h.state().layout.control.blocks[0].parts, vec![ids[2], ids[3], ids[4]]);
     assert!(h.state().history.can_undo());
     press(&mut h, Key::Escape);
-    assert_eq!(h.state().tool, Tool::Drive);
+    assert_eq!(h.state().run.tool, Tool::Drive);
     h.get_by_label("libre");
     // a sensor on the far side
     h.get_by_label("Poser / retirer des détecteurs").click();
@@ -998,11 +998,11 @@ fn blocks_show_occupancy_and_sensors_count_passing_trains() {
     {
         let app = h.state_mut();
         let net = app.network().clone();
-        let id = app.sim.place(&net, app.cam.to_world(at), 1).unwrap();
-        let t = app.sim.train_mut(id).unwrap();
+        let id = app.run.sim.place(&net, app.cam.to_world(at), 1).unwrap();
+        let t = app.run.sim.train_mut(id).unwrap();
         t.set_speed = t.mm_s(120.0);
-        app.playing = true;
-        app.time_factor = 4.0;
+        app.run.playing = true;
+        app.run.time_factor = 4.0;
     }
     h.run_steps(2);
     h.get_by_label_contains("occupé");
@@ -1015,7 +1015,7 @@ fn blocks_show_occupancy_and_sensors_count_passing_trains() {
     }
     let st = h.state().ctl.watch.state(sid);
     assert!(st.count >= 1, "the train passed over the sensor");
-    assert_eq!(st.last_train.as_deref(), Some(h.state().sim.trains[0].name.as_str()));
+    assert_eq!(st.last_train.as_deref(), Some(h.state().run.sim.trains[0].name.as_str()));
     screenshot(&mut h, "32_control");
 }
 
@@ -1077,7 +1077,7 @@ fn a_turntable_is_built_from_the_form_attached_and_turned() {
     }
     h.run_steps(2);
     // live preview at the active end
-    let preview = h.state().hovered_card.clone().expect("ghost preview");
+    let preview = h.state().cat.hovered.clone().expect("ghost preview");
     assert_eq!(preview.ends.len(), 6);
     assert!(preview.mover.is_some());
     screenshot(&mut h, "40_turntable_form");
@@ -1091,13 +1091,13 @@ fn a_turntable_is_built_from_the_form_attached_and_turned() {
     assert!(a.gaps.is_empty());
     assert!(a.bom.iter().any(|b| b.system == catalog::TURNTABLE_SYSTEM && b.count == 1));
     // building goes on from one of its exits
-    assert_eq!(app.active_end.map(|e| e.part), Some(tt));
+    assert_eq!(app.build.active_end.map(|e| e.part), Some(tt));
 
     h.get_by_label("▶ Exploiter").click();
     h.run_steps(3);
     let net = h.state_mut().network().clone();
     assert!(net.nodes[&tt].bridge);
-    assert_eq!(h.state().sim.position(tt), 0);
+    assert_eq!(h.state().run.sim.position(tt), 0);
     // click just inside the pit, by the 15° exit
     let app = h.state();
     let p = app.layout.part(tt).unwrap();
@@ -1105,14 +1105,14 @@ fn a_turntable_is_built_from_the_form_attached_and_turned() {
     let at = app.cam.to_screen(p.transform.apply(exit.pos - geom::Vec2::from_angle(exit.heading) * 25.0));
     click_canvas(&mut h, at);
     let want = net.nodes[&tt].paths.iter().find(|q| q.has_end(1)).unwrap().route;
-    assert_eq!(h.state().sim.position(tt), want);
-    assert!(!h.state().bridge_anim.is_empty(), "the bridge turns, animated");
+    assert_eq!(h.state().run.sim.position(tt), want);
+    assert!(!h.state().run.bridge_anim.is_empty(), "the bridge turns, animated");
     h.run_steps(5);
     screenshot(&mut h, "41_turntable_turning");
     // the centre: on to the next position
     let c = h.state().cam.to_screen(p_center(&h, tt));
     click_canvas(&mut h, c);
-    assert_eq!(h.state().sim.position(tt), (want + 1) % net.nodes[&tt].positions);
+    assert_eq!(h.state().run.sim.position(tt), (want + 1) % net.nodes[&tt].positions);
 }
 
 fn p_center(h: &Harness<'_, RailApp>, id: PartId) -> geom::Vec2 {
@@ -1172,7 +1172,7 @@ fn clicking_in_3d_selects_a_piece_and_throws_a_turnout() {
     let id = *net.nodes.iter().find(|(_, n)| n.positions > 1).unwrap().0;
     let at = in_3d(&h, net.nodes[&id].point_at(0, true, 60.0).0, 0.0);
     click_canvas(&mut h, at);
-    assert_eq!(h.state().sim.position(id), 1);
+    assert_eq!(h.state().run.sim.position(id), 1);
 }
 
 #[test]
@@ -1186,7 +1186,7 @@ fn the_camera_rides_with_a_train() {
     let head = |h: &mut Harness<'_, RailApp>| {
         let net = h.state_mut().network().clone();
         let app = h.state();
-        let t = app.sim.trains.iter().find(|t| Some(t.id) == app.selected_train).unwrap_or(&app.sim.trains[0]);
+        let t = app.run.sim.trains.iter().find(|t| Some(t.id) == app.run.selected).unwrap_or(&app.run.sim.trains[0]);
         t.point_behind(&net, 0.0).unwrap().0
     };
     let p = head(&mut h);
@@ -1198,7 +1198,7 @@ fn the_camera_rides_with_a_train() {
     let eye = h.state().view3d.shot().eye;
     assert!(eye.xy().distance(p) < 60.0 && eye.z > 20.0, "the eye is in the cab: {eye:?}");
     // the train is taken away: back to the free view
-    h.state_mut().sim.trains.clear();
+    h.state_mut().run.sim.trains.clear();
     h.run_steps(2);
     assert_eq!(h.state().view3d.view, view3d::View::Free);
 }
@@ -1216,17 +1216,18 @@ fn electricity_is_optional_and_analog_drives_the_whole_circuit() {
     h.get_by_label("Analogique").click();
     h.run_steps(30);
     assert_eq!(h.state().layout.power.system, System::Analog);
-    assert!(h.state().sim.trains.iter().all(|t| !t.powered), "no voltage yet");
+    assert!(h.state().run.sim.trains.iter().all(|t| !t.powered), "no voltage yet");
     h.get_by_label_contains("Un seul circuit");
     let z = h.state().elec.wiring.zones[0].id;
     for v in [9.0, -9.0] {
         h.state_mut().elec.power.volts.insert(z, v);
-        h.state_mut().playing = true;
+        h.state_mut().run.playing = true;
         h.run_steps(400);
-        assert!(h.state().sim.trains.iter().any(|t| t.speed > 10.0), "running at {v} V");
+        assert!(h.state().run.sim.trains.iter().any(|t| t.speed > 10.0), "running at {v} V");
         let app = h.state();
         assert!(
-            app.sim
+            app.run
+                .sim
                 .trains
                 .iter()
                 .filter(|t| t.speed > 10.0)
@@ -1236,7 +1237,7 @@ fn electricity_is_optional_and_analog_drives_the_whole_circuit() {
     }
     h.get_by_label("Sans").click();
     h.run_steps(3);
-    assert!(h.state().sim.trains.iter().all(|t| t.powered));
+    assert!(h.state().run.sim.trains.iter().all(|t| t.powered));
 }
 
 #[test]
@@ -1275,7 +1276,7 @@ fn dcc_sends_packets_and_diagrams_throw_turnouts() {
     h.run_steps(4);
     h.get_by_label("Dévié").click();
     h.run_steps(3);
-    assert_eq!(h.state().sim.position(id), 1);
+    assert_eq!(h.state().run.sim.position(id), 1);
     let sent = h.state().elec.power.sent[0].clone();
     assert_eq!(sent.packet, model::dcc::Packet::accessory(12, false));
     // emergency stop
@@ -1283,7 +1284,7 @@ fn dcc_sends_packets_and_diagrams_throw_turnouts() {
     h.run_steps(2);
     h.get_by_label("■ Couper le courant").click();
     h.run_steps(200);
-    assert!(h.state().sim.trains.iter().all(|t| t.speed == 0.0));
+    assert!(h.state().run.sim.trains.iter().all(|t| t.speed == 0.0));
     // the choice is saved with the layout, and an ordinary layout says nothing of it
     let json = serde_json::to_string(&h.state().layout).unwrap();
     assert!(json.contains("Dcc"));
@@ -1304,13 +1305,13 @@ fn closing_a_modified_layout_asks_and_a_draft_brings_it_back() {
     assert!(h.state().dirty());
     h.key_press_modifiers(egui::Modifiers::COMMAND, Key::N);
     h.run_steps(3);
-    assert_eq!(h.state().leaving, Some(Leave::New));
+    assert_eq!(h.state().saving.leaving, Some(Leave::New));
     press(&mut h, Key::S);
     assert!(h.state().layout.parts.is_empty(), "no key reaches the plan behind the question");
     // the other one is the undo button of the top bar
     h.get_all_by_label("Annuler").last().unwrap().click();
     h.run_steps(3);
-    assert_eq!(h.state().leaving, None);
+    assert_eq!(h.state().saving.leaving, None);
     assert!(h.state().dirty());
     let kept = h.state().layout.clone();
     // what the program keeps aside every few seconds, through the real storage format
@@ -1350,8 +1351,8 @@ fn editing_a_text_is_one_undo_step() {
     h.state_mut().set_mode(Mode::Decor);
     let shape = Shape::Text { at: Vec2::new(300.0, 300.0), text: "Texte".into(), size: 20.0, angle: 0.0 };
     let id = h.state_mut().edit(|l| l.add_decor(shape, 0));
-    h.state_mut().decor_sel = Some(id);
-    h.state_mut().focus_text = true;
+    h.state_mut().decor.sel = Some(id);
+    h.state_mut().decor.focus_text = true;
     h.run_steps(3);
     for c in ["G", "a", "r", "e"] {
         h.event(egui::Event::Text(c.into()));
@@ -1393,16 +1394,16 @@ fn removed_trains_come_back_and_arrows_turn_the_knob() {
     operate(&mut h, Template::Oval);
     h.state_mut().demo_trains();
     h.run_steps(2);
-    let n = h.state().sim.trains.len();
-    let id = h.state().sim.trains[0].id;
-    h.state_mut().selected_train = Some(id);
+    let n = h.state().run.sim.trains.len();
+    let id = h.state().run.sim.trains[0].id;
+    h.state_mut().run.selected = Some(id);
     press(&mut h, Key::Delete);
-    assert_eq!(h.state().sim.trains.len(), n - 1);
+    assert_eq!(h.state().run.sim.trains.len(), n - 1);
     h.get_by_label("Remettre").click();
     h.run_steps(3);
-    assert_eq!(h.state().sim.trains.len(), n);
+    assert_eq!(h.state().run.sim.trains.len(), n);
     h.state_mut().edit(|l| l.power.system = model::power::System::Analog);
-    h.state_mut().playing = true;
+    h.state_mut().run.playing = true;
     h.run_steps(3);
     h.get_by_label_contains("Montez un régulateur");
     press(&mut h, Key::ArrowUp);
@@ -1425,9 +1426,9 @@ fn train_settings_are_unsaved_changes_and_come_back() {
     h.state_mut().demo_trains();
     h.run_steps(2);
     h.state_mut().mark_saved();
-    let id = h.state().sim.trains[0].id;
-    h.state_mut().selected_train = Some(id);
-    let before = h.state().sim.trains[0].kmh(h.state().sim.trains[0].set_speed);
+    let id = h.state().run.sim.trains[0].id;
+    h.state_mut().run.selected = Some(id);
+    let before = h.state().run.sim.trains[0].kmh(h.state().run.sim.trains[0].set_speed);
     press(&mut h, Key::ArrowUp);
     assert!(h.state().dirty(), "a new speed is worth saving");
     let doc = h.state_mut().document();
@@ -1435,10 +1436,10 @@ fn train_settings_are_unsaved_changes_and_come_back() {
     // reopened: the same speed and decoder
     let json = doc.to_json();
     h.state_mut().restore_draft(Draft { json, file: None });
-    h.state_mut().sim = Default::default();
-    h.state_mut().trains_restored = false;
+    h.state_mut().run.sim = Default::default();
+    h.state_mut().run.restored = false;
     h.run_steps(3);
-    let t = &h.state().sim.trains[0];
+    let t = &h.state().run.sim.trains[0];
     assert!((t.kmh(t.set_speed) - before - 10.0).abs() < 0.2);
 }
 
@@ -1448,7 +1449,7 @@ fn sensors_are_placed_and_removed_in_3d() {
     operate(&mut h, Template::Oval);
     h.key_press(Key::M);
     h.run_steps(4);
-    h.state_mut().tool = operate::Tool::Sensors;
+    h.state_mut().run.tool = operate::Tool::Sensors;
     h.run_steps(2);
     assert!(h.state().view3d.on, "the tool stays in 3D");
     let on_track = {
@@ -1523,13 +1524,13 @@ fn a_track_is_brought_to_the_active_end() {
     let first = h.state().layout.parts[0].id;
     let clip = h.state().layout.extract(&[first]);
     let new = h.state_mut().edit(|l| l.insert(&clip, Vec2::new(300.0, 200.0)))[0];
-    h.state_mut().active_end = Some(EndRef { part: first, end: 1 });
+    h.state_mut().build.active_end = Some(EndRef { part: first, end: 1 });
     h.state_mut().bring_here(EndRef { part: new, end: 0 });
     h.run_steps(2);
     assert_eq!(h.state_mut().analysis().joints.len(), 1);
     // refused, and nothing to undo, when both ends are on the same track
     let rev = h.state().rev;
-    h.state_mut().active_end = Some(EndRef { part: first, end: 0 });
+    h.state_mut().build.active_end = Some(EndRef { part: first, end: 0 });
     h.state_mut().bring_here(EndRef { part: new, end: 1 });
     assert_eq!(h.state().rev, rev);
 }
@@ -1554,7 +1555,7 @@ fn library_buildings_are_found_and_placed_at_their_size() {
     let mut h = harness();
     h.state_mut().apply_template(Template::Oval);
     h.state_mut().set_mode(Mode::Decor);
-    h.state_mut().building_query = "walthers".into();
+    h.state_mut().decor.building_query = "walthers".into();
     h.run_steps(3);
     // read when the search is used
     h.get_by_label_contains("résultat");
@@ -1606,7 +1607,7 @@ fn a_curve_and_an_arc_are_drawn_and_their_points_moved() {
     // drag its middle, in one undo step
     h.key_press(Key::Escape);
     h.run_steps(2);
-    h.state_mut().decor_sel = Some(d.id);
+    h.state_mut().decor.sel = Some(d.id);
     h.run_steps(2);
     let mid = h.state().cam.to_screen(pts[1]);
     drag(&mut h, mid, mid - v(0.0, 60.0));
@@ -1616,7 +1617,7 @@ fn a_curve_and_an_arc_are_drawn_and_their_points_moved() {
     assert_eq!(h.state().layout.decor[0], d);
 
     // a smooth line through four points, dashed; one point is then added and one removed
-    h.state_mut().decor_style.dash = Dash::Dashed;
+    h.state_mut().decor.style.dash = Dash::Dashed;
     h.key_press(Key::C);
     h.run_steps(2);
     for d in [v(-150.0, 100.0), v(-50.0, 160.0), v(50.0, 100.0), v(150.0, 160.0)] {
@@ -1631,7 +1632,7 @@ fn a_curve_and_an_arc_are_drawn_and_their_points_moved() {
     );
     h.key_press(Key::Escape);
     h.run_steps(2);
-    h.state_mut().decor_sel = Some(id);
+    h.state_mut().decor.sel = Some(id);
     h.run_steps(2);
     let (_, middle) = h.state().layout.decor[1].shape.middles()[0];
     let middle = h.state().cam.to_screen(middle);
@@ -1684,28 +1685,28 @@ fn a_train_is_uncoupled_and_coupled_from_its_card() {
     operate(&mut h, Template::Oval);
     let net = h.state_mut().network().clone();
     let at = h.state().layout.world_segments(&h.state().layout.parts[2])[0].point_at(10.0);
-    let id = h.state_mut().sim.place(&net, at, 2).unwrap();
-    h.state_mut().selected_train = Some(id);
+    let id = h.state_mut().run.sim.place(&net, at, 2).unwrap();
+    h.state_mut().run.selected = Some(id);
     h.run_steps(3);
     let scissors: Vec<_> = h.get_all_by_label("✂").collect();
     assert_eq!(scissors.len(), 2);
     scissors[1].click();
     h.run_steps(3);
-    assert_eq!(h.state().sim.trains.iter().map(|t| t.consist.len()).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(h.state().run.sim.trains.iter().map(|t| t.consist.len()).collect::<Vec<_>>(), [2, 1]);
     screenshot(&mut h, "82_uncoupled");
     h.get_by_label("Atteler").click();
     h.run_steps(3);
-    assert_eq!(h.state().sim.trains.len(), 1);
-    assert_eq!(h.state().sim.trains[0].consist.len(), 3);
+    assert_eq!(h.state().run.sim.trains.len(), 1);
+    assert_eq!(h.state().run.sim.trains[0].consist.len(), 3);
     // the card itself is still clicked to choose a train, and its buttons work
-    h.state_mut().selected_train = None;
+    h.state_mut().run.selected = None;
     h.run_steps(2);
     h.get_by_label("Train Rouge").click();
     h.run_steps(3);
-    assert_eq!(h.state().selected_train, Some(id));
+    assert_eq!(h.state().run.selected, Some(id));
     h.get_by_label("Retirer").click();
     h.run_steps(3);
-    assert!(h.state().sim.trains.is_empty());
+    assert!(h.state().run.sim.trains.is_empty());
 }
 
 /// An oval with a piece of flexible track across the middle, between two points of the plan.
@@ -1753,7 +1754,7 @@ fn a_turnout_is_laid_by_hand_and_the_scale_changed() {
     h.get_by_label("Poser l'aiguillage").click();
     h.run_steps(3);
     assert_eq!(h.state().layout.parts.len(), 3);
-    let end = h.state().active_end.expect("ready to go on from the branch");
+    let end = h.state().build.active_end.expect("ready to go on from the branch");
     assert_eq!(h.state().layout.def_of(h.state().layout.part(end.part).unwrap()).ends.len(), 3);
 
     let before = h.state().layout.analyze().track_length;
@@ -2048,22 +2049,22 @@ fn display_menu_print_window_and_magnet() {
 fn vehicles_and_trains_are_turned_round() {
     let mut h = harness();
     operate(&mut h, Template::Oval);
-    h.state_mut().tool = Tool::PlaceTrain;
+    h.state_mut().run.tool = Tool::PlaceTrain;
     h.run_steps(2);
     let id = h.state().layout.parts[0].id;
     let p = on_part(&h, id, 90.0);
     click_canvas(&mut h, p);
-    let train = h.state().sim.trains[0].clone();
-    let head = train.point_behind(&h.state().net, 0.0).unwrap().0;
+    let train = h.state().run.sim.trains[0].clone();
+    let head = train.point_behind(&h.state().run.net, 0.0).unwrap().0;
     h.get_by_label_contains("Retourner Locomotive").click();
     h.run_steps(3);
-    assert!(h.state().sim.trains[0].consist[0].turned);
+    assert!(h.state().run.sim.trains[0].consist[0].turned);
     screenshot(&mut h, "turned");
     h.get_by_label("Retourner le train").click();
     h.run_steps(3);
-    let t = &h.state().sim.trains[0];
-    let now = t.point_behind(&h.state().net, 0.0).unwrap().0;
-    let tail = t.point_behind(&h.state().net, t.length()).unwrap().0;
+    let t = &h.state().run.sim.trains[0];
+    let now = t.point_behind(&h.state().run.net, 0.0).unwrap().0;
+    let tail = t.point_behind(&h.state().run.net, t.length()).unwrap().0;
     assert!(now.distance(head) > 100.0 && tail.distance(head) < 1.0, "same place, other way");
 }
 
@@ -2140,7 +2141,7 @@ fn scenery_turns_by_its_corners() {
     screenshot(&mut h, "turn_scenery");
     // a click there keeps the choice
     click_canvas(&mut h, arrows[2]);
-    assert_eq!(h.state().decor_sel, Some(id));
+    assert_eq!(h.state().decor.sel, Some(id));
     quarter_turn(&mut h, pivot);
     let Shape::Rect { center: c, w, h: d, angle, .. } = h.state().layout.decor[0].shape.clone() else { panic!() };
     assert!((angle.to_degrees() - 90.0).abs() < 1e-6, "{}", angle.to_degrees());
@@ -2162,7 +2163,7 @@ fn track_turns_by_its_corners() {
     let id = h.state().layout.parts[2].id;
     // away from the rest, so that only its own corners are there
     h.state_mut().selection = vec![id];
-    h.state_mut().active_end = None;
+    h.state_mut().build.active_end = None;
     h.state_mut().edit(|l| l.translate(&[id], Vec2::new(0.0, 250.0)));
     h.run_steps(3);
     let before = h.state().layout.clone();
@@ -2206,14 +2207,14 @@ fn a_file_named_at_the_start_does_not_cost_the_unsaved_work() {
     let mut h = harness();
     h.state_mut().begin(draft(&other), Some(named.clone()));
     h.run_steps(2);
-    assert_eq!((name(&h).as_str(), h.state().leaving), ("work", Some(Leave::Named)));
+    assert_eq!((name(&h).as_str(), h.state().saving.leaving), ("work", Some(Leave::Named)));
     h.get_by_label("Ne pas enregistrer").click();
     h.run_steps(3);
-    assert_eq!((name(&h).as_str(), h.state().file.as_ref()), ("named", Some(&named)));
+    assert_eq!((name(&h).as_str(), h.state().saving.file.as_ref()), ("named", Some(&named)));
     // unsaved work on that very file: nothing to ask
     let mut h = harness();
     h.state_mut().begin(draft(&named), Some(named.clone()));
-    assert_eq!((name(&h).as_str(), h.state().leaving), ("work", None));
+    assert_eq!((name(&h).as_str(), h.state().saving.leaving), ("work", None));
     assert!(h.state().dirty());
     // no unsaved work, or none that can be read
     for d in [None, Some(Draft { json: "{".into(), file: None })] {
@@ -2247,11 +2248,11 @@ fn undoing_with_the_button_forgets_the_last_piece_like_the_key() {
     let mut h = harness();
     press(&mut h, Key::S);
     press(&mut h, Key::C);
-    assert!(h.state().last_attach.is_some());
+    assert!(h.state().build.last_attach.is_some());
     h.get_by_label("↶").click();
     h.run_steps(2);
     assert_eq!(h.state().layout.parts.len(), 1);
-    assert!(h.state().last_attach.is_none());
+    assert!(h.state().build.last_attach.is_none());
     h.get_by_label("↷").click();
     h.run_steps(2);
     assert_eq!(h.state().layout.parts.len(), 2);
@@ -2312,14 +2313,14 @@ fn turnouts_are_as_they_were_left_when_the_file_is_opened_again() {
     operate(&mut h, Template::OvalWithPassingLoop);
     let net = h.state_mut().network().clone();
     let id = *net.nodes.iter().find(|(_, n)| n.positions > 1).unwrap().0;
-    h.state_mut().sim.throw(&net, id).unwrap();
+    h.state_mut().run.sim.throw(&net, id).unwrap();
     let path = std::env::temp_dir().join(format!("railplan-turnouts-{}.json", std::process::id()));
     h.state_mut().document().save(&path).unwrap();
     h.state_mut().new_layout();
     h.state_mut().open_path(&path);
     std::fs::remove_file(&path).unwrap();
     h.run_steps(3);
-    assert_eq!(h.state().sim.position(id), 1);
+    assert_eq!(h.state().run.sim.position(id), 1);
     assert!(!h.state().dirty());
 }
 
@@ -2329,18 +2330,18 @@ fn a_recording_shows_the_trains() {
     operate(&mut h, Template::Oval);
     h.state_mut().demo_trains();
     h.run_steps(2);
-    let n = h.state().sim.trains.len();
+    let n = h.state().run.sim.trains.len();
     assert!(n > 0);
     h.state_mut().start_recording();
     h.state_mut().edit(|l| l.name = "Filmé".into());
     h.run_steps(3);
     let path = std::env::temp_dir().join(format!("railplan-film-{}.railplan-demo", std::process::id()));
     assert_eq!(h.state_mut().write_recording(&path), Ok(2));
-    h.state_mut().sim.trains.clear();
+    h.state_mut().run.sim.trains.clear();
     h.state_mut().play_file(&path);
     std::fs::remove_file(&path).unwrap();
     h.run_steps(2);
-    assert_eq!(h.state().sim.trains.len(), n);
+    assert_eq!(h.state().run.sim.trains.len(), n);
 }
 
 #[test]

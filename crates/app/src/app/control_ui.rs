@@ -41,10 +41,10 @@ impl RailApp {
 
     /// A click on the canvas with the block or sensor tool.
     pub(super) fn control_click(&mut self, net: &Network, w: Vec2, part_under: Option<PartId>, hover: Option<Pos2>) {
-        match self.tool {
+        match self.run.tool {
             Tool::Blocks => {
                 let Some(b) = self.ctl.block_edit.filter(|&b| self.layout.control.block(b).is_some()) else {
-                    self.tool = Tool::Drive;
+                    self.run.tool = Tool::Drive;
                     return;
                 };
                 let Some(p) = part_under else {
@@ -92,9 +92,9 @@ impl RailApp {
         let pal = self.pal;
         let gauge_px = (16.5 * self.cam.scale) as f32;
         let w = (gauge_px * 4.4).max(10.0);
-        let editing = if self.tool == Tool::Blocks { self.ctl.block_edit } else { None };
+        let editing = if self.run.tool == Tool::Blocks { self.ctl.block_edit } else { None };
         for b in &self.layout.control.blocks {
-            let busy = !block_trains(b, &self.sim).is_empty();
+            let busy = !block_trains(b, &self.run.sim).is_empty();
             let mut color = if busy { pal.error } else { rgb(b.color) };
             let mut alpha = if busy { 0.55 } else { 0.32 };
             if editing == Some(b.id) {
@@ -146,8 +146,8 @@ impl RailApp {
             let c = pts.iter().fold(Vec2::ZERO, |a, &p| a + p) * (1.0 / pts.len() as f64);
             // on the part nearest that middle, so the label sits on the block
             let at = pts.iter().copied().min_by(|a, b| a.distance(c).total_cmp(&b.distance(c))).unwrap();
-            let trains = block_trains(b, &self.sim);
-            let text = match trains.first().and_then(|&id| self.sim.trains.iter().find(|t| t.id == id)) {
+            let trains = block_trains(b, &self.run.sim);
+            let text = match trains.first().and_then(|&id| self.run.sim.trains.iter().find(|t| t.id == id)) {
                 Some(t) => format!("{} · {}", b.name, t.name),
                 None => b.name.clone(),
             };
@@ -217,8 +217,8 @@ impl RailApp {
         let blocks = self.layout.control.blocks.clone();
         let mut remove = None;
         for b in &blocks {
-            let trains = block_trains(b, &self.sim);
-            let editing = self.tool == Tool::Blocks && self.ctl.block_edit == Some(b.id);
+            let trains = block_trains(b, &self.run.sim);
+            let editing = self.run.tool == Tool::Blocks && self.ctl.block_edit == Some(b.id);
             ui.horizontal(|ui| {
                 let (dot, _) = ui.allocate_exact_size(UVec2::splat(12.0), Sense::hover());
                 ui.painter().rect_filled(dot.shrink(1.0), 3.0, rgb(b.color));
@@ -233,7 +233,7 @@ impl RailApp {
                 }
                 let names: Vec<String> = trains
                     .iter()
-                    .filter_map(|&id| self.sim.trains.iter().find(|t| t.id == id))
+                    .filter_map(|&id| self.run.sim.trains.iter().find(|t| t.id == id))
                     .map(|t| t.name.clone())
                     .collect();
                 if names.is_empty() {
@@ -257,9 +257,9 @@ impl RailApp {
                     .clicked()
                 {
                     if editing {
-                        self.tool = Tool::Drive;
+                        self.run.tool = Tool::Drive;
                     } else {
-                        self.tool = Tool::Blocks;
+                        self.run.tool = Tool::Blocks;
                         self.ctl.block_edit = Some(b.id);
                     }
                 }
@@ -272,15 +272,15 @@ impl RailApp {
         if let Some(id) = remove {
             self.edit(|l| l.remove_block(id));
             if self.ctl.block_edit == Some(id) {
-                self.tool = Tool::Drive;
+                self.run.tool = Tool::Drive;
             }
         }
         if ui.button(lang::tr!("+ Nouveau canton", "+ New block")).clicked() {
             let id = self.edit(|l| l.control.add_block());
             self.ctl.block_edit = Some(id);
-            self.tool = Tool::Blocks;
+            self.run.tool = Tool::Blocks;
         }
-        if self.tool == Tool::Blocks {
+        if self.run.tool == Tool::Blocks {
             ui.label(
                 RichText::new(lang::tr!(
                     "Cliquez les voies du canton ; Échap pour terminer.",
@@ -335,7 +335,7 @@ impl RailApp {
             }
         }
         ui.horizontal(|ui| {
-            let placing = self.tool == Tool::Sensors;
+            let placing = self.run.tool == Tool::Sensors;
             if ui
                 .add(egui::Button::selectable(
                     placing,
@@ -343,7 +343,7 @@ impl RailApp {
                 ))
                 .clicked()
             {
-                self.tool = if placing { Tool::Drive } else { Tool::Sensors };
+                self.run.tool = if placing { Tool::Drive } else { Tool::Sensors };
             }
             if !sensors.is_empty()
                 && ui
@@ -354,7 +354,7 @@ impl RailApp {
                 self.ctl.watch.reset();
             }
         });
-        if self.tool == Tool::Sensors {
+        if self.run.tool == Tool::Sensors {
             ui.label(
                 RichText::new(lang::tr!(
                     "Cliquez sur la voie pour poser un détecteur, sur un détecteur pour le retirer.",
@@ -386,7 +386,7 @@ impl RailApp {
         turnouts.sort_by(|a, b| addr(self, a.0).cmp(&addr(self, b.0)).then(a.1.x.total_cmp(&b.1.x)));
         let dups = self.layout.control.duplicate_addresses();
         for (id, _) in &turnouts {
-            let pos = self.sim.position(*id);
+            let pos = self.run.sim.position(*id);
             let row = ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(if pos == 0 {
@@ -502,7 +502,7 @@ impl RailApp {
     }
 
     pub(super) fn control_status(&self) -> Option<String> {
-        match self.tool {
+        match self.run.tool {
             Tool::Blocks => {
                 let name = self.ctl.block_edit.and_then(|b| self.layout.control.block(b)).map(|b| b.name.clone());
                 Some(lang::trf!(

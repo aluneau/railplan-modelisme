@@ -103,7 +103,7 @@ fn an_arc_is_drawn_from_its_centre_or_a_direction() {
         click_canvas(&mut h, c + d);
     }
     assert_eq!(h.state().layout.decor.len(), 3);
-    assert!(h.state().decor_tool == decor_mode::DecorTool::Select);
+    assert!(h.state().decor.tool == decor_mode::DecorTool::Select);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn an_example_is_opened_from_its_picture() {
     h.run_steps(3);
     let s = h.state();
     assert!(!s.examples.open && s.layout.name == "Iota" && s.layout.parts.len() == 21);
-    assert!(!s.dirty() && s.file.is_none(), "looking at one leaves nothing to save");
+    assert!(!s.dirty() && s.saving.file.is_none(), "looking at one leaves nothing to save");
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn a_button_on_the_plan_sets_a_route() {
     h.state_mut().apply_template(Template::OvalWithPassingLoop);
     h.state_mut().set_mode(Mode::Operate);
     h.run_steps(4);
-    h.state_mut().tool = operate::Tool::Buttons;
+    h.state_mut().run.tool = operate::Tool::Buttons;
     let c = canvas_rect(&h).center();
     click_canvas(&mut h, c);
     assert_eq!(h.state().layout.control.buttons.len(), 1);
@@ -279,7 +279,7 @@ fn a_button_on_the_plan_sets_a_route() {
     h.run_steps(3);
     assert_eq!(h.state().layout.control.buttons[0].on.len(), turnouts.len());
     screenshot(&mut h, "x-route");
-    let set = |h: &Harness<'_, RailApp>| turnouts.iter().map(|t| h.state().sim.position(*t)).collect::<Vec<_>>();
+    let set = |h: &Harness<'_, RailApp>| turnouts.iter().map(|t| h.state().run.sim.position(*t)).collect::<Vec<_>>();
     assert!(set(&h).iter().all(|p| *p == 1));
     click_canvas(&mut h, c);
     assert!(set(&h).iter().all(|p| *p == 0), "off: back as it was");
@@ -341,7 +341,7 @@ fn a_report_says_nothing_about_the_user() {
     let s = h.state_mut();
     s.settings.prices.insert("24188".into(), 4.2);
     s.settings.last_dir = Some("/Users/someone/trains".into());
-    s.file = Some("/Users/someone/trains/mine.json".into());
+    s.saving.file = Some("/Users/someone/trains/mine.json".into());
     s.report.open = true;
     let t = s.report_text();
     assert!(t.contains("Trix") && t.contains(env!("CARGO_PKG_VERSION")));

@@ -9,7 +9,7 @@ use geom::Vec2;
 use model::SignalLook;
 use model::network::Network;
 use model::power::System;
-use model::sim::{Aspect, Status, signal_marker};
+use model::sim::{Aspect, Sim, Status, signal_marker};
 use model::{EndRef, PartId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -74,19 +74,54 @@ pub(super) fn arm_raised(ctx: &egui::Context, view: &str, foot: Vec2, aspect: As
     ctx.animate_value_with_time(id, to, 0.4)
 }
 
+/// Running trains: what moves, and what is chosen.
+pub struct RunUi {
+    pub tool: Tool,
+    pub sim: Sim,
+    pub net: Network,
+    pub net_rev: u64,
+    pub playing: bool,
+    pub time_factor: f64,
+    pub new_cars: usize,
+    pub selected: Option<u32>,
+    /// The train last taken off the track, to put it back.
+    pub removed: Option<model::sim::Train>,
+    /// Trains saved in the layout have been put on the track.
+    pub restored: bool,
+    pub bridge_anim: Vec<(PartId, model::sim::BridgeMove, f64)>,
+}
+
+impl Default for RunUi {
+    fn default() -> Self {
+        RunUi {
+            tool: Tool::Drive,
+            sim: Sim::default(),
+            net: Network::default(),
+            net_rev: u64::MAX,
+            playing: false,
+            time_factor: 1.0,
+            new_cars: 3,
+            selected: None,
+            removed: None,
+            restored: false,
+            bridge_anim: Vec::new(),
+        }
+    }
+}
+
 impl RailApp {
     /// The track network, rebuilt when the layout changed.
     pub(super) fn network(&mut self) -> &Network {
-        if self.net_rev != self.rev || self.net.nodes.len() != self.layout.parts.len() {
+        if self.run.net_rev != self.rev || self.run.net.nodes.len() != self.layout.parts.len() {
             self.analysis();
-            self.net = Network::build(&self.layout, &self.analysis);
-            self.net_rev = self.rev;
-            self.sim.sync(&self.net);
-            if !self.trains_restored {
-                self.trains_restored = true;
-                self.sim.set_turnouts(&self.net, &std::mem::take(&mut self.layout.turnouts));
+            self.run.net = Network::build(&self.layout, &self.analysis);
+            self.run.net_rev = self.rev;
+            self.run.sim.sync(&self.run.net);
+            if !self.run.restored {
+                self.run.restored = true;
+                self.run.sim.set_turnouts(&self.run.net, &std::mem::take(&mut self.layout.turnouts));
                 let saved = std::mem::take(&mut self.layout.trains);
-                let lost = self.sim.restore(&self.net, &saved);
+                let lost = self.run.sim.restore(&self.run.net, &saved);
                 if lost > 0 {
                     self.notify(
                         if lost == 1 {
@@ -106,22 +141,22 @@ impl RailApp {
                 }
             }
         }
-        &self.net
+        &self.run.net
     }
 
     pub(super) fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
-        self.tool = Tool::Drive;
+        self.run.tool = Tool::Drive;
         self.selection.clear();
-        self.active_end = None;
-        self.drag = None;
-        self.height_edit = None;
-        self.decor_sel = None;
+        self.build.active_end = None;
+        self.build.drag = None;
+        self.relief.edit = None;
+        self.decor.sel = None;
         self.set_decor_tool(super::decor_mode::DecorTool::Select);
         self.stop_shaping();
         self.fit_pending = true;
         if mode != Mode::Operate {
-            self.playing = false;
+            self.run.playing = false;
         }
     }
 
@@ -131,19 +166,19 @@ impl RailApp {
             return;
         }
         self.network();
-        if self.playing && !self.sim.trains.is_empty() && !self.filming() {
-            let dt = (ctx.input(|i| i.stable_dt) as f64).min(0.1) * self.time_factor;
+        if self.run.playing && !self.run.sim.trains.is_empty() && !self.filming() {
+            let dt = (ctx.input(|i| i.stable_dt) as f64).min(0.1) * self.run.time_factor;
             let n = (dt / 0.02).ceil().max(1.0) as usize;
             for _ in 0..n {
                 self.drive_power();
-                self.sim.step(&self.net, &self.layout.signals, dt / n as f64);
-                self.ctl.watch.update(&self.layout.control, &self.net, &self.sim, true);
+                self.run.sim.step(&self.run.net, &self.layout.signals, dt / n as f64);
+                self.ctl.watch.update(&self.layout.control, &self.run.net, &self.run.sim, true);
             }
             ctx.request_repaint();
         } else {
             self.drive_power();
-            self.sim.update_signals(&self.net, &self.layout.signals);
-            self.ctl.watch.update(&self.layout.control, &self.net, &self.sim, false);
+            self.run.sim.update_signals(&self.run.net, &self.layout.signals);
+            self.ctl.watch.update(&self.layout.control, &self.run.net, &self.run.sim, false);
         }
     }
 
@@ -151,15 +186,15 @@ impl RailApp {
         let none = egui::Modifiers::NONE;
         let take = |k: egui::Key| ctx.input_mut(|i| i.consume_key(none, k));
         if take(egui::Key::Space) {
-            self.playing = !self.playing;
+            self.run.playing = !self.run.playing;
         }
         if take(egui::Key::Escape) {
-            self.tool = Tool::Drive;
+            self.run.tool = Tool::Drive;
         }
         if take(egui::Key::F) {
             self.see_all();
         }
-        let Some(id) = self.selected_train else { return };
+        let Some(id) = self.run.selected else { return };
         let net = self.network().clone();
         if take(egui::Key::R) {
             self.reverse_train(id, &net);
@@ -171,7 +206,7 @@ impl RailApp {
                 }
             }
         }
-        let Some(t) = self.sim.train_mut(id) else { return };
+        let Some(t) = self.run.sim.train_mut(id) else { return };
         let before = t.set_speed;
         if take(egui::Key::ArrowUp) {
             t.set_speed = t.mm_s((t.kmh(t.set_speed) + SPEED_STEP_KMH).min(MAX_KMH));
@@ -179,7 +214,7 @@ impl RailApp {
         if take(egui::Key::ArrowDown) {
             t.set_speed = t.mm_s((t.kmh(t.set_speed) - SPEED_STEP_KMH).max(0.0));
         }
-        self.trains_touched |= t.set_speed != before;
+        self.saving.trains_touched |= t.set_speed != before;
         if take(egui::Key::Delete) || take(egui::Key::Backspace) {
             self.remove_train(id);
         }
@@ -187,24 +222,24 @@ impl RailApp {
 
     /// Take a train off the track; it can be put back from the panel.
     pub(super) fn remove_train(&mut self, id: u32) {
-        self.removed_train = self.sim.trains.iter().find(|t| t.id == id).cloned();
-        self.sim.remove(id);
-        if self.selected_train == Some(id) {
-            self.selected_train = None;
+        self.run.removed = self.run.sim.trains.iter().find(|t| t.id == id).cloned();
+        self.run.sim.remove(id);
+        if self.run.selected == Some(id) {
+            self.run.selected = None;
         }
         self.rev += 1;
     }
 
     fn put_train_back(&mut self) {
-        let Some(t) = self.removed_train.take() else { return };
+        let Some(t) = self.run.removed.take() else { return };
         let net = self.network().clone();
-        match self.sim.put_back(&net, t.clone()) {
+        match self.run.sim.put_back(&net, t.clone()) {
             Ok(id) => {
-                self.selected_train = Some(id);
+                self.run.selected = Some(id);
                 self.rev += 1;
             }
             Err(e) => {
-                self.removed_train = Some(t);
+                self.run.removed = Some(t);
                 self.notify(e, super::ToastKind::Error);
             }
         }
@@ -218,7 +253,7 @@ impl RailApp {
         ui.label(bold(lang::tr!("Exploitation", "Operation")).size(18.0));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let (label, tip) = if self.playing {
+            let (label, tip) = if self.run.playing {
                 ("⏸  Pause", lang::tr!("Figer les trains (Espace)", "Freeze the trains (Space)"))
             } else {
                 (
@@ -229,20 +264,20 @@ impl RailApp {
             let b =
                 egui::Button::new(bold(label).color(Color32::WHITE)).fill(pal.accent).min_size(UVec2::new(120.0, 30.0));
             if ui.add(b).on_hover_text(tip).clicked() {
-                self.playing = !self.playing;
+                self.run.playing = !self.run.playing;
             }
             egui::ComboBox::from_id_salt("time")
                 .width(60.0)
-                .selected_text(format!("×{}", self.time_factor))
+                .selected_text(format!("×{}", self.run.time_factor))
                 .show_named(ui, lang::tr!("Vitesse du temps", "Speed of time"), |ui| {
                     for f in [0.5, 1.0, 2.0, 4.0] {
-                        ui.selectable_value(&mut self.time_factor, f, format!("×{f}"));
+                        ui.selectable_value(&mut self.run.time_factor, f, format!("×{f}"));
                     }
                 })
                 .response
                 .on_hover_text(lang::tr!("Vitesse de la simulation", "Speed of the simulation"));
         });
-        if self.playing && !self.sim.trains.is_empty() && self.no_volts() {
+        if self.run.playing && !self.run.sim.trains.is_empty() && self.no_volts() {
             ui.label(
                 RichText::new(lang::tr!(
                     "Montez un régulateur, à droite, pour faire avancer les trains.",
@@ -273,12 +308,12 @@ impl RailApp {
         let mut cut = None;
         let mut flip = None;
         let mut join = None;
-        let partner = self.selected_train.and_then(|id| Some((id, self.sim.coupling_partner(&net, id)?)));
+        let partner = self.run.selected.and_then(|id| Some((id, self.run.sim.coupling_partner(&net, id)?)));
         let system = self.electric();
         // fixed width: the cards must not push the panel wider
         let card_w = ui.available_width() - 18.0;
-        for t in &mut self.sim.trains {
-            let selected = self.selected_train == Some(t.id);
+        for t in &mut self.run.sim.trains {
+            let selected = self.run.selected == Some(t.id);
             let before = (t.set_speed, t.decoder);
             let frame = egui::Frame::new()
                 .fill(pal.card)
@@ -415,9 +450,9 @@ impl RailApp {
                     });
                 })
                 .response;
-            self.trains_touched |= before != (t.set_speed, t.decoder);
+            self.saving.trains_touched |= before != (t.set_speed, t.decoder);
             if r.clicked() {
-                self.selected_train = Some(t.id);
+                self.run.selected = Some(t.id);
             }
             ui.add_space(4.0);
         }
@@ -428,30 +463,30 @@ impl RailApp {
             self.remove_train(id);
         }
         if let Some((id, k)) = flip {
-            match self.sim.turn_round(&net, id, k) {
+            match self.run.sim.turn_round(&net, id, k) {
                 Ok(()) => self.rev += 1,
                 Err(e) => self.notify(e, ToastKind::Info),
             }
         }
         let done = match (cut, join) {
             (Some((id, k)), _) => {
-                Some(self.sim.uncouple(&net, id, k).map(|_| (id, lang::tr!("Train dételé", "Train uncoupled"))))
+                Some(self.run.sim.uncouple(&net, id, k).map(|_| (id, lang::tr!("Train dételé", "Train uncoupled"))))
             }
             (_, Some((id, other))) => {
-                Some(self.sim.couple(&net, id, other).map(|id| (id, lang::tr!("Trains attelés", "Trains coupled"))))
+                Some(self.run.sim.couple(&net, id, other).map(|id| (id, lang::tr!("Trains attelés", "Trains coupled"))))
             }
             _ => None,
         };
         match done {
             Some(Ok((id, msg))) => {
-                self.selected_train = Some(id);
+                self.run.selected = Some(id);
                 self.rev += 1;
                 self.notify(msg, ToastKind::Success);
             }
             Some(Err(e)) => self.notify(e, ToastKind::Error),
             None => {}
         }
-        if let Some(name) = self.removed_train.as_ref().map(|t| t.name.clone()) {
+        if let Some(name) = self.run.removed.as_ref().map(|t| t.name.clone()) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(lang::trf!("{name} retiré", "{name} taken away")).small().color(pal.text_weak));
                 if ui
@@ -464,7 +499,7 @@ impl RailApp {
             });
         }
         self.compose_ui(ui);
-        if self.tool == Tool::PlaceTrain {
+        if self.run.tool == Tool::PlaceTrain {
             ui.label(
                 RichText::new(lang::tr!(
                     "Cliquez sur la voie pour y poser le train.",
@@ -491,12 +526,12 @@ impl RailApp {
             .small()
             .color(pal.text_weak),
         );
-        let editing = self.tool == Tool::Signals;
+        let editing = self.run.tool == Tool::Signals;
         if ui
             .add(egui::Button::selectable(editing, lang::tr!("Poser / retirer des signaux", "Place / remove signals")))
             .clicked()
         {
-            self.tool = if editing { Tool::Drive } else { Tool::Signals };
+            self.run.tool = if editing { Tool::Drive } else { Tool::Signals };
         }
         if editing || !self.layout.signals.is_empty() {
             let mut look = self.layout.signal_look;
@@ -547,8 +582,8 @@ impl RailApp {
             .color(pal.text_weak),
         );
         if turnouts > 0 && ui.button(lang::tr!("Tout en voie directe", "All set straight")).clicked() {
-            let busy: Vec<PartId> = self.sim.trains.iter().flat_map(|t| t.parts().collect::<Vec<_>>()).collect();
-            self.sim.positions.retain(|p, _| busy.contains(p) || net.nodes.get(p).is_some_and(|n| n.bridge));
+            let busy: Vec<PartId> = self.run.sim.trains.iter().flat_map(|t| t.parts().collect::<Vec<_>>()).collect();
+            self.run.sim.positions.retain(|p, _| busy.contains(p) || net.nodes.get(p).is_some_and(|n| n.bridge));
         }
         if bridges > 0 {
             super::RailApp::section(ui, &pal, lang::tr!("Plaques et ponts", "Turntables and traversers"));
@@ -649,7 +684,7 @@ points to and it turns right round."),
                 .map(|(i, _)| i)
         });
         let train_under = world.and_then(|w| {
-            self.sim.trains.iter().find_map(|t| {
+            self.run.sim.trains.iter().find_map(|t| {
                 let hit = t
                     .vehicles(net)
                     .iter()
@@ -668,14 +703,14 @@ points to and it turns right round."),
         let Under { signal: signal_under, train: train_under, part: part_under, turnout: turnout_under } =
             self.under(net, hover, Some(w));
 
-        match self.tool {
+        match self.run.tool {
             Tool::Blocks | Tool::Sensors => self.control_click(net, w, part_under, hover),
             Tool::Buttons => self.place_button(net, w),
             Tool::PlaceTrain => match self.place_next_train(net, w) {
                 Ok(id) => {
-                    self.selected_train = Some(id);
+                    self.run.selected = Some(id);
                     self.rev += 1;
-                    self.tool = Tool::Drive;
+                    self.run.tool = Tool::Drive;
                     self.notify(
                         lang::tr!(
                             "Train posé — réglez sa vitesse à gauche, puis ▶ Démarrer",
@@ -705,7 +740,7 @@ points to and it turns right round."),
                 if let Some(id) = self.button_under(hover) {
                     self.press_button(net, id);
                 } else if let Some(id) = train_under {
-                    self.selected_train = Some(id);
+                    self.run.selected = Some(id);
                 } else if let Some(i) = signal_under {
                     let s = &mut self.layout.signals[i];
                     s.closed = !s.closed;
@@ -721,11 +756,11 @@ points to and it turns right round."),
                 } else if let Some(id) = turnout_under {
                     self.throw_turnout(net, id);
                 } else {
-                    self.selected_train = None;
+                    self.run.selected = None;
                 }
             }
         }
-        self.sim.update_signals(net, &self.layout.signals);
+        self.run.sim.update_signals(net, &self.layout.signals);
     }
 
     pub(super) fn operate_canvas(&mut self, ui: &mut Ui) {
@@ -775,7 +810,7 @@ points to and it turns right round."),
         self.draw_blocks(&painter, part_under);
         for i in self.draw_order() {
             let p = &self.layout.parts[i];
-            let look = if turnout_under == Some(p.id) && self.tool == Tool::Drive && train_under.is_none() {
+            let look = if turnout_under == Some(p.id) && self.run.tool == Tool::Drive && train_under.is_none() {
                 PartLook { halo: Some(pal.accent.gamma_multiply(0.25)), alpha: 1.0, ..PartLook::NORMAL }
             } else {
                 PartLook::NORMAL
@@ -783,7 +818,7 @@ points to and it turns right round."),
             let def = self.layout.def_of(p);
             if def.mover.is_some() {
                 let lag = self.bridge_lag(p.id, now).unwrap_or(geom::Pose::IDENTITY);
-                let route = self.sim.position(p.id);
+                let route = self.run.sim.position(p.id);
                 render::draw_mover(&painter, &self.cam, def, &p.transform, &look, &pal, route, lag);
             } else {
                 self.draw_track(&painter, p, &look);
@@ -795,7 +830,7 @@ points to and it turns right round."),
             if node.positions < 2 || node.bridge {
                 continue;
             }
-            let pos = self.sim.position(id);
+            let pos = self.run.sim.position(id);
             for (pi, path) in node.paths.iter().enumerate() {
                 if path.route != pos {
                     continue;
@@ -807,7 +842,7 @@ points to and it turns right round."),
             }
         }
         // joints where a signal can go, while editing signals
-        if self.tool == Tool::Signals {
+        if self.run.tool == Tool::Signals {
             let tip = world.and_then(|w| self.joint_under(w));
             for (a, b, at) in &self.analysis.joints {
                 let c = self.cam.to_screen(*at);
@@ -830,7 +865,7 @@ points to and it turns right round."),
         // signals
         for (i, s) in self.layout.signals.iter().enumerate() {
             if let Some((p, dir)) = signal_marker(&self.layout, s) {
-                let a = self.sim.aspect(s.part, s.end);
+                let a = self.run.sim.aspect(s.part, s.end);
                 self.draw_signal(&painter, p, dir, a, signal_under == Some(i), 1.0);
                 if s.closed {
                     let c = self.cam.to_screen(p);
@@ -848,8 +883,8 @@ points to and it turns right round."),
         self.draw_power(&painter, &net);
         self.draw_control_marks(&painter, &net, hover);
         // trains
-        for t in &self.sim.trains {
-            let selected = self.selected_train == Some(t.id);
+        for t in &self.run.sim.trains {
+            let selected = self.run.selected == Some(t.id);
             let half = (t.gauge * 1.0) as f32 * self.cam.scale as f32;
             // a train on a turning bridge goes round with it
             let on_bridge = (t.trail.len() == 1).then(|| t.trail[0].part).filter(|p| net.nodes[p].bridge);
@@ -904,7 +939,7 @@ points to and it turns right round."),
         self.draw_buttons(&painter, hover);
 
         // pointer hints
-        let hint: Option<String> = match self.tool {
+        let hint: Option<String> = match self.run.tool {
             Tool::PlaceTrain => world
                 .and_then(|w| net.locate(w, 25.0))
                 .map(|_| lang::tr!("Poser le train ici", "Put the train here").into()),
@@ -979,7 +1014,7 @@ points to and it turns right round."),
                 FontId::proportional(15.0),
                 pal.text_weak,
             );
-        } else if self.sim.trains.is_empty() && self.tool == Tool::Drive {
+        } else if self.run.sim.trains.is_empty() && self.run.tool == Tool::Drive {
             painter.text(
                 resp.rect.center_top() + UVec2::new(0.0, 24.0),
                 Align2::CENTER_TOP,
@@ -1080,26 +1115,26 @@ points to and it turns right round."),
         for (k, cars, kmh) in [(2, 3, 90.0), (n / 2 + 2, 2, 50.0)] {
             let Some(p) = self.layout.part(plain[k.min(n - 1)]) else { continue };
             let at = self.layout.world_segments(p)[0].point_at(5.0);
-            if let Ok(id) = self.sim.place(&net, at, cars) {
-                let t = self.sim.train_mut(id).unwrap();
+            if let Ok(id) = self.run.sim.place(&net, at, cars) {
+                let t = self.run.sim.train_mut(id).unwrap();
                 if !t.trail[0].forward {
                     t.reverse(&net);
                 }
                 t.set_speed = t.mm_s(kmh);
-                self.selected_train = Some(id);
+                self.run.selected = Some(id);
             }
         }
         for _ in 0..300 {
-            self.sim.step(&net, &self.layout.signals, 0.02);
+            self.run.sim.step(&net, &self.layout.signals, 0.02);
         }
-        self.playing = true;
+        self.run.playing = true;
     }
 
     pub(super) fn operate_status(&self) -> String {
         if let Some(s) = self.control_status() {
             return s;
         }
-        match self.tool {
+        match self.run.tool {
             Tool::PlaceTrain => lang::tr!(
                 "Cliquez sur la voie pour poser le train · Échap : annuler",
                 "Click the track to place the train · Esc: cancel"
@@ -1116,7 +1151,7 @@ points to and it turns right round."),
             )
             .into(),
             Tool::Drive | Tool::Blocks | Tool::Sensors => {
-                let n = self.sim.trains.len();
+                let n = self.run.sim.trains.len();
                 if self.electric() == System::Analog {
                     return lang::trf!(
                         "{n} train{} · Espace : marche/pause · vitesse et sens aux régulateurs, à droite · clic : aiguillage ou signal",

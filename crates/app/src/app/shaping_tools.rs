@@ -11,6 +11,15 @@ use model::{EndRef, PartId, PlacedPart, Structure};
 /// Room taken by the board carrying the turn above (mm).
 const DECK: f64 = 10.0;
 
+/// Helix and parallel track being set up.
+#[derive(Default)]
+pub struct ShapingUi {
+    pub helix: Option<model::shaping::Helix>,
+    /// Distance to the parallel track (mm).
+    pub gap: Option<f64>,
+    pub preview: Option<Vec<geom::Segment>>,
+}
+
 impl RailApp {
     /// A placed part, drawn according to what it runs on.
     pub(super) fn draw_track(&self, painter: &egui::Painter, p: &PlacedPart, look: &PartLook) {
@@ -66,7 +75,7 @@ impl RailApp {
     // ------------------------------------------------------------------ context menu
 
     pub(super) fn shaping_menu(&mut self, ui: &mut Ui, part: Option<PartId>) {
-        self.parallel_preview = None;
+        self.forms.preview = None;
         let Some(id) = part else { return };
         let Some(p) = self.layout.part(id) else { return };
         let structure = p.structure;
@@ -152,7 +161,7 @@ impl RailApp {
             Ok((id, radius)) => {
                 self.edit(|now| *now = l);
                 self.selection = vec![id];
-                self.last_attach = None;
+                self.build.last_attach = None;
                 let r = model::units::len(radius);
                 self.notify(
                     if radius.is_finite() {
@@ -190,7 +199,7 @@ impl RailApp {
     /// The same tools as buttons, in the panel of the selection.
     pub(super) fn shaping_buttons(&mut self, ui: &mut Ui, id: PartId) {
         if !egui::Popup::is_any_open(ui.ctx()) {
-            self.parallel_preview = None;
+            self.forms.preview = None;
         }
         let Some(structure) = self.layout.part(id).map(|p| p.structure) else { return };
         ui.add_space(4.0);
@@ -242,12 +251,12 @@ impl RailApp {
         let gauge = catalog::gauge_mm(&self.layout.def_of(p).scale);
         if self.layout.def_of(p).ends.len() == 2 {
             ui.menu_button(lang::tr!("Voie parallèle", "Parallel track"), |ui| {
-                let mut gap = self.parallel_gap.unwrap_or_else(|| shaping::track_spacing(gauge));
+                let mut gap = self.forms.gap.unwrap_or_else(|| shaping::track_spacing(gauge));
                 ui.horizontal(|ui| {
                     ui.label(lang::tr!("Entraxe", "Spacing"));
                     let field = crate::library::small_field(&mut gap, gauge..=500.0);
                     if ui.add(field).changed() {
-                        self.parallel_gap = Some(gap);
+                        self.forms.gap = Some(gap);
                     }
                 });
                 // hovering shows where the track would go
@@ -257,7 +266,7 @@ impl RailApp {
                 ] {
                     let r = ui.button(label);
                     if r.hovered() {
-                        self.parallel_preview = shaping::parallel(&self.layout, id, d).map(|x| x.0);
+                        self.forms.preview = shaping::parallel(&self.layout, id, d).map(|x| x.0);
                     }
                     if r.clicked() {
                         self.lay_parallel(id, d);
@@ -284,7 +293,7 @@ impl RailApp {
         if let Some(new) = self.edit(|l| shaping::add_parallel(l, id, distance, &cat)) {
             self.selection = vec![new];
         }
-        self.parallel_preview = None;
+        self.forms.preview = None;
     }
 
     /// Turn the selection by the smallest angle that sets `id` square with the table.
@@ -316,14 +325,14 @@ impl RailApp {
     // ------------------------------------------------------------------ helix
 
     pub(super) fn helix_button(&mut self, ui: &mut Ui) {
-        let on = self.helix_form.is_some();
+        let on = self.forms.helix.is_some();
         let b = egui::Button::selectable(on, lang::tr!("Hélicoïde", "Helix")).min_size(egui::Vec2::new(0.0, 26.0));
         if ui
             .add(b)
             .on_hover_text(lang::tr!("Une rampe en spirale pour changer de niveau", "A spiral ramp to change level"))
             .clicked()
         {
-            self.helix_form = if on {
+            self.forms.helix = if on {
                 None
             } else {
                 let gauge = catalog::gauge_mm(&self.current_scale());
@@ -336,7 +345,7 @@ impl RailApp {
     }
 
     pub(super) fn helix_panel(&mut self, ui: &mut Ui) {
-        let Some(mut h) = self.helix_form else { return };
+        let Some(mut h) = self.forms.helix else { return };
         let pal = self.pal;
         let gauge = catalog::gauge_mm(&self.current_scale());
         let need =
@@ -390,8 +399,8 @@ impl RailApp {
             );
             ui.label(RichText::new(text).small().color(pal.error));
         }
-        self.helix_form = Some(h);
-        let from_end = self.active_end.is_some();
+        self.forms.helix = Some(h);
+        let from_end = self.build.active_end.is_some();
         ui.label(
             RichText::new(if from_end {
                 lang::tr!("Part de l'extrémité active.", "Starts from the active end.")
@@ -409,7 +418,7 @@ impl RailApp {
 
     /// Where the helix starts: the active end, or centred in the view.
     fn helix_start(&self, h: &Helix) -> (Pose, Option<EndRef>) {
-        if let Some(e) = self.active_end
+        if let Some(e) = self.build.active_end
             && let Some(p) = self.layout.world_end(e.part, e.end)
         {
             return (p, Some(e));
@@ -420,12 +429,12 @@ impl RailApp {
     }
 
     pub(super) fn place_helix(&mut self) {
-        let Some(h) = self.helix_form.take() else { return };
+        let Some(h) = self.forms.helix.take() else { return };
         let (from, end) = self.helix_start(&h);
         let scale = self.current_scale();
         let id = self.edit(|l| shaping::add_helix(l, &scale, &h, from, end));
         self.selection = vec![id];
-        self.active_end = Some(EndRef { part: id, end: 1 });
+        self.build.active_end = Some(EndRef { part: id, end: 1 });
         self.notify(
             lang::tr!(
                 "Hélicoïde posé : ses hauteurs sont dans le mode Altitudes",
@@ -438,8 +447,8 @@ impl RailApp {
     // ------------------------------------------------------------------ previews
 
     pub(super) fn shaping_preview(&self, painter: &egui::Painter) {
-        let helix = self.helix_form.map(|h| h.segments(self.helix_start(&h).0).0);
-        for segs in [&helix, &self.parallel_preview].into_iter().flatten() {
+        let helix = self.forms.helix.map(|h| h.segments(self.helix_start(&h).0).0);
+        for segs in [&helix, &self.forms.preview].into_iter().flatten() {
             self.preview_segments(painter, segs, self.pal.accent);
         }
     }

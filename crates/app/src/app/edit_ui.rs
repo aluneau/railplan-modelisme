@@ -176,8 +176,8 @@ impl RailApp {
             None => Vec2::new(60.0, -60.0),
         };
         self.selection = self.edit(|l| l.insert(clip, by));
-        self.active_end = None;
-        self.last_attach = None;
+        self.build.active_end = None;
+        self.build.last_attach = None;
     }
 
     pub(super) fn duplicate_selection(&mut self) {
@@ -263,7 +263,7 @@ impl RailApp {
             if d.length() > 0.0 {
                 let ids = self.selection.clone();
                 self.edit_field(ctx, "nudge", |l| l.translate(&ids, d));
-                self.last_attach = None;
+                self.build.last_attach = None;
             }
         }
     }
@@ -287,7 +287,7 @@ impl RailApp {
 
     fn start_bring(&mut self) {
         self.view3d.on = false;
-        if self.active_end.is_none() {
+        if self.build.active_end.is_none() {
             self.notify(
                 lang::tr!(
                     "Cliquez d'abord le point orange où la voie doit arriver",
@@ -303,13 +303,13 @@ impl RailApp {
     /// Move the track of this free end to the active end.
     pub(super) fn bring_here(&mut self, end: EndRef) {
         self.edit_ui.bring = false;
-        let Some(to) = self.active_end else { return };
+        let Some(to) = self.build.active_end else { return };
         // tried on a copy first: a refusal must leave no undo step
         match self.layout.clone().bring(end, to) {
             Ok(_) => {
                 self.edit(|l| l.bring(end, to)).ok();
-                self.active_end = None;
-                self.last_attach = None;
+                self.build.active_end = None;
+                self.build.last_attach = None;
                 self.notify(lang::tr!("Raccordé ✔", "Connected ✔"), ToastKind::Success);
             }
             Err(e) => self.notify(e, ToastKind::Info),
@@ -321,8 +321,8 @@ impl RailApp {
     pub(super) fn toggle_ruler(&mut self) {
         self.edit_ui.ruler = if self.edit_ui.ruler.is_some() { None } else { Some(Vec::new()) };
         if self.edit_ui.ruler.is_some() {
-            self.flex_tool = false;
-            self.flex_from = None;
+            self.flex.on = false;
+            self.flex.from = None;
             self.view3d.on = false;
         }
     }

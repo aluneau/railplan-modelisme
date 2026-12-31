@@ -22,7 +22,7 @@ impl RailApp {
         let _ = writeln!(t, "Language: {:?} · units: {:?} · dark: {}", lang::get(), s.units, s.dark);
         let _ = writeln!(t, "Mode: {:?} · 3D: {}", self.mode, self.view3d.on);
         let _ = writeln!(t, "Grid: {} · snapping: {} · easements: {:?}", s.grid.on, s.show.magnet, s.ease());
-        let _ = writeln!(t, "Catalogues: {}", self.lib.entries.len());
+        let _ = writeln!(t, "Catalogues: {}", self.cat.lib.entries.len());
         let l = &self.layout;
         let _ = writeln!(
             t,
@@ -34,7 +34,7 @@ impl RailApp {
             l.decor.len(),
             l.layers.len(),
             l.signals.len(),
-            self.sim.trains.len(),
+            self.run.sim.trains.len(),
         );
         let systems: std::collections::BTreeSet<&str> = l.defs.values().map(|d| d.system.as_str()).collect();
         let _ = writeln!(t, "Track systems: {}", systems.into_iter().collect::<Vec<_>>().join(", "));

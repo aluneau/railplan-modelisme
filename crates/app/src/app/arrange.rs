@@ -375,11 +375,11 @@ impl RailApp {
     }
 
     pub(super) fn start_curve(&mut self, by: CurveBy) {
-        self.flex_tool = false;
-        self.flex_from = None;
+        self.flex.on = false;
+        self.flex.from = None;
         self.view3d.on = false;
         self.arrange.align = false;
-        self.active_end = None;
+        self.build.active_end = None;
         self.arrange.curve = Some((by, Vec::new()));
     }
 
@@ -567,7 +567,7 @@ impl RailApp {
             Ok(_) => {
                 self.edit(|now| *now = l);
                 self.selection.clear();
-                self.last_attach = None;
+                self.build.last_attach = None;
                 self.notify(lang::tr!("Voie coupée en deux", "Track cut in two"), ToastKind::Success);
             }
             Err(e) => self.notify(e, ToastKind::Info),
@@ -645,15 +645,15 @@ impl RailApp {
 
     /// Go back to the file as it was saved last. One undo brings the work back.
     pub(super) fn revert(&mut self) {
-        let Some(path) = self.file.clone() else { return };
+        let Some(path) = self.saving.file.clone() else { return };
         match Layout::load(&path) {
             Ok(l) => {
                 self.edit(|now| *now = l);
                 self.reset_live();
                 self.selection.clear();
-                self.active_end = None;
-                self.last_attach = None;
-                self.decor_sel = None;
+                self.build.active_end = None;
+                self.build.last_attach = None;
+                self.decor.sel = None;
                 self.mark_saved();
                 self.notify(
                     keys(lang::tr!(
@@ -673,13 +673,13 @@ impl RailApp {
             self.layout.defs.values().map(|d| d.system.clone()).filter(|s| s != model::FLEX_SYSTEM).collect();
         let user = crate::library::user_parts_path();
         let mut found: std::collections::HashMap<String, Arc<catalog::PartDef>> = Default::default();
-        for i in 0..self.lib.entries.len() {
-            let e = &self.lib.entries[i];
+        for i in 0..self.cat.lib.entries.len() {
+            let e = &self.cat.lib.entries[i];
             let own = user.as_ref() == Some(&e.path);
             if !own && !systems.iter().any(|s| e.title.contains(s.as_str()) || s.contains(&e.title)) {
                 continue;
             }
-            if let Ok(l) = self.lib.get(i) {
+            if let Ok(l) = self.cat.lib.get(i) {
                 found.extend(l.parts.iter().map(|p| (p.id.clone(), p.clone())));
             }
         }
@@ -779,15 +779,15 @@ impl RailApp {
 
     /// Everything chosen in scenery mode.
     pub(super) fn decor_chosen(&self) -> Vec<model::decor::DecorId> {
-        self.decor_sel.into_iter().chain(self.decor_more.iter().copied()).collect()
+        self.decor.sel.into_iter().chain(self.decor.more.iter().copied()).collect()
     }
 
     /// Choose one item, with what it is grouped with.
     pub(super) fn choose_decor(&mut self, id: Option<model::decor::DecorId>) {
-        self.decor_sel = id;
+        self.decor.sel = id;
         let (parts, decor) = self.layout.with_all_mates(&[], id.as_slice());
         self.selection = parts;
-        self.decor_more = decor.into_iter().filter(|d| Some(*d) != id).collect();
+        self.decor.more = decor.into_iter().filter(|d| Some(*d) != id).collect();
     }
 
     /// Add to what is chosen, or take away: scenery first, else the track under the pointer.
@@ -802,8 +802,8 @@ impl RailApp {
             self.selection.extend(parts);
             all.extend(items);
         }
-        self.decor_sel = all.first().copied();
-        self.decor_more = all.into_iter().skip(1).collect();
+        self.decor.sel = all.first().copied();
+        self.decor.more = all.into_iter().skip(1).collect();
     }
 
     pub(super) fn group_chosen(&mut self, tie: bool) {
@@ -826,7 +826,7 @@ impl RailApp {
         if n < 2 || self.mode != Mode::Decor {
             return;
         }
-        let tied = self.layout.decor.iter().any(|d| d.group.is_some() && Some(d.id) == self.decor_sel);
+        let tied = self.layout.decor.iter().any(|d| d.group.is_some() && Some(d.id) == self.decor.sel);
         ui.horizontal(|ui| {
             ui.label(lang::trf!("{n} éléments choisis", "{n} items chosen"));
             if !tied && ui.button(lang::tr!("Grouper", "Group")).on_hover_text(keys("⌘G")).clicked() {

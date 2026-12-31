@@ -36,15 +36,29 @@ fn pct(g: f64) -> String {
     format!("{:.1} %", g.abs()).replace('.', lang::point())
 }
 
+/// Heights mode: the heights computed, and the one being edited.
+pub struct ReliefUi {
+    pub elev: Elevations,
+    pub elev_rev: u64,
+    pub edit: Option<HeightEdit>,
+    pub profile_start: Option<Step>,
+}
+
+impl Default for ReliefUi {
+    fn default() -> Self {
+        ReliefUi { elev: Elevations::default(), elev_rev: u64::MAX, edit: None, profile_start: None }
+    }
+}
+
 impl RailApp {
     /// Heights, grades and crossings, recomputed when the layout changed.
     pub(super) fn elevations(&mut self) -> &Elevations {
-        if self.elev_rev != self.rev {
+        if self.relief.elev_rev != self.rev {
             self.network();
-            self.elev = Elevations::compute(&self.layout, &self.net);
-            self.elev_rev = self.rev;
+            self.relief.elev = Elevations::compute(&self.layout, &self.run.net);
+            self.relief.elev_rev = self.rev;
         }
-        &self.elev
+        &self.relief.elev
     }
 
     /// Part indices in drawing order: lower tracks first, so bridges show on top.
@@ -292,16 +306,16 @@ impl RailApp {
 
         if resp.clicked() {
             if let Some(k) = node_under {
-                self.height_edit = Some(HeightEdit {
+                self.relief.edit = Some(HeightEdit {
                     end: e.end_of[k],
                     mm: e.height[k],
                     at: self.cam.to_screen(e.pos[k]) + UVec2::new(14.0, -10.0),
                 });
             } else if let Some(id) = part_under {
-                self.height_edit = None;
-                self.profile_start = Some(Step { part: id, path: 0, forward: true });
+                self.relief.edit = None;
+                self.relief.profile_start = Some(Step { part: id, path: 0, forward: true });
             } else {
-                self.height_edit = None;
+                self.relief.edit = None;
             }
         }
 
@@ -369,7 +383,7 @@ impl RailApp {
         let show_all = self.cam.scale > 0.55;
         for k in 0..e.pos.len() {
             let c = self.cam.to_screen(e.pos[k]);
-            let hot = node_under == Some(k) || self.height_edit.is_some_and(|h| e.node(h.end) == Some(k));
+            let hot = node_under == Some(k) || self.relief.edit.is_some_and(|h| e.node(h.end) == Some(k));
             if e.fixed[k] {
                 painter.circle(c, if hot { 8.0 } else { 6.5 }, pal.accent, Stroke::new(2.0, Color32::WHITE));
             } else {
@@ -407,10 +421,10 @@ impl RailApp {
 
     /// Small floating editor next to the clicked joint.
     fn height_editor(&mut self, ctx: &egui::Context) {
-        let Some(mut ed) = self.height_edit else { return };
+        let Some(mut ed) = self.relief.edit else { return };
         let pal = self.pal;
         let fixed = self.elevations().is_fixed(ed.end);
-        let partner = self.net.links.get(&ed.end).copied();
+        let partner = self.run.net.links.get(&ed.end).copied();
         let mut close = false;
         let mut commit = None;
         let mut clear = false;
@@ -451,34 +465,34 @@ impl RailApp {
                 });
             },
         );
-        self.height_edit = Some(ed);
+        self.relief.edit = Some(ed);
         if let Some(v) = commit {
             self.edit(|l| l.set_height(ed.end.part, ed.end.end, v, partner));
-            self.height_edit = None;
+            self.relief.edit = None;
         } else if clear {
             self.edit(|l| l.clear_height(ed.end.part, ed.end.end, partner));
-            self.height_edit = None;
+            self.relief.edit = None;
         } else if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.height_edit = None;
+            self.relief.edit = None;
         }
     }
 
     // ------------------------------------------------------------------ profile
 
     pub(super) fn has_profile(&self) -> bool {
-        self.mode == Mode::Relief && self.profile_start.is_some()
+        self.mode == Mode::Relief && self.relief.profile_start.is_some()
     }
 
     pub(super) fn relief_profile(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        let Some(start) = self.profile_start else { return };
+        let Some(start) = self.relief.profile_start else { return };
         let net = self.network().clone();
         if net.path(start).is_none() {
-            self.profile_start = None;
+            self.relief.profile_start = None;
             return;
         }
         let e = self.elevations().clone();
-        let positions = self.sim.positions.clone();
+        let positions = self.run.sim.positions.clone();
         let prof = e.profile(&net, start, &|p| positions.get(&p).copied().unwrap_or(0), 50_000.0);
         let max = self.layout.relief.max_grade;
         ui.horizontal(|ui| {
@@ -494,12 +508,12 @@ impl RailApp {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("✕").on_hover_text(lang::tr!("Fermer le profil", "Close the side view")).clicked() {
-                    self.profile_start = None;
+                    self.relief.profile_start = None;
                 }
                 if ui.button(lang::tr!("⇄ Sens inverse", "⇄ Other direction")).clicked()
-                    && let Some(s) = self.profile_start
+                    && let Some(s) = self.relief.profile_start
                 {
-                    self.profile_start = Some(s.reversed());
+                    self.relief.profile_start = Some(s.reversed());
                 }
             });
         });

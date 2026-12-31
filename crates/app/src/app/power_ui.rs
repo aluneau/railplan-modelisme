@@ -54,10 +54,10 @@ impl RailApp {
     /// Give trains their current and orders; called at each frame of the operating mode.
     pub(super) fn drive_power(&mut self) {
         if self.electric() != System::Off && self.elec.key != Some(self.rev) {
-            self.elec.wiring = Wiring::build(&self.layout, &self.net);
+            self.elec.wiring = Wiring::build(&self.layout, &self.run.net);
             self.elec.key = Some(self.rev);
         }
-        let news = self.elec.power.drive(&self.layout.power, &self.elec.wiring, &self.net, &mut self.sim);
+        let news = self.elec.power.drive(&self.layout.power, &self.elec.wiring, &self.run.net, &mut self.run.sim);
         if !news.is_empty() {
             let what = if self.electric() == System::Dcc {
                 self.elec.fault = true;
@@ -76,10 +76,10 @@ impl RailApp {
     /// Change a train's direction, the way its supply allows.
     pub(super) fn reverse_train(&mut self, id: u32, net: &Network) {
         let system = self.electric();
-        let Some(address) = self.sim.trains.iter().find(|t| t.id == id).map(|t| t.decoder.address) else { return };
+        let Some(address) = self.run.sim.trains.iter().find(|t| t.id == id).map(|t| t.decoder.address) else { return };
         match system {
             System::Off => {
-                if let Some(t) = self.sim.train_mut(id) {
+                if let Some(t) = self.run.sim.train_mut(id) {
                     // as on a real line: the locomotive stays at its end, and pushes
                     t.back_up(net);
                 }
@@ -94,7 +94,7 @@ impl RailApp {
                 );
             }
             System::Dcc => {
-                for t in self.sim.trains.iter_mut().filter(|t| t.decoder.address == address && t.has_engine()) {
+                for t in self.run.sim.trains.iter_mut().filter(|t| t.decoder.address == address && t.has_engine()) {
                     t.back_up(net);
                     t.decoder.forward = !t.decoder.forward;
                 }
@@ -107,12 +107,12 @@ impl RailApp {
             self.elec.power.turn(z, volts);
         }
         // turning the knob is what starts the trains
-        self.playing |= volts != 0.0;
+        self.run.playing |= volts != 0.0;
     }
 
     /// ↑ and ↓ turn the knob of the circuit a train stands on, keeping its direction.
     pub(super) fn nudge_knob(&mut self, train: u32, by: f64) {
-        let Some(at) = self.sim.trains.iter().find(|t| t.id == train).and_then(|t| t.trail.front()) else { return };
+        let Some(at) = self.run.sim.trains.iter().find(|t| t.id == train).and_then(|t| t.trail.front()) else { return };
         let Some(id) = self.elec.wiring.zone_of(at.part).map(|z| z.id) else { return };
         let v = self.elec.power.volts_of(id);
         let way = if v < 0.0 { -1.0 } else { 1.0 };
@@ -127,7 +127,7 @@ impl RailApp {
 
     /// Throw a turnout, telling its decoder in DCC.
     pub(super) fn throw_turnout(&mut self, net: &Network, id: PartId) {
-        match self.sim.throw(net, id) {
+        match self.run.sim.throw(net, id) {
             Ok(pos) => {
                 if self.electric() == System::Dcc
                     && let Some(m) = self.layout.control.motor(id)
@@ -196,7 +196,7 @@ impl RailApp {
         }
         self.drive_power();
         let system = self.electric();
-        for a in advice(&self.layout, &self.elec.wiring, net, &self.sim) {
+        for a in advice(&self.layout, &self.elec.wiring, net, &self.run.sim) {
             let c = if a.serious { pal.error } else { pal.warn };
             ui.label(RichText::new(a.text).small().color(c));
         }
@@ -226,7 +226,7 @@ impl RailApp {
         // each circuit with the trains it drives
         let zones: Vec<(ZoneId, String)> = (self.elec.wiring.zones.iter())
             .map(|z| {
-                let on = self.sim.trains.iter().filter(|t| t.parts().any(|p| z.parts.contains(&p)));
+                let on = self.run.sim.trains.iter().filter(|t| t.parts().any(|p| z.parts.contains(&p)));
                 (z.id, on.fold(z.name.clone(), |s, t| s + " · " + &t.name))
             })
             .collect();
@@ -325,7 +325,7 @@ impl RailApp {
                     self.elec.power.reset();
                 }
             }
-            let (now, max) = (self.elec.power.amps(&self.sim), self.layout.power.booster_amps);
+            let (now, max) = (self.elec.power.amps(&self.run.sim), self.layout.power.booster_amps);
             let c = if now > max * 0.8 { pal.warn } else { pal.text_weak };
             ui.label(
                 RichText::new(lang::trf!("≈ {now:.1} A sur", "≈ {now:.1} A of").replace('.', lang::point()))
@@ -500,14 +500,14 @@ impl RailApp {
 
     fn diagram(&self, net: &Network, sheet: Sheet) -> Diagram {
         match sheet {
-            Sheet::Supply => wiring::supply(&self.layout, &self.elec.wiring, &self.elec.power, &self.sim),
+            Sheet::Supply => wiring::supply(&self.layout, &self.elec.wiring, &self.elec.power, &self.run.sim),
             Sheet::Loop => wiring::reversing_loop(self.electric()),
             Sheet::Turnout(id) => {
                 let name = self.turnout_names().into_iter().find(|t| t.0 == id).map_or(String::new(), |t| t.1);
                 let pulse = self.elec.pulse.is_some_and(|p| p.0 == id);
-                wiring::turnout(&self.layout, net, &self.sim, id, &name, pulse)
+                wiring::turnout(&self.layout, net, &self.run.sim, id, &name, pulse)
             }
-            Sheet::Signal(i) => wiring::signal(&self.layout, &self.sim, i),
+            Sheet::Signal(i) => wiring::signal(&self.layout, &self.run.sim, i),
         }
     }
 
@@ -629,7 +629,7 @@ impl RailApp {
                 self.elec.pulse = Some((id, now + 0.8));
                 ctx.request_repaint_after(std::time::Duration::from_millis(850));
                 for _ in 0..net.nodes.get(&id).map_or(0, |n| n.positions) {
-                    if self.sim.position(id) != route {
+                    if self.run.sim.position(id) != route {
                         self.throw_turnout(&net, id);
                     }
                 }
@@ -774,9 +774,9 @@ impl RailApp {
         for z in self.elec.wiring.zones.clone() {
             self.elec.power.volts.insert(z.id, 7.0);
         }
-        for (i, t) in self.sim.trains.iter_mut().enumerate() {
+        for (i, t) in self.run.sim.trains.iter_mut().enumerate() {
             t.decoder.address = 3 + i as u16;
         }
-        self.playing = true;
+        self.run.playing = true;
     }
 }

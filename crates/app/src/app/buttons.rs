@@ -42,10 +42,10 @@ impl RailApp {
     }
 
     pub(super) fn place_button(&mut self, net: &Network, at: Vec2) {
-        let now = standing(&self.layout, net, &self.sim);
+        let now = standing(&self.layout, net, &self.run.sim);
         let id = self.edit(|l| l.control.add_button(at));
         self.buttons.before.insert(id, now);
-        self.tool = Tool::Drive;
+        self.run.tool = Tool::Drive;
         self.notify(
             lang::tr!(
                 "Bouton posé : réglez les aiguillages et les signaux, puis « Mémoriser » à droite",
@@ -57,7 +57,7 @@ impl RailApp {
 
     /// Keep how the turnouts and signals stand now as the route of a button.
     pub(super) fn memorise(&mut self, net: &Network, id: u32) {
-        let now = standing(&self.layout, net, &self.sim);
+        let now = standing(&self.layout, net, &self.run.sim);
         let Some(b) = self.layout.control.buttons.iter().find(|b| b.id == id) else { return };
         let before = self.buttons.before.get(&id).cloned().unwrap_or_else(|| {
             // begun in another session: what the button put back is what there was
@@ -118,12 +118,12 @@ impl RailApp {
                 Order::Turnout { part, position } => {
                     let n = net.nodes.get(&part).map_or(0, |n| n.positions);
                     for _ in 0..n {
-                        let was = self.sim.position(part);
+                        let was = self.run.sim.position(part);
                         if was == position {
                             break;
                         }
                         self.throw_turnout(net, part);
-                        if self.sim.position(part) == was {
+                        if self.run.sim.position(part) == was {
                             return;
                         }
                     }
@@ -132,7 +132,7 @@ impl RailApp {
             }
         }
         if !signals.is_empty() {
-            carry_out(&signals, &mut self.layout, net, &mut self.sim);
+            carry_out(&signals, &mut self.layout, net, &mut self.run.sim);
             self.rev += 1;
         }
         if on {
@@ -262,9 +262,9 @@ impl RailApp {
                     }
                 });
         }
-        let placing = self.tool == Tool::Buttons;
+        let placing = self.run.tool == Tool::Buttons;
         if ui.add(egui::Button::selectable(placing, lang::tr!("+ Poser un bouton", "+ Place a button"))).clicked() {
-            self.tool = if placing { Tool::Drive } else { Tool::Buttons };
+            self.run.tool = if placing { Tool::Drive } else { Tool::Buttons };
         }
         if placing {
             ui.label(

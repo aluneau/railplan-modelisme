@@ -91,8 +91,9 @@ impl RailApp {
             return;
         }
         let scale = self
-            .cat_idx
-            .and_then(|i| self.lib.entries.get(i))
+            .cat
+            .idx
+            .and_then(|i| self.cat.lib.entries.get(i))
             .and_then(|e| e.scales.first().cloned())
             .unwrap_or_else(|| "HO".into());
         let d = &mut self.designer;
@@ -107,7 +108,7 @@ impl RailApp {
 
     /// Whether the catalogue on show is the user's own parts.
     pub(super) fn showing_own_parts(&self) -> bool {
-        let entry = self.cat_idx.and_then(|i| self.lib.entries.get(i));
+        let entry = self.cat.idx.and_then(|i| self.cat.lib.entries.get(i));
         entry.is_some_and(|e| self.designer.file.as_ref() == Some(&e.path))
     }
 
@@ -116,21 +117,21 @@ impl RailApp {
         let path =
             self.designer.file.clone().ok_or(lang::tr!("Dossier de données introuvable", "Data folder not found"))?;
         file.save(&path).map_err(|e| lang::trf!("Enregistrement impossible : {e}", "Cannot save: {e}"))?;
-        let before = self.cat_idx;
+        let before = self.cat.idx;
         let shown = self.showing_own_parts();
-        let idx = self.lib.refresh_path(&path);
+        let idx = self.cat.lib.refresh_path(&path);
         match idx {
             Some(i) => {
-                self.cat_idx = Some(i);
-                self.kind_filter = None;
+                self.cat.idx = Some(i);
+                self.cat.kind = None;
                 self.settings.catalog = Some(TITLE.to_owned());
             }
             // the file is empty and left the list: show another catalogue
             None if shown => {
-                self.cat_idx =
-                    self.lib.find("Trix C-Track").or(if self.lib.entries.is_empty() { None } else { Some(0) })
+                self.cat.idx =
+                    self.cat.lib.find("Trix C-Track").or(if self.cat.lib.entries.is_empty() { None } else { Some(0) })
             }
-            None => self.cat_idx = before,
+            None => self.cat.idx = before,
         }
         Ok(idx)
     }
@@ -180,7 +181,7 @@ impl RailApp {
         };
         // the version from the catalogue, so the plan and the list share it
         let def = idx
-            .and_then(|i| self.lib.get(i).ok())
+            .and_then(|i| self.cat.lib.get(i).ok())
             .and_then(|l| l.parts.iter().find(|p| p.id == def.id).cloned())
             .unwrap_or_else(|| Arc::new(def));
         // parts already on the plan take the new shape
@@ -502,7 +503,7 @@ impl RailApp {
     /// Every scale of the catalogues on offer, the current one first.
     fn known_scales(&self) -> Vec<String> {
         let mut v: Vec<String> = vec![self.designer.design.scale.clone()];
-        for e in &self.lib.entries {
+        for e in &self.cat.lib.entries {
             for s in &e.scales {
                 if !v.contains(s) {
                     v.push(s.clone());
