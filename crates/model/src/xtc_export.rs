@@ -58,6 +58,26 @@ fn main_scale(layout: &Layout) -> String {
     best.map_or_else(|| "HO".to_owned(), |(s, _)| s.to_owned())
 }
 
+/// What the layout holds that an `.xtc` file has no place for, to tell the user. `None`: nothing.
+pub fn left_out(layout: &Layout) -> Option<String> {
+    let signals = layout.signals.len();
+    let routes = layout.control.buttons.iter().filter(|b| !(b.on.is_empty() && b.off.is_empty())).count();
+    let mut what = Vec::new();
+    match signals {
+        0 => {}
+        1 => what.push(lang::tr!("1 signal", "1 signal").to_owned()),
+        n => what.push(lang::trf!("{n} signaux", "{n} signals")),
+    }
+    if routes > 0 {
+        what.push(lang::trf!(
+            "{routes} itinéraire{0} de bouton",
+            "{routes} button route{0}",
+            if routes == 1 { "" } else { "s" }
+        ));
+    }
+    (!what.is_empty()).then(|| what.join(", "))
+}
+
 /// Write the layout as the text of an `.xtc` file that XTrackCAD 5 can open.
 ///
 /// Tunnels are written as hidden track, bridges with their flag, and fixed heights with their
@@ -506,5 +526,38 @@ mod tests {
         for (a, b) in level(&l).iter().zip(level(&back)) {
             assert!((a - b).abs() < 0.01, "{a} came back as {b}");
         }
+    }
+
+    #[test]
+    fn a_turntable_keeps_its_layer_heights_and_block() {
+        let mut l = Layout::default();
+        let exits = vec![0.0, 90.0, 180.0];
+        let def = Arc::new(catalog::Mover::Turntable { diameter: 310.0, exits }.normalized().to_def("HO"));
+        l.current_layer = l.add_layer("Dépôt");
+        let id = l.add_part(&def, geom::Pose::new(Vec2::new(500.0, 400.0), 0.0));
+        l.set_structure(&[id], crate::Structure::Tunnel);
+        l.set_height(id, 1, 42.0, None);
+        let b = l.control.add_block();
+        l.control.toggle_block_part(b, id);
+        let (back, _) = import_xtc(&export_xtc(&l));
+        let p = &back.parts[0];
+        assert_eq!((p.layer, p.structure), (l.current_layer, crate::Structure::Tunnel));
+        assert_eq!(back.heights.len(), 1);
+        assert!((back.heights[0].height - 42.0).abs() < 0.01);
+        assert_eq!(back.control.blocks[0].parts, [p.id]);
+    }
+
+    #[test]
+    fn what_the_format_cannot_hold_is_named() {
+        let cat = trix();
+        let mut l = Layout::default();
+        let id = l.add_part(&Arc::new(cat.parts[0].clone()), geom::Pose::IDENTITY);
+        l.control.add_button(Vec2::ZERO);
+        assert_eq!(left_out(&l), None, "a button without a route loses nothing");
+        l.toggle_signal(id, 0);
+        assert_eq!(left_out(&l).as_deref(), Some("1 signal"));
+        l.toggle_signal(id, 1);
+        l.control.buttons[0].on.push(crate::control::Order::Signal { part: id, end: 0, closed: true });
+        assert_eq!(left_out(&l).as_deref(), Some("2 signaux, 1 itinéraire de bouton"));
     }
 }

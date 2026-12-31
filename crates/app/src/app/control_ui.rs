@@ -270,7 +270,7 @@ impl RailApp {
             });
         }
         if let Some(id) = remove {
-            self.edit(|l| l.control.remove_block(id));
+            self.edit(|l| l.remove_block(id));
             if self.ctl.block_edit == Some(id) {
                 self.tool = Tool::Drive;
             }

@@ -88,7 +88,7 @@ impl RailApp {
                         ui.add(crate::library::num(&mut o.count).range(1..=9999).speed(0.1));
                         ui.label(RichText::new(if o.is_flex() { "—" } else { &o.article }).monospace());
                         ui.label(if o.is_flex() {
-                            lang::tr!("Voie flexible, longueurs de 90 cm", "Flexible track, 90 cm lengths").to_owned()
+                            lang::trf!("{}, longueurs de 90 cm", "{}, 90 cm lengths", flex_name(id))
                         } else {
                             format!("{} · {}", describe(&o.description), model::system_name(&o.system))
                         });
@@ -171,4 +171,10 @@ impl RailApp {
             Err(e) => self.notify(lang::trf!("Écriture impossible : {e}", "Cannot write: {e}"), ToastKind::Error),
         }
     }
+}
+
+/// Flexible track by the key it is kept under, which ends with its scale.
+fn flex_name(key: &str) -> String {
+    let scale = key.rsplit('/').next().unwrap_or("").replace("HO", "H0");
+    lang::trf!("Voie flexible {scale}", "Flexible track {scale}")
 }

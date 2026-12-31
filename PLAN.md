@@ -6,10 +6,10 @@ Working name: **`railplan`** (placeholder; rename anytime).
 
 | Phase | State |
 |---|---|
-| 0 Bootstrap | ✅ workspace, git, rustfmt/clippy clean (CI still to add) |
+| 0 Bootstrap | ✅ workspace, git, rustfmt/clippy clean (CI: macOS and Linux builds, clippy and tests) |
 | 1 Geometry + catalogue | ✅ 5,286 parts parsed from 337 XTrackCAD files; Trix C library generated (35 parts) |
 | 2 Minimal editor | ✅ catalogue + search, click/keyboard building, ghost preview, Tab flip, drag-to-snap, live checks & BOM, undo, JSON save/open, templates |
-| 3 Output & polish | 🟡 SVG 1:1 export, **PDF printing on A4 at real size** (only sheets with track, best orientation, overlap + alignment marks, joint ticks, scale bar), **XTrackCAD `.xtc` import**, dark mode, shortcuts window, macOS `.app` bundle done; i18n, WASM, CI to do |
+| 3 Output & polish | 🟡 SVG 1:1 export, **PDF printing on A4 at real size** (only sheets with track, best orientation, overlap + alignment marks, joint ticks, scale bar), **XTrackCAD `.xtc` import**, dark mode, shortcuts window, macOS `.app` bundle, Linux download, English and French, CI done; WASM to do |
 | 4–5 | 🟡 **Operating mode**: trains run on the track graph (turnouts set by click, trailed turnouts thrown, buffers, train-ahead protection), **automatic block signals** (red / yellow / green, manual hold), scale km/h throttle; **heights mode** (fix joint heights, even grades computed in between, grade colours and arrows, clearance check at crossings, profile view, heights printed on the PDF, upper tracks drawn on top); **flex track tool** (draw, join two ends with a biarc, cut), **Décor mode** (text, dimensions, buildings/zones with presets, polygons, circles, lines, layers for track and decor, background image calibrated by two points, printed on the PDF), **turntables and traversers** (inline form with live preview, bridge turned by click in operating mode, locomotive carried round, .xtc TURNTABLE import/export), **exports** SVG / PDF / DXF / XTrackCAD .xtc, **order window** with an AI shopping prompt, **MCP server**, transition curves, helix, parallel track, mirror, straighten, tunnels and bridges, **part designer**, **boards** (L, U, shelves, modules, frames, cutting list), **rolling stock inventory**, **blocks, sensors and switch motors**, **3D view** (OpenGL scene with shadows, free / follow / cab cameras, clicks on track), **optional electrical simulation** (analog DC or DCC, polarity and short circuits, live wiring diagrams). Left: see [docs/parity.md](docs/parity.md) |
 
 Decisions taken (§11): **GPL-3.0-or-later**, **egui**, **JSON** native format, working name **railplan**.
@@ -17,7 +17,7 @@ Implementation notes: `io` lives in `model` (JSON, `xtc.rs` import) and `app/exp
 (hand-written PDF, no dependency); the app uses the
 platform UI font (SF Pro / Inter / Noto) with variable-weight bold.
 
-Tests: 219, passing on macOS and Linux (geometry property tests, catalogue, model, and headless egui UI tests that drive
+Tests: about 320, passing on macOS and Linux (geometry property tests, catalogue, model, and headless egui UI tests that drive
 mouse/keyboard via `egui_kittest`; all 46 XTrackCAD example layouts are imported and checked for
 lost joints). `RAILPLAN_SCREENS=<dir> cargo test -p railplan` also saves
 screenshots; `tools/shot.sh` captures the real window with `RAILPLAN_DEMO=loop,dark,…`.
@@ -99,7 +99,7 @@ will be metric (mm/cm) by default.
 | Parsing | Hand-written line parser (`nom` if it gets hairy) | `.xtp` and `.xtc` are simple line-based formats |
 | Native file format | JSON via `serde` (`.railplan.json`), versioned schema | Diff-friendly, easy to inspect; `.xtc` stays as import/export |
 | Export | SVG (`svg` crate), PDF (`printpdf`) at 1:1 tiled scale, PNG | Print templates to lay out on the table |
-| Undo/redo | Command pattern on an immutable-ish document | Unlimited undo from day one |
+| Undo/redo | Command pattern on an immutable-ish document | Snapshots of the document; the last 500 changes |
 | i18n | `fluent` | French, English and German UI (the part names are German) |
 | Tests | `cargo test`, `insta` snapshots, `proptest` for geometry | Geometry must be provably correct |
 | CI | GitHub Actions: macOS + Linux build, clippy, fmt, tests | |
@@ -161,14 +161,14 @@ the angle error is < 0.5° (configurable). Anything worse shows as a red marker.
 
 ## 7. UX principles ("make it perfect")
 
-1. **Sectional-track first.** Select an open end, then pick a part, or press a key such as `S` (straight), `C` (curve), `L` or `R` (turnout). The part snaps on immediately. `Tab` flips its direction or turnout hand; `Backspace` removes the last piece.
+1. **Sectional-track first.** Select an open end, then pick a part, or press a key such as `S` (straight), `C` (curve), `G` or `D` (turnout to the left or right, *gauche* and *droite*). The part snaps on immediately. `Tab` flips its direction or turnout hand; `Backspace` removes the last piece.
 2. **Searchable catalogue panel** with drawings of the parts. Search by name, article number ("62188") or radius ("R2"). Filter to the systems I own.
 3. **Live feedback.** Open ends glow, gaps and kinks show in red, a loop flashes green when it closes, and the cursor shows the radius and length.
 4. **Bill of materials updates live** (part, article, quantity), with an optional price list and CSV export. Optional "my inventory": warn when the plan uses more pieces than I own.
 5. **Real-world canvas.** Table outline in cm, a 1:1 grid, and a ruler/measure tool. Smooth zoom and pan with the trackpad (pinch and two-finger scroll).
 6. **Modeless where possible.** Selection is the default tool; dragging a part moves it, and it re-snaps to nearby ends.
 7. **Templates / wizards:** "oval on a 180×90 table", "oval + siding", "station with 2 tracks". These generate a starting layout.
-8. **Unlimited undo**, autosave, and crash-safe files.
+8. **Deep undo** (the last 500 changes), autosave, and crash-safe files.
 9. **Print 1:1** on A4 tiles with alignment marks, so I can lay the plan on the table.
 10. Native macOS feel: standard shortcuts (⌘Z, ⌘S, ⌘O), dark mode, retina display.
 
@@ -203,7 +203,7 @@ Each phase ends with something usable and demoable.
 - Export SVG and PNG, print or PDF at 1:1 on tiles, and add dimension annotations.
 - Layout templates (oval, oval + siding, figure-8, 2-track station).
 - Validation panel (open ends, kinks, overlaps, clearance between parallel tracks).
-- Keyboard-driven building (S/C/L/R, Tab, Backspace), and FR/EN/DE.
+- Keyboard-driven building (S/C/G/D, Tab, Backspace), and FR/EN/DE.
 - macOS `.app` bundle, Linux AppImage, and a WASM web build.
 
 ### Phase 4 — More systems & XTrackCAD compatibility
@@ -254,4 +254,5 @@ interface and the documentation are in English and French. Known limits:
 - **Control buttons:** scripts for an outside program are kept in the file, not run.
 - **Demonstrations:** the demo scripts of XTrackCAD itself are not played.
 - **3D:** a building of the libraries is a block with a roof; its drawing shows on the plan only.
-- **MCP server:** its answers are in French only.
+- **MCP server:** it answers in English, with the names of the pieces and a few messages in French, whatever the language of the interface.
+- **`.xtc` export:** signals and the routes of control buttons have no place in the format; the application says what it left out.

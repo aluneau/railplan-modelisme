@@ -160,6 +160,10 @@ pub struct Layout {
     /// Trains standing on the track, put back when the layout is opened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trains: Vec<sim::SavedTrain>,
+    /// Route set on each turnout and position of each bridge when the layout was saved, the first
+    /// one left out: put back when it is opened.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub turnouts: BTreeMap<PartId, usize>,
     #[serde(default = "decor::default_layers")]
     pub layers: Vec<decor::Layer>,
     /// Layer new parts and decor go on.
@@ -193,6 +197,7 @@ impl Default for Layout {
             relief: elevation::ReliefSettings::default(),
             decor: Vec::new(),
             trains: Vec::new(),
+            turnouts: BTreeMap::new(),
             layers: decor::default_layers(),
             current_layer: 0,
             background: None,
@@ -203,6 +208,9 @@ impl Default for Layout {
         }
     }
 }
+
+/// Largest number a piece may have in a file: room is left to add others.
+const MAX_ID: PartId = PartId::MAX / 2;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -242,9 +250,20 @@ impl Layout {
         if l.format > FORMAT_VERSION {
             return Err(FileError::TooNew(l.format));
         }
-        l.next_id = l.parts.iter().map(|p| p.id + 1).max().unwrap_or(1).max(l.next_id);
+        let last = l.parts.iter().map(|p| p.id).max().unwrap_or(0);
+        if last.max(l.next_id) > MAX_ID {
+            let why = lang::tr!("numéro de pièce hors limites", "piece number out of range");
+            return Err(FileError::Format(serde::de::Error::custom(why)));
+        }
+        l.next_id = l.next_id.max(last + 1);
+        // a piece that joins nothing, or that has no track, cannot be laid
+        l.defs.retain(|_, d| {
+            let track = d.mover.as_ref().map_or(1, |m| m.positions().len().max(1));
+            !d.ends.is_empty() && d.segments.len() >= track
+        });
         l.parts.retain(|p| l.defs.contains_key(&p.def));
         l.prune_signals();
+        l.power.reversers.retain(|b| l.control.block(*b).is_some());
         Ok(l)
     }
 
@@ -431,7 +450,15 @@ impl Layout {
         self.heights.clear();
         self.decor.clear();
         self.trains.clear();
+        self.turnouts.clear();
         self.control = control::Control::default();
+        self.power.reversers.clear();
+    }
+
+    /// Delete a block, and its loop module with it: the next block may take its number.
+    pub fn remove_block(&mut self, id: u32) {
+        self.control.remove_block(id);
+        self.power.reversers.remove(&id);
     }
 
     pub(crate) fn prune_defs(&mut self) {

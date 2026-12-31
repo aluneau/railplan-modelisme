@@ -152,11 +152,16 @@ impl RailApp {
         );
         ui.horizontal(|ui| {
             ui.label(RichText::new(lang::tr!("Pente maximale admise", "Steepest grade allowed")).small());
-            ui.add(crate::library::num(&mut self.layout.relief.max_grade).range(0.5..=8.0).speed(0.1).suffix(" %"))
-                .on_hover_text(lang::tr!(
+            let mut max = self.layout.relief.max_grade;
+            let r = ui.add(crate::library::num(&mut max).range(0.5..=8.0).speed(0.1).suffix(" %")).on_hover_text(
+                lang::tr!(
                     "Au-delà, la voie est en rouge. 2 à 3 % conviennent à la plupart des trains H0.",
                     "Beyond it, track is red. 2 to 3% suits most H0 trains."
-                ));
+                ),
+            );
+            if r.changed() {
+                self.edit_field(ui.ctx(), "max grade", |l| l.relief.max_grade = max);
+            }
         });
 
         Self::section(ui, &pal, lang::tr!("Croisements", "Crossings"));

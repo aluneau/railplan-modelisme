@@ -319,9 +319,9 @@ pub fn turnout_pieces(
     segments.extend(more);
     let ends = vec![Pose::new(Vec2::ZERO, PI), end1, end2];
     let tight = flex::min_radius(&segments).unwrap_or(size.radius);
-    let side = if t.left { "gauche" } else { lang::tr!("droit", "right") };
+    let side = if t.left { lang::tr!("gauche", "left") } else { lang::tr!("droit", "right") };
     let number = format!("{:.1}", t.number).replace('.', lang::point());
-    let number = number.trim_end_matches(",0");
+    let number = number.trim_end_matches(&format!("{}0", lang::point()));
     let description = lang::trf!(
         "Aiguillage fait main {side} 1:{number} R={tight:.0} mm",
         "Hand-laid turnout {side} 1:{number} R={tight:.0} mm"

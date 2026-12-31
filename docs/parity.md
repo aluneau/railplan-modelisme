@@ -141,7 +141,7 @@ wiring diagrams, automatic signals, draft recovery, shopping links, and the MCP 
 | Revert | yes | and it can be undone |
 | Import | yes | .xtc |
 | Import module | yes |  |
-| Export .xtc | yes | checked in XTrackCAD 5.3 |
+| Export .xtc | yes | checked in XTrackCAD 5.3; signals and button routes are left out |
 | Export DXF | yes |  |
 | Export SVG | yes |  |
 | Export bitmap | yes | the plan up to 16,000 pixels wide; the 3D view at screen resolution |

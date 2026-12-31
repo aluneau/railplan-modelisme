@@ -649,8 +649,7 @@ impl RailApp {
         match Layout::load(&path) {
             Ok(l) => {
                 self.edit(|now| *now = l);
-                self.sim = Default::default();
-                self.trains_restored = false;
+                self.reset_live();
                 self.selection.clear();
                 self.active_end = None;
                 self.last_attach = None;

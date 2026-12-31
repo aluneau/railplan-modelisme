@@ -104,3 +104,31 @@ fn changing_the_language_renames_what_is_still_untouched() {
     assert_eq!(h.state().layout.name, "Saint-Rail");
     assert!(texts(&h).iter().any(|t| t.contains("Commencez votre réseau")));
 }
+
+#[test]
+fn exported_and_generated_texts_are_in_english_too() {
+    lang::set(lang::Lang::En);
+    let mut h = Harness::builder().with_size(UVec2::new(1500.0, 900.0)).build_eframe(|cc| RailApp::new(cc));
+    h.state_mut().demo("showcase");
+    h.run_steps(3);
+    let app = h.state_mut();
+    let svg = crate::export::layout_svg(&app.layout, &app.layout.analyze());
+    let texts: Vec<&str> =
+        svg.split("<text").skip(1).filter_map(|t| t.split_once('>')?.1.split_once("</text>")).map(|t| t.0).collect();
+    assert!(texts.iter().any(|t| t.contains("m of track")) && texts.iter().any(|t| t.contains("full size")));
+    let own = |t: &&&str| t.contains("track") || t.contains("size") || t.contains("Wood");
+    for t in texts.iter().filter(own) {
+        assert!(!french(t), "{t}");
+    }
+    for left in [true, false] {
+        let mut l = Layout::default();
+        let (a, b) = (Vec2::new(0.0, 0.0), Vec2::new(2000.0, 0.0));
+        let ends = (Pose::new(a, std::f64::consts::PI), Pose::new(b, 0.0));
+        let (d, at) = model::flex::flex_part("HO", &[geom::Segment::Line { a, b }], ends.0, ends.1);
+        let id = l.add_part(&Arc::new(d), at);
+        let shape = model::handlaid::Turnout { left, flip: false, number: 9.0 };
+        let new = model::handlaid::add_turnout(&mut l, id, Vec2::new(500.0, 0.0), shape).unwrap();
+        let d = l.def_of(l.part(new).unwrap()).description.clone();
+        assert!(d.contains(if left { "turnout left 1:9 " } else { "turnout right 1:9 " }), "{d}");
+    }
+}

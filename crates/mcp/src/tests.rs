@@ -130,7 +130,7 @@ fn catalogues_and_search() {
     let (_, d) = ok(&mut s, "search_parts", json!({"query": "62130"}));
     assert_eq!(d["parts"][0]["radius_mm"], 360.0);
     assert_eq!(d["parts"][0]["angle_deg"], 30.0);
-    assert_eq!(d["parts"][0]["description_fr"], "Courbe R1=360mm 30°");
+    assert_eq!(d["parts"][0]["description_fr"], "Courbe R1=360 mm 30°");
 
     let (_, d) = ok(&mut s, "search_parts", json!({"catalog": "Marklin C", "query": "188"}));
     assert_eq!(d["parts"][0]["article"], "24188");
@@ -271,4 +271,34 @@ fn new_layout_takes_a_table_shape() {
     assert!(text.contains("rotated 90°"), "{text}");
     assert!(fails(&mut s, "new_layout", json!({"table_shape": "star"})).contains("table_shape"));
     assert!(fails(&mut s, "new_layout", json!({"boards": [{"width_cm": -1, "depth_cm": 60}]})).contains("width_cm"));
+}
+
+#[test]
+fn a_climb_that_is_too_steep_is_a_problem() {
+    let mut s = oval();
+    ok(&mut s, "center_layout", json!({}));
+    let (_, d) = ok(&mut s, "check_layout", json!({}));
+    assert_eq!(d["ok"], true);
+    ok(&mut s, "set_height", json!({"part": 1, "end": 0, "height_mm": 0}));
+    ok(&mut s, "set_height", json!({"part": 11, "end": 0, "height_mm": 200}));
+    let (text, d) = ok(&mut s, "check_layout", json!({}));
+    assert!(text.contains("TOO STEEP") && !text.contains("No problem found"), "{text}");
+    assert_eq!(d["ok"], false);
+}
+
+#[test]
+fn flexible_track_is_searched_for_by_name_and_scale() {
+    let (a, b) = (geom::Vec2::new(0.0, 100.0), geom::Vec2::new(800.0, 100.0));
+    let ends = (geom::Pose::new(a, std::f64::consts::PI), geom::Pose::new(b, 0.0));
+    let (d, at) = model::flex::flex_part("HO", &[geom::Segment::Line { a, b }], ends.0, ends.1);
+    let mut l = model::Layout::default();
+    l.add_part(&std::sync::Arc::new(d), at);
+    let dir = temp_dir("flex");
+    let path = dir.join("flex.json");
+    l.save(&path).unwrap();
+    let mut s = Server::new();
+    ok(&mut s, "open_layout", json!({"path": path}));
+    let (text, d) = ok(&mut s, "shopping_list", json!({}));
+    assert_eq!(d["lines"][0]["search"], "voie flexible H0", "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

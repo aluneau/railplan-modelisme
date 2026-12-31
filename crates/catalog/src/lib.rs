@@ -6,11 +6,13 @@
 
 pub mod custom;
 mod mover;
+mod names;
 pub mod structures;
 mod xtp;
 pub mod xtp_write;
 
 pub use mover::{BridgePosition, Mover, TRAVERSER_SYSTEM, TURNTABLE_PRESETS, TURNTABLE_SYSTEM, partial_motion};
+pub use names::{describe, quick_part, tidy_numbers};
 
 pub use xtp::{MM_PER_INCH, ParseError, parse_xtp, segment_from_tokens, tokenize, xtc_angle_to_rad};
 
@@ -153,6 +155,11 @@ pub fn decode(bytes: &[u8]) -> String {
     }
 }
 
+/// A number from a file: `nan` and `inf`, which Rust reads too, are no measure of anything.
+pub fn number(s: &str) -> Option<f64> {
+    s.parse().ok().filter(|v: &f64| v.is_finite())
+}
+
 /// Quick header scan: the `CONTENTS` title and the scales of a file, without
 /// parsing its geometry. Used to list hundreds of catalogues instantly.
 pub fn peek(path: &Path) -> Option<(String, Vec<String>, usize)> {
@@ -183,56 +190,67 @@ pub fn peek(path: &Path) -> Option<(String, Vec<String>, usize)> {
     Some((title, scales, count))
 }
 
-/// Scale ratio (87 for H0) for a scale name, to convert model speeds to scale km/h.
-pub fn scale_ratio(scale: &str) -> f64 {
-    let s = scale.to_ascii_uppercase().replace('0', "O");
-    let starts = |p: &str| s.starts_with(p);
-    if starts("HO") || s == "EM" || s == "P4" {
-        87.0
-    } else if s == "OO" {
-        76.2
-    } else if starts("TT") {
-        120.0
-    } else if starts("N") {
-        160.0
-    } else if starts("Z") {
-        220.0
-    } else if starts("S") {
-        64.0
-    } else if starts("O") {
-        43.5
-    } else if starts("G") || starts("F") || s == "A" || s == "B" {
-        22.5
-    } else {
-        87.0
-    }
+/// Ratio (87 for H0) and track gauge in mm of a scale name, as the catalogues write them: `HO`, `On30`, `7-1/4"`.
+fn scale_of(scale: &str) -> Option<(f64, f64)> {
+    // H0 and HO, 0n30 and On30 are the same: zeros read as the letter
+    let s = scale.trim().to_ascii_uppercase().replace('0', "O");
+    // the gauges of the narrow lines come before the scale they belong to
+    const NAMES: &[(&str, f64, f64)] = &[
+        ("EM", 76.2, 18.2),
+        ("P4", 76.2, 18.83),
+        ("1", 32.0, 45.0),
+        ("1/32", 32.0, 16.5),
+        ("A", 29.0, 45.0),
+        ("F", 20.3, 45.0),
+        ("T", 450.0, 3.0),
+        ("LEGO", 38.0, 37.5),
+        ("5\"", 11.3, 127.0),
+        ("7-1/4\"", 8.0, 184.15),
+        ("7-1/2\"", 8.0, 190.5),
+    ];
+    const STARTS: &[(&str, f64, f64)] = &[
+        ("HOM", 87.0, 12.0),
+        ("HOE", 87.0, 9.0),
+        ("HOF", 87.0, 6.5),
+        ("HOI", 87.0, 6.5),
+        ("HON3O", 87.0, 9.0),
+        ("HON3", 87.0, 10.5),
+        ("HON2", 87.0, 7.0),
+        ("HO", 87.0, 16.5),
+        ("OO9", 76.2, 9.0),
+        ("OO", 76.2, 16.5),
+        ("TTM", 120.0, 9.0),
+        ("TTE", 120.0, 6.5),
+        ("TTI", 120.0, 6.5),
+        ("TT", 120.0, 12.0),
+        ("NN3", 160.0, 6.5),
+        ("NM", 160.0, 6.5),
+        ("N", 160.0, 9.0),
+        ("Z", 220.0, 6.5),
+        ("SN3", 64.0, 14.3),
+        ("S", 64.0, 22.5),
+        ("ON3O", 48.0, 16.5),
+        ("ON3", 48.0, 19.05),
+        ("ON2", 48.0, 12.7),
+        ("ON14MM", 43.5, 14.0),
+        ("OM", 43.5, 22.2),
+        ("OE", 43.5, 16.5),
+        ("O", 43.5, 32.0),
+        ("GN15", 24.0, 16.5),
+        ("G", 22.5, 45.0),
+    ];
+    let whole = NAMES.iter().find(|n| n.0 == s);
+    whole.or_else(|| STARTS.iter().find(|n| s.starts_with(n.0))).map(|&(_, ratio, gauge)| (ratio, gauge))
 }
 
-/// Track gauge in mm for a scale name (used for drawing).
+/// Scale ratio (87 for H0) for a scale name, to convert model speeds to scale km/h. H0 when unknown.
+pub fn scale_ratio(scale: &str) -> f64 {
+    scale_of(scale).map_or(87.0, |s| s.0)
+}
+
+/// Track gauge in mm for a scale name (used for drawing). H0 when unknown.
 pub fn gauge_mm(scale: &str) -> f64 {
-    let s = scale.to_ascii_uppercase().replace('0', "O");
-    let starts = |p: &str| s.starts_with(p);
-    if starts("HOM") {
-        12.0
-    } else if starts("HOE") || starts("HON") {
-        9.0
-    } else if starts("HO") || s == "OO" || s == "EM" || s == "P4" {
-        16.5
-    } else if starts("TT") {
-        12.0
-    } else if starts("N") {
-        9.0
-    } else if starts("Z") {
-        6.5
-    } else if starts("S") {
-        22.5
-    } else if starts("O") {
-        32.0
-    } else if starts("G") || s == "1" {
-        45.0
-    } else {
-        16.5
-    }
+    scale_of(scale).map_or(16.5, |s| s.1)
 }
 
 #[cfg(test)]

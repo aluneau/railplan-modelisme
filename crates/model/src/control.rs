@@ -157,7 +157,8 @@ impl Control {
         }
     }
 
-    pub fn remove_block(&mut self, id: u32) {
+    /// See [`Layout::remove_block`], which also forgets its loop module.
+    pub(crate) fn remove_block(&mut self, id: u32) {
         self.blocks.retain(|b| b.id != id);
     }
 

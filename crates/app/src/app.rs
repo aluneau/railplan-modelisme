@@ -113,6 +113,12 @@ struct Settings {
 }
 
 impl Settings {
+    /// Price typed for an article. Those of flexible track were once kept without their scale.
+    fn price(&self, key: &str) -> Option<f64> {
+        let old = || self.prices.get(model::FLEX_SYSTEM).filter(|_| key.starts_with(model::FLEX_SYSTEM));
+        self.prices.get(key).or_else(old).copied()
+    }
+
     fn ease(&self) -> model::flex::Ease {
         use model::flex::Ease;
         self.ease.unwrap_or(if self.no_easements { Ease::None } else { Ease::Normal })
@@ -190,6 +196,8 @@ enum Leave {
     Open,
     /// One of the examples, by its place in the list.
     Example(usize),
+    /// The file named when the program was started.
+    Named,
 }
 
 /// Unsaved work, kept aside in case the program stops without asking (⌘Q, crash, power cut).
@@ -230,6 +238,8 @@ pub struct RailApp {
     drag: Option<Drag>,
     toast: Option<(String, f64, ToastKind)>,
     leaving: Option<Leave>,
+    /// File named when the program was started, while unsaved work waits for an answer.
+    named: Option<PathBuf>,
     /// The user agreed to close: do not ask again, keep no draft.
     quit_ok: bool,
     /// Started for a demonstration: leaves the user's draft alone.
@@ -380,6 +390,7 @@ impl RailApp {
             drag: None,
             toast: None,
             leaving: None,
+            named: None,
             quit_ok: false,
             demo,
             draft_rev: 0,
@@ -455,16 +466,9 @@ impl RailApp {
                 ToastKind::Error,
             );
         }
-        if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from)
-            && path.is_file()
-        {
-            app.open_path(&path);
-        }
-        if !app.demo
-            && let Some(d) = cc.storage.and_then(|s| eframe::get_value::<Option<Draft>>(s, "draft")).flatten()
-        {
-            app.restore_draft(d);
-        }
+        let named = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_file());
+        let draft = cc.storage.and_then(|s| eframe::get_value::<Option<Draft>>(s, "draft")).flatten();
+        app.begin(draft.filter(|_| !app.demo), named);
         if let Ok(demo) = std::env::var("RAILPLAN_DEMO") {
             app.demo(&demo);
         }
@@ -697,6 +701,21 @@ impl RailApp {
         r
     }
 
+    fn undo(&mut self) {
+        if self.history.undo(&mut self.layout) {
+            self.rev += 1;
+            // the piece it would flip or replace may be gone
+            self.last_attach = None;
+        }
+    }
+
+    fn redo(&mut self) {
+        if self.history.redo(&mut self.layout) {
+            self.rev += 1;
+            self.last_attach = None;
+        }
+    }
+
     fn dirty(&self) -> bool {
         self.rev != self.saved_rev || self.trains_touched
     }
@@ -719,23 +738,7 @@ impl RailApp {
 
     /// The part a quick key stands for, in the current catalogue.
     fn quick_part(&mut self, key: char) -> Option<Arc<PartDef>> {
-        let parts = self.catalog_parts();
-        let by_article = |suffix: &str| parts.iter().find(|p| p.article.ends_with(suffix)).cloned();
-        let by_kind = |k: PartKind, word: &str| {
-            parts.iter().find(|p| p.kind == k && p.description.to_lowercase().contains(word)).cloned()
-        };
-        let c_track = parts.iter().any(|p| p.system.contains("C-Track"));
-        match key {
-            'S' if c_track => by_article("188"),
-            'C' if c_track => by_article("130"),
-            'G' if c_track => by_article("611"),
-            'D' if c_track => by_article("612"),
-            'S' => parts.iter().find(|p| p.kind == PartKind::Straight).cloned(),
-            'C' => parts.iter().find(|p| p.kind == PartKind::Curve).cloned(),
-            'G' => by_kind(PartKind::Turnout, "left").or_else(|| by_kind(PartKind::Turnout, "links")),
-            'D' => by_kind(PartKind::Turnout, "right").or_else(|| by_kind(PartKind::Turnout, "rechts")),
-            _ => None,
-        }
+        catalog::quick_part(&self.catalog_parts(), key)
     }
 
     // ------------------------------------------------------------------ editing
@@ -905,6 +908,11 @@ impl RailApp {
             Leave::New => self.new_layout(),
             Leave::Open => self.open(),
             Leave::Example(i) => self.open_example(i),
+            Leave::Named => {
+                if let Some(path) = self.named.take() {
+                    self.open_path(&path);
+                }
+            }
         }
     }
 
@@ -919,7 +927,7 @@ impl RailApp {
                 "Enregistrer les modifications avant de commencer un nouveau réseau ?",
                 "Save your changes before starting a new layout?"
             ),
-            Leave::Open | Leave::Example(_) => lang::tr!(
+            Leave::Open | Leave::Example(_) | Leave::Named => lang::tr!(
                 "Enregistrer les modifications avant d'ouvrir un autre réseau ?",
                 "Save your changes before opening another layout?"
             ),
@@ -967,12 +975,28 @@ impl RailApp {
         if self.trains_restored {
             self.network();
             l.trains = self.sim.snapshot(&self.net);
+            l.turnouts = self.sim.turnouts();
         }
         l
     }
 
-    fn restore_draft(&mut self, d: Draft) {
-        let Ok(l) = Layout::from_json(&d.json) else { return };
+    /// What to start on: the work left unsaved last time, and the file the program was given to open.
+    /// With both, the work comes first and the file waits until something was decided about it.
+    fn begin(&mut self, draft: Option<Draft>, named: Option<PathBuf>) {
+        let full = |p: &PathBuf| p.canonicalize().unwrap_or_else(|_| p.clone());
+        let same = draft.as_ref().and_then(|d| d.file.as_ref()).map(full) == named.as_ref().map(full);
+        let kept = draft.is_some_and(|d| self.restore_draft(d));
+        match named {
+            Some(path) if !kept => self.open_path(&path),
+            // the unsaved work is on another file
+            Some(path) if !same => (self.named, self.leaving) = (Some(path), Some(Leave::Named)),
+            _ => {}
+        }
+    }
+
+    /// Returns false when it cannot be read.
+    fn restore_draft(&mut self, d: Draft) -> bool {
+        let Ok(l) = Layout::from_json(&d.json) else { return false };
         self.layout = l;
         self.file = d.file;
         self.rev += 1;
@@ -984,16 +1008,24 @@ impl RailApp {
             ),
             ToastKind::Info,
         );
+        true
+    }
+
+    /// Forget what belongs to the layout that was open and is not in its file: another one takes its place.
+    fn reset_live(&mut self) {
+        self.sim = Default::default();
+        self.elec = Default::default();
+        self.buttons = Default::default();
+        self.ctl = Default::default();
+        self.removed_train = None;
+        self.trains_restored = false;
     }
 
     fn new_layout(&mut self) {
         let table = self.layout.table.clone();
         self.layout = Layout::default();
         self.layout.table = table;
-        self.sim = Default::default();
-        self.elec = Default::default();
-        self.removed_train = None;
-        self.trains_restored = false;
+        self.reset_live();
         self.history.clear();
         self.file = None;
         self.rev += 1;
@@ -1050,10 +1082,7 @@ impl RailApp {
             return;
         }
         self.layout = layout;
-        self.sim = Default::default();
-        self.elec = Default::default();
-        self.removed_train = None;
-        self.trains_restored = false;
+        self.reset_live();
         self.history.clear();
         self.rev += 1;
         self.settings.last_dir = path.parent().map(Into::into);
@@ -1156,7 +1185,14 @@ impl RailApp {
             ),
             ExportFormat::Xtc => (
                 model::xtc_export::export_xtc(&self.layout).into_bytes(),
-                lang::tr!("Réseau enregistré pour XTrackCAD (.xtc)", "Layout saved for XTrackCAD (.xtc)").to_owned(),
+                match model::xtc_export::left_out(&self.layout) {
+                    None => lang::tr!("Réseau enregistré pour XTrackCAD (.xtc)", "Layout saved for XTrackCAD (.xtc)")
+                        .to_owned(),
+                    Some(what) => lang::trf!(
+                        "Réseau enregistré pour XTrackCAD (.xtc), sans {what} : ce format ne les connaît pas",
+                        "Layout saved for XTrackCAD (.xtc), without {what}: the format has no place for them"
+                    ),
+                },
             ),
         };
         match std::fs::write(&path, bytes) {
@@ -1195,7 +1231,7 @@ impl RailApp {
         let mut s = String::from(lang::tr!("Quantité\tRéférence\tDésignation\n", "Quantity\tArticle\tDescription\n"));
         for b in &a.bom {
             if b.is_flex() {
-                s += &lang::trf!("{:.2} m\t\tVoie flexible\n", "{:.2} m\t\tFlexible track\n", b.length / 1000.0);
+                s += &format!("{:.2} m\t\t{}\n", b.length / 1000.0, b.description);
             } else {
                 s += &format!("{}\t{}\t{}\n", b.count, b.article, describe(&b.description));
             }
@@ -1219,17 +1255,21 @@ impl RailApp {
             || self.designer.open
             || self.stock.open
             || self.shelf.open
-            || self.elec.sheets
+            || self.arrange.print
+            || self.edit_ui.picture_form.is_some()
+            || self.sheets_shown()
             || self.examples.open
             || self.report.open
     }
 
     /// Close one window, the last drawn first.
     fn close_window(&mut self) {
+        let mut hidden = false;
+        let sheets = if self.sheets_shown() { &mut self.elec.sheets } else { &mut hidden };
         let open = [
             &mut self.report.open,
             &mut self.examples.open,
-            &mut self.elec.sheets,
+            sheets,
             &mut self.shelf.open,
             &mut self.stock.open,
             &mut self.designer.open,
@@ -1241,7 +1281,7 @@ impl RailApp {
         ];
         if let Some(w) = open.into_iter().find(|w| **w) {
             *w = false;
-        } else {
+        } else if self.edit_ui.picture_form.take().is_none() {
             self.shape.scale = None;
         }
     }
@@ -1283,12 +1323,11 @@ impl RailApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        if (take(cmd_shift, Key::Z) || take(cmd, Key::Y)) && self.history.redo(&mut self.layout) {
-            self.rev += 1;
+        if take(cmd_shift, Key::Z) || take(cmd, Key::Y) {
+            self.redo();
         }
-        if take(cmd, Key::Z) && self.history.undo(&mut self.layout) {
-            self.rev += 1;
-            self.last_attach = None;
+        if take(cmd, Key::Z) {
+            self.undo();
         }
         if self.mode == Mode::Build && take(cmd, Key::A) {
             self.selection = self.layout.parts.iter().map(|p| p.id).collect();
@@ -1545,17 +1584,15 @@ impl RailApp {
                 .add_enabled(self.history.can_undo(), egui::Button::new("↶"))
                 .on_hover_text(keys(lang::tr!("Annuler (⌘Z)", "Undo (⌘Z)")))
                 .clicked()
-                && self.history.undo(&mut self.layout)
             {
-                self.rev += 1;
+                self.undo();
             }
             if ui
                 .add_enabled(self.history.can_redo(), egui::Button::new("↷"))
                 .on_hover_text(keys(lang::tr!("Rétablir (⇧⌘Z)", "Redo (⇧⌘Z)")))
                 .clicked()
-                && self.history.redo(&mut self.layout)
             {
-                self.rev += 1;
+                self.redo();
             }
 
             // the modes, as one segmented control in the middle
@@ -2168,8 +2205,9 @@ round · ⌫: remove")
                             ui.label(bold(format!("{} m", crate::library::fr(b.length / 1000.0, 2))));
                             ui.label(RichText::new("flexible").monospace());
                             let t = lang::trf!(
-                                "Voie flexible ({} tronçon{})",
-                                "Flexible track ({} stretch{})",
+                                "{} ({} tronçon{})",
+                                "{} ({} stretch{})",
+                                b.description,
                                 b.count,
                                 plural(b.count)
                             );

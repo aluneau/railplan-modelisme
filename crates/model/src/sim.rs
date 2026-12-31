@@ -9,7 +9,7 @@
 use crate::network::{Network, Step};
 use crate::{EndRef, Layout, PartId, Signal};
 use geom::Vec2;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::f64::consts::FRAC_PI_2;
 
 /// Model acceleration and braking (mm/s²), for an H0 train: 0 → 80 km/h in about 4 s.
@@ -540,6 +540,17 @@ impl Sim {
             .collect()
     }
 
+    /// How the turnouts stand, to write in the layout file: those on another route than their first.
+    pub fn turnouts(&self) -> BTreeMap<PartId, usize> {
+        self.positions.iter().filter(|(_, r)| **r > 0).map(|(p, r)| (*p, *r)).collect()
+    }
+
+    /// Set the turnouts as they were saved. Before the trains, which are laid along the routes set.
+    pub fn set_turnouts(&mut self, net: &Network, saved: &BTreeMap<PartId, usize>) {
+        let there = |(p, r): &(&PartId, &usize)| net.nodes.get(*p).is_some_and(|n| **r < n.positions);
+        self.positions.extend(saved.iter().filter(there).map(|(p, r)| (*p, *r)));
+    }
+
     /// Put saved trains back where they stood, facing the same way. Returns how many could not be placed.
     pub fn restore(&mut self, net: &Network, saved: &[SavedTrain]) -> usize {
         let mut lost = 0;
@@ -551,25 +562,28 @@ impl Sim {
                     sim.place_consist(net, at, st.consist.clone())
                 }
             };
-            // laid out behind the head, along the way the track was drawn…
-            let first = put(self, st.head).ok();
-            let tail_ok = first
-                .and_then(|id| self.trains.iter().find(|t| t.id == id))
-                .is_some_and(|t| t.point_behind(net, t.length()).is_some_and(|(p, _)| p.distance(st.tail) < 30.0));
-            if !tail_ok {
-                // …or the other way: lay it behind the tail, then turn it round
-                if let Some(id) = first {
-                    self.remove(id);
-                    self.next_id -= 1;
+            // Laid out behind the head, along the way the track was drawn; or behind the tail, then turned
+            // round. The one that stands closest to where it was is kept.
+            let mut best: Option<(f64, Sim)> = None;
+            for from_tail in [false, true] {
+                let mut sim = self.clone();
+                let Ok(id) = put(&mut sim, if from_tail { st.tail } else { st.head }) else { continue };
+                let t = sim.train_mut(id).unwrap();
+                if from_tail {
+                    t.reverse(net);
                 }
-                match put(self, st.tail) {
-                    Ok(id) => self.train_mut(id).unwrap().reverse(net),
-                    Err(_) => {
-                        lost += 1;
-                        continue;
-                    }
+                let at = |back: f64| t.point_behind(net, back).map(|(p, _)| p);
+                let off = |p: Option<Vec2>, want: Vec2| p.map_or(f64::INFINITY, |p| p.distance(want));
+                let error = off(at(0.0), st.head).max(off(at(t.length()), st.tail));
+                if best.as_ref().is_none_or(|b| error < b.0) {
+                    best = Some((error, sim));
                 }
             }
+            let Some((_, sim)) = best else {
+                lost += 1;
+                continue;
+            };
+            *self = sim;
             let t = self.trains.last_mut().unwrap();
             t.name = st.name.clone();
             t.color = st.color;
@@ -1353,5 +1367,44 @@ mod tests {
         assert_eq!(Layout::from_json(&json).unwrap().signals.len(), 1);
         l.remove(&[id]);
         assert!(l.signals.is_empty());
+    }
+
+    #[test]
+    fn turnouts_are_saved_and_trains_come_back_on_the_branch() {
+        let mut l = layout(Template::OvalWithPassingLoop);
+        let n = net(&l);
+        let turnouts: Vec<PartId> = l.parts.iter().map(|p| p.id).filter(|p| n.nodes[p].positions > 1).collect();
+        assert_eq!(turnouts.len(), 2);
+        for diverging in [vec![], vec![turnouts[0]], turnouts.clone()] {
+            // a train on every piece in turn, either way round
+            for (k, p) in l.parts.clone().iter().enumerate() {
+                let mut sim = Sim::default();
+                for &t in &diverging {
+                    sim.throw(&n, t).unwrap();
+                }
+                let id = sim.place(&n, l.world_segments(p)[0].point_at(40.0), 3).unwrap();
+                if k % 2 == 1 {
+                    sim.train_mut(id).unwrap().reverse(&n);
+                }
+                l.trains = sim.snapshot(&n);
+                l.turnouts = sim.turnouts();
+                let back = Layout::from_json(&l.to_json()).unwrap();
+                assert_eq!(back, l);
+                let mut again = Sim::default();
+                again.set_turnouts(&n, &back.turnouts);
+                assert_eq!(again.restore(&n, &back.trains), 0);
+                let (was, now) = (&l.trains[0], &again.snapshot(&n)[0]);
+                assert!(
+                    was.head.distance(now.head) < 1.0 && was.tail.distance(now.tail) < 1.0,
+                    "{diverging:?}, {}: {was:?} became {now:?}",
+                    p.id
+                );
+                assert_eq!(again.turnouts(), l.turnouts);
+            }
+        }
+        // a position the piece does not have, or a piece that is gone
+        let mut sim = Sim::default();
+        sim.set_turnouts(&n, &[(turnouts[0], 7), (99_999, 1)].into());
+        assert!(sim.turnouts().is_empty());
     }
 }

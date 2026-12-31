@@ -40,7 +40,7 @@ pub fn split_title(title: &str) -> [String; 3] {
 pub fn footprint(body: &[Vec<String>]) -> Option<Bounds> {
     let mut pts: Vec<Vec2> = Vec::new();
     for t in body {
-        let n = |i: usize| t.get(i).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite());
+        let n = |i: usize| t.get(i).and_then(|s| crate::number(s));
         let at = |i: usize| Some(Vec2::new(n(i)?, n(i + 1)?));
         let Some(kind) = t.first() else { continue };
         // the points of a polygon, one per line

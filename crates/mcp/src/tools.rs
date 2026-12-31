@@ -2,6 +2,7 @@
 
 use crate::library::{DEFAULT_CATALOG, Library, describe, kind_name, turn_angle_deg};
 use crate::{launch, shop};
+use catalog::quick_part;
 use catalog::{PartDef, PartKind};
 use geom::{Bounds, Pose, Vec2};
 use model::elevation::Elevations;
@@ -500,26 +501,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
         prev = cur;
     }
     prev[b.len()]
-}
-
-/// The C-Track shortcut letters, as in the GUI.
-fn quick_part(parts: &[Arc<PartDef>], key: char) -> Option<Arc<PartDef>> {
-    let by_article = |suffix: &str| parts.iter().find(|p| p.article.ends_with(suffix)).cloned();
-    let by_kind = |k: PartKind, word: &str| {
-        parts.iter().find(|p| p.kind == k && p.description.to_lowercase().contains(word)).cloned()
-    };
-    let c_track = parts.iter().any(|p| p.system.contains("C-Track"));
-    match key {
-        'S' if c_track => by_article("188"),
-        'C' if c_track => by_article("130"),
-        'G' if c_track => by_article("611"),
-        'D' if c_track => by_article("612"),
-        'S' => parts.iter().find(|p| p.kind == PartKind::Straight).cloned(),
-        'C' => parts.iter().find(|p| p.kind == PartKind::Curve).cloned(),
-        'G' => by_kind(PartKind::Turnout, "left").or_else(|| by_kind(PartKind::Turnout, "links")),
-        'D' => by_kind(PartKind::Turnout, "right").or_else(|| by_kind(PartKind::Turnout, "rechts")),
-        _ => None,
-    }
 }
 
 /// End to continue from after entering a part through `via`.
@@ -1334,21 +1315,21 @@ impl Server {
             "bounds": {"min_x_mm": r1(an.bounds.min.x), "min_y_mm": r1(an.bounds.min.y),
                        "max_x_mm": r1(an.bounds.max.x), "max_y_mm": r1(an.bounds.max.y)},
         });
+        let (max, limit) = (elev.max_grade(), self.layout.relief.max_grade);
+        let steep = !flat && max > limit + 1e-9;
         if !flat {
-            let max = elev.max_grade();
-            let limit = self.layout.relief.max_grade;
             let _ = writeln!(
                 text,
                 "Steepest grade {} % (limit {} %){}; highest rail {} mm.",
                 r1(max),
                 r1(limit),
-                if max > limit + 1e-9 { " — TOO STEEP" } else { "" },
+                if steep { " — TOO STEEP" } else { "" },
                 r1(elev.top())
             );
             data["max_grade_percent"] = json!(r1(max));
             data["grade_limit_percent"] = json!(r1(limit));
         }
-        let ok = an.is_closed() && an.gaps.is_empty() && clashes.is_empty() && an.off_table.is_empty();
+        let ok = an.is_closed() && an.gaps.is_empty() && clashes.is_empty() && an.off_table.is_empty() && !steep;
         text += if ok { "No problem found." } else { "" };
         data["ok"] = json!(ok);
         Output::with(text.trim_end().to_owned(), data)
@@ -1363,7 +1344,7 @@ impl Server {
             let desc = describe(&b.description);
             if b.is_flex() {
                 let m = (b.length / 1000.0 * 100.0).round() / 100.0;
-                let _ = writeln!(text, "{m} m\t{desc} ({} tronçons)", b.count);
+                let _ = writeln!(text, "{m} m\t{desc} ({} stretch(es))", b.count);
                 lines.push(json!({"quantity": m, "unit": "m", "article": b.article, "description": desc,
                     "system": b.system, "pieces": b.count, "flex": true}));
             } else {
@@ -1397,10 +1378,7 @@ impl Server {
             return Output::with("The layout is empty: nothing to buy.", json!({"lines": [], "totals": {"items": 0}}));
         }
         let (text, lines, totals) = self.bom();
-        Output::with(
-            format!("Liste des pièces — {}\n{text}", self.layout.name),
-            json!({"lines": lines, "totals": totals}),
-        )
+        Output::with(format!("Parts list — {}\n{text}", self.layout.name), json!({"lines": lines, "totals": totals}))
     }
 
     fn shopping_list(&self, country: &str) -> ToolResult {
@@ -1415,14 +1393,9 @@ impl Server {
         let (bom_text, mut lines, totals) = self.bom();
         let mut text = format!("{}\n\nSearch links ({country}):\n", bom_text);
         // hand-laid turnouts are built, not bought
-        for line in lines.iter_mut().filter(|l| l["handlaid"] != true) {
-            let article = line["article"].as_str().unwrap_or("").to_owned();
-            let system = line["system"].as_str().unwrap_or("").to_owned();
-            let query = if line["flex"] == true || article.is_empty() {
-                format!("{} {}", shop::brand(&system), line["description"].as_str().unwrap_or(""))
-            } else {
-                format!("{} {article}", shop::brand(&system))
-            };
+        let bom = self.layout.analyze().bom;
+        for (line, b) in lines.iter_mut().zip(&bom).filter(|(_, b)| !b.is_handlaid()) {
+            let query = b.search();
             let links = shop::links(&query, &country).expect("country checked");
             let _ = writeln!(text, "- {query} (× {}):", line["quantity"]);
             for (site, url) in &links {

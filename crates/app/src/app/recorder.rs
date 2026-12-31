@@ -88,6 +88,7 @@ struct Aside {
     mode: Mode,
     cam: Camera,
     view_3d: bool,
+    buttons: super::buttons::ButtonUi,
 }
 
 pub struct Player {
@@ -114,7 +115,7 @@ impl RailApp {
     pub(super) fn start_recording(&mut self) {
         let mut r = Recording { rev: self.rev, mode: self.mode, since: f64::NAN, ..Default::default() };
         (r.demo.railplan_demo, r.demo.title) = (1, self.layout.name.clone());
-        let json = self.layout.to_json();
+        let json = self.document().to_json();
         r.demo.push(&mut r.last, json, self.mode, String::new());
         self.recording = Some(r);
         self.notify(
@@ -133,7 +134,8 @@ impl RailApp {
         if held || (r.rev == self.rev && r.mode == self.mode) {
             return;
         }
-        let json = self.layout.to_json();
+        let json = self.document().to_json();
+        let Some(r) = &mut self.recording else { return };
         let moved = r.mode != self.mode;
         (r.rev, r.mode) = (self.rev, self.mode);
         if json == r.last && !moved {
@@ -239,6 +241,7 @@ impl RailApp {
             mode: self.mode,
             cam: self.cam,
             view_3d: self.view3d.on,
+            buttons: std::mem::take(&mut self.buttons),
         };
         self.view3d.on = false;
         let (title, steps) = (demo.title, demo.steps);
@@ -262,10 +265,7 @@ impl RailApp {
     /// Put another layout on the table, without touching the undo steps.
     fn change_document(&mut self, l: Layout) {
         self.layout = l;
-        self.sim = Default::default();
-        self.elec = Default::default();
-        self.removed_train = None;
-        self.trains_restored = false;
+        self.reset_live();
         self.selection.clear();
         (self.active_end, self.last_attach, self.drag) = (None, None, None);
         self.rev += 1;
@@ -276,6 +276,7 @@ impl RailApp {
         let Some(p) = self.player.take() else { return };
         let a = p.aside;
         self.change_document(a.layout);
+        self.buttons = a.buttons;
         self.history = a.history;
         self.set_mode(a.mode);
         self.view3d.on = a.view_3d;

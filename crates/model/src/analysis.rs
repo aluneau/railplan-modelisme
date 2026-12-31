@@ -49,7 +49,23 @@ impl BomLine {
         self.system == crate::handlaid::HANDLAID_SYSTEM
     }
 
-    /// Flex track is bought by the metre: all its pieces share one line.
+    /// What tells the line from the others, for the shelf and the prices: flexible track of two
+    /// scales is not the same track.
+    pub fn key(&self) -> String {
+        if self.is_flex() { format!("{}/{}", self.def, self.scale) } else { self.def.clone() }
+    }
+
+    /// What to type in a shop's search box.
+    pub fn search(&self) -> String {
+        if self.is_flex() {
+            return lang::trf!("voie flexible {}", "flexible track {}", self.scale.replace("HO", "H0"));
+        }
+        let brand = self.system.split_whitespace().next().unwrap_or("");
+        let what = if self.article.is_empty() { catalog::describe(&self.description) } else { self.article.clone() };
+        format!("{brand} {what}").trim().to_owned()
+    }
+
+    /// Flex track is bought by the metre: all its pieces of one scale share a line.
     pub fn is_flex(&self) -> bool {
         self.system == crate::FLEX_SYSTEM
     }
@@ -169,7 +185,7 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
     a.open = ends.iter().zip(&joined).filter(|(_, j)| !**j).map(|(e, _)| *e).collect();
 
     // Bill of materials and extents.
-    let mut bom: HashMap<&str, BomLine> = HashMap::new();
+    let mut bom: HashMap<(&str, &str), BomLine> = HashMap::new();
     let mut cuts: HashMap<&str, (f64, Vec<f64>)> = HashMap::new();
     for p in &layout.parts {
         let def = layout.def_of(p);
@@ -182,7 +198,8 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
         let flex = def.system == crate::FLEX_SYSTEM;
         let cut = crate::pieces::cut_of(&p.def);
         let key: &str = if flex { crate::FLEX_SYSTEM } else { cut.map_or(p.def.as_str(), |c| c.0) };
-        let line = bom.entry(key).or_insert_with(|| BomLine {
+        let scale = if flex { def.scale.as_str() } else { "" };
+        let line = bom.entry((key, scale)).or_insert_with(|| BomLine {
             def: key.to_owned(),
             system: def.system.clone(),
             article: def.article.clone(),
@@ -203,9 +220,15 @@ pub(crate) fn analyze(layout: &Layout) -> Analysis {
         }
     }
     for (key, (whole, lengths)) in cuts {
-        bom.get_mut(key).unwrap().count += crate::pieces::pieces_needed(whole, &lengths);
+        bom.get_mut(&(key, "")).unwrap().count += crate::pieces::pieces_needed(whole, &lengths);
     }
     a.bom = bom.into_values().collect();
-    a.bom.sort_by(|x, y| (x.is_flex(), x.kind as u8, &x.article).cmp(&(y.is_flex(), y.kind as u8, &y.article)));
+    if a.bom.iter().filter(|b| b.is_flex()).count() > 1 {
+        for b in a.bom.iter_mut().filter(|b| b.is_flex()) {
+            b.description += &format!(" {}", b.scale.replace("HO", "H0"));
+        }
+    }
+    let order = |b: &BomLine| (b.is_flex(), b.kind as u8, b.article.clone(), b.scale.clone());
+    a.bom.sort_by_cached_key(order);
     a
 }

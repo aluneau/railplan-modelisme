@@ -1,7 +1,10 @@
-//! Unlimited undo/redo by snapshots. Layouts are small (definitions are shared
+//! Undo/redo of the last 500 changes, by snapshots. Layouts are small (definitions are shared
 //! through `Arc`), so cloning the whole document is cheap and never wrong.
 
 use crate::Layout;
+
+/// Changes that can be undone: enough for days of work, and memory that stays bounded.
+const MOST: usize = 500;
 
 #[derive(Debug, Default, Clone)]
 pub struct History {
@@ -14,7 +17,7 @@ impl History {
     pub fn record(&mut self, before: &Layout) {
         if self.undo.last() != Some(before) {
             self.undo.push(before.clone());
-            if self.undo.len() > 500 {
+            if self.undo.len() > MOST {
                 self.undo.remove(0);
             }
         }

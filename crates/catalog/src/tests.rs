@@ -144,3 +144,28 @@ fn gauges() {
     assert_eq!(gauge_mm("N"), 9.0);
     assert_eq!(gauge_mm("Z"), 6.5);
 }
+
+#[test]
+fn every_scale_of_the_bundled_catalogues_is_known() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/params");
+    let mut unknown = std::collections::BTreeSet::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let scales = peek(&e.path()).map(|p| p.1).unwrap_or_default();
+        unknown.extend(scales.into_iter().filter(|s| scale_of(s).is_none()));
+    }
+    // panel graphics for any scale, and a toy without one
+    assert_eq!(unknown.into_iter().collect::<Vec<_>>(), ["*", "RMC"]);
+}
+
+#[test]
+fn narrow_lines_have_the_ratio_of_their_scale_and_a_gauge_of_their_own() {
+    let of = |s| (scale_ratio(s), gauge_mm(s));
+    assert_eq!(of("1"), (32.0, 45.0));
+    assert_eq!(of("F"), (20.3, 45.0));
+    assert_eq!(of("OO9"), (76.2, 9.0));
+    assert_eq!((of("On30"), of("On3")), ((48.0, 16.5), (48.0, 19.05)));
+    assert_eq!((of("HOn3"), of("H0e"), of("HOn30"), of("HOm")), ((87.0, 10.5), (87.0, 9.0), (87.0, 9.0), (87.0, 12.0)));
+    assert_eq!((of("H0"), of("0"), of("S"), of("TT")), ((87.0, 16.5), (43.5, 32.0), (64.0, 22.5), (120.0, 12.0)));
+    assert_eq!(of("7-1/4\""), (8.0, 184.15));
+    assert_eq!(of("?"), (87.0, 16.5));
+}

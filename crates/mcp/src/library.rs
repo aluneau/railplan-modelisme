@@ -1,6 +1,7 @@
 //! The track catalogues on offer, found the same way as the GUI finds them.
 //! Headers are scanned on first use; geometry is parsed when a catalogue is needed.
 
+pub use catalog::describe;
 use catalog::{Catalog, PartDef, PartKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -126,32 +127,6 @@ pub fn kind_name(k: PartKind) -> &'static str {
         PartKind::Bumper => "bumper",
         PartKind::Other => "other",
     }
-}
-
-/// French label for the English part descriptions of the C-track files
-/// (same mapping as the GUI's parts list).
-pub fn describe(desc: &str) -> String {
-    const WORDS: &[(&str, &str)] = &[
-        ("Curved Left Turnout", "Aiguillage courbe gauche"),
-        ("Curved Right Turnout", "Aiguillage courbe droit"),
-        ("Left Turnout", "Aiguillage gauche"),
-        ("Right Turnout", "Aiguillage droit"),
-        ("3-way Turnout", "Aiguillage triple"),
-        ("Double Slipswitch", "Traversée-jonction double"),
-        ("Double Crossing", "Croisement"),
-        ("Wide Angle Crossing", "Croisement faible angle"),
-        ("Bumper w/ Lantern", "Heurtoir éclairé"),
-        ("Bumper", "Heurtoir"),
-        ("Uncoupler", "Voie de dételage"),
-        ("Curved", "Courbe"),
-        ("Straight", "Droite"),
-    ];
-    for (en, fr) in WORDS {
-        if let Some(rest) = desc.strip_prefix(en) {
-            return format!("{fr}{rest}");
-        }
-    }
-    desc.to_owned()
 }
 
 /// Angle turned by a part from its end 0 to its most diverging other end (degrees).

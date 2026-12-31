@@ -699,7 +699,7 @@ impl RailApp {
 
     /// Unit price of an article, kept for every layout.
     pub(super) fn price_field(&mut self, ui: &mut Ui, article: &str) {
-        let mut v = self.settings.prices.get(article).copied().unwrap_or(0.0);
+        let mut v = self.settings.price(article).unwrap_or(0.0);
         let field = crate::library::num(&mut v)
             .range(0.0..=100_000.0)
             .speed(0.05)
@@ -716,13 +716,16 @@ impl RailApp {
                 self.settings.prices.insert(article.to_owned(), v);
             } else {
                 self.settings.prices.remove(article);
+                if article.starts_with(model::FLEX_SYSTEM) {
+                    self.settings.prices.remove(model::FLEX_SYSTEM);
+                }
             }
         }
     }
 
     /// Total of what is priced, and how many lines have no price yet.
     pub(super) fn total_label(&self, ui: &mut Ui, lines: &[(String, usize)]) {
-        let price = |a: &String| self.settings.prices.get(a).copied();
+        let price = |a: &String| self.settings.price(a);
         let total: f64 = lines.iter().filter_map(|(a, n)| Some(price(a)? * *n as f64)).sum();
         let missing = lines.iter().filter(|(a, _)| price(a).is_none()).count();
         if total > 0.0 {

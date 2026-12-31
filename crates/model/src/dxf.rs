@@ -210,7 +210,7 @@ pub fn export_dxf(layout: &Layout) -> String {
         for m in layout.table.frame_members() {
             d.line(LAYER_TABLE, m.a, m.b);
         }
-        for p in &layout.parts {
+        for p in layout.visible_parts() {
             let def = layout.def_of(p);
             let half_gauge = catalog::gauge_mm(&def.scale) / 2.0;
             let segments = layout.world_track(p);

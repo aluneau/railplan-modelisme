@@ -142,7 +142,7 @@ câblage, les signaux automatiques, la récupération des brouillons, les liens 
 | Revert | oui | et cela s'annule |
 | Import | oui | .xtc |
 | Import module | oui |  |
-| Export .xtc | oui | vérifié dans XTrackCAD 5.3 |
+| Export .xtc | oui | vérifié dans XTrackCAD 5.3 ; sans les signaux ni les itinéraires des boutons |
 | Export DXF | oui |  |
 | Export SVG | oui |  |
 | Export bitmap | oui | le plan jusqu'à 16 000 pixels de large ; la vue 3D à la résolution de l'écran |

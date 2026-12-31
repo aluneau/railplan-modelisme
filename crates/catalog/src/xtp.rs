@@ -73,7 +73,7 @@ pub fn xtc_angle_to_rad(deg: f64) -> f64 {
 }
 
 fn nums(tokens: &[String], from: usize, n: usize) -> Option<Vec<f64>> {
-    let v: Vec<f64> = tokens.iter().skip(from).take(n).map(|t| t.parse::<f64>()).collect::<Result<_, _>>().ok()?;
+    let v: Vec<f64> = tokens.iter().skip(from).take(n).map(|t| crate::number(t)).collect::<Option<_>>()?;
     (v.len() == n).then_some(v)
 }
 
@@ -87,7 +87,7 @@ pub fn segment_from_tokens(t: &[String]) -> Option<Segment> {
         "S" => nums(t, 3, 4).map(|v| Segment::Line { a: pt(v[0], v[1]), b: pt(v[2], v[3]) }),
         // C color width radius cx cy a0 sweep   (sweep clockwise from a0)
         "C" => nums(t, 3, 5).map(|v| {
-            let (a0, sw) = (v[3], v[4]);
+            let (a0, sw) = (v[3], v[4].clamp(-360.0, 360.0));
             Segment::Arc {
                 center: pt(v[1], v[2]),
                 radius: v[0].abs() * MM_PER_INCH,

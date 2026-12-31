@@ -101,6 +101,9 @@ impl Layout {
             let n = self.control.block_mut(id).unwrap();
             n.name = b.name.clone();
             n.parts = b.parts.iter().filter_map(|p| ids.get(p).copied()).collect();
+            if other.power.reversers.contains(&b.id) {
+                self.power.reversers.insert(id);
+            }
         }
         for s in &other.control.sensors {
             if let Some(&part) = ids.get(&s.part) {

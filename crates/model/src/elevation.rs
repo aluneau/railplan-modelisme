@@ -231,8 +231,23 @@ impl Elevations {
                 lines.push(Line { part: id, path: pi, pts, bounds });
             }
         }
-        let ends: Vec<Vec2> = self.pos.clone();
-        let near_end = |p: Vec2| ends.iter().any(|e| e.distance(p) < 2.0);
+        // the map gives them in any order: the list must not change from one look to the next
+        lines.sort_by_key(|l| (l.part, l.path));
+        // the end of a part that stands at a point
+        let end_near = |part: PartId, p: Vec2| {
+            (0..net.nodes[&part].def.ends.len())
+                .map(|end| EndRef { part, end })
+                .find(|r| self.node(*r).is_some_and(|k| self.pos[k].distance(p) < 2.0))
+        };
+        let linked = |a: EndRef, b: PartId| net.links.get(&a).is_some_and(|o| o.part == b);
+        // where the tracks of two parts meet without crossing: at their joint, or where one of them ends
+        let meet = |a: PartId, b: PartId, p: Vec2| {
+            let (x, y) = (end_near(a, p), end_near(b, p));
+            let stops = |e: Option<EndRef>| e.is_some_and(|e| !net.links.contains_key(&e));
+            stops(x) || stops(y) || (y.is_some() && x.is_some_and(|x| linked(x, b)))
+        };
+        // the same track: one part, or the next one when the crossing falls on their joint
+        let same_track = |a: PartId, b: PartId, p: Vec2| a == b || end_near(a, p).is_some_and(|e| linked(e, b));
         let mut out: Vec<Crossing> = Vec::new();
         for i in 0..lines.len() {
             for j in i + 1..lines.len() {
@@ -244,7 +259,13 @@ impl Elevations {
                     for wb in b.pts.windows(2) {
                         let Some((ta, tb)) = intersect(wa[0].0, wa[1].0, wb[0].0, wb[1].0) else { continue };
                         let at = wa[0].0.lerp(wa[1].0, ta);
-                        if near_end(at) || out.iter().any(|c| c.at.distance(at) < 5.0) {
+                        let known = |c: &Crossing| {
+                            let same = |x, y| same_track(x, y, at);
+                            c.at.distance(at) < 5.0
+                                && ((same(c.lower, a.part) && same(c.upper, b.part))
+                                    || (same(c.lower, b.part) && same(c.upper, a.part)))
+                        };
+                        if meet(a.part, b.part, at) || out.iter().any(known) {
                             continue;
                         }
                         let ha = self.height_along(a.part, a.path, wa[0].1 + (wa[1].1 - wa[0].1) * ta);
@@ -295,7 +316,7 @@ fn overlaps(a: Bounds, b: Bounds) -> bool {
     a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y
 }
 
-/// Proper intersection of segments p1p2 and q1q2: parameters along each.
+/// Intersection of segments p1p2 and q1q2, their very ends included: parameters along each.
 fn intersect(p1: Vec2, p2: Vec2, q1: Vec2, q2: Vec2) -> Option<(f64, f64)> {
     let r = p2 - p1;
     let s = q2 - q1;
@@ -305,7 +326,12 @@ fn intersect(p1: Vec2, p2: Vec2, q1: Vec2, q2: Vec2) -> Option<(f64, f64)> {
     }
     let t = (q1 - p1).cross(s) / den;
     let u = (q1 - p1).cross(r) / den;
-    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((t, u))
+    // a hair of play, or a track over the joint of another could slip between the two pieces
+    let on = |t: f64, along: Vec2| {
+        let play = 1e-3 / along.length();
+        (-play..=1.0 + play).contains(&t)
+    };
+    (on(t, r) && on(u, s)).then(|| (t.clamp(0.0, 1.0), u.clamp(0.0, 1.0)))
 }
 
 impl Layout {
@@ -427,5 +453,74 @@ mod tests {
         assert_eq!(back.heights, l.heights);
         l.remove(&[y.part]);
         assert!(l.heights.is_empty());
+    }
+
+    fn straight() -> Arc<PartDef> {
+        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/params/HO-Trix C-Track.xtp");
+        Arc::new(Catalog::load(&p).unwrap().parts.into_iter().find(|p| p.article == "62188").unwrap())
+    }
+
+    /// A straight through `at` at half its length, on a level of its own.
+    fn across(l: &mut Layout, at: Vec2, heading: f64, height: f64) -> PartId {
+        let s = straight();
+        let half = s.ends[1].pos.length() / 2.0;
+        let id = l.add_part(&s, geom::Pose::new(at - Vec2::from_angle(heading) * half, heading));
+        l.set_height(id, 0, height, None);
+        l.set_height(id, 1, height, None);
+        id
+    }
+
+    #[test]
+    fn three_tracks_at_one_point_are_three_crossings() {
+        let mut l = Layout::default();
+        let at = Vec2::new(300.0, 300.0);
+        let ids = [(0.0, 0.0), (1.0, 40.0), (2.0, 100.0)].map(|(a, h)| across(&mut l, at, a, h));
+        let first = elev(&l).1.crossings;
+        let found: Vec<_> = first.iter().map(|c| (c.lower, c.upper, c.clearance.round(), c.too_low)).collect();
+        let want = [(ids[0], ids[1], 40.0, true), (ids[0], ids[2], 100.0, false), (ids[1], ids[2], 60.0, true)];
+        assert_eq!(found, want);
+        for _ in 0..20 {
+            assert_eq!(elev(&l).1.crossings, first, "the same list at every look");
+        }
+    }
+
+    #[test]
+    fn a_track_over_a_joint_is_one_crossing() {
+        let s = straight();
+        let mut l = Layout::default();
+        let a = l.add_part(&s, geom::Pose::new(Vec2::new(0.0, 300.0), 0.0));
+        let joint = l.world_end(a, 1).unwrap();
+        let b = l.attach_part(&s, 0, joint);
+        assert!(elev(&l).1.crossings.is_empty(), "a joint is no crossing");
+        let over = across(&mut l, joint.pos, 1.2, 50.0);
+        let c = elev(&l).1.crossings;
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert!([a, b].contains(&c[0].lower) && c[0].upper == over && c[0].too_low);
+        // joint over joint
+        l.remove(&[over]);
+        let up = Vec2::from_angle(1.2);
+        let c0 = l.add_part(&s, geom::Pose::new(joint.pos - up * s.ends[1].pos.length(), 1.2));
+        let far = l.world_end(c0, 1).unwrap();
+        let c1 = l.attach_part(&s, 0, far);
+        for id in [c0, c1] {
+            l.set_height(id, 0, 50.0, None);
+            l.set_height(id, 1, 50.0, None);
+        }
+        // analysis joins two of the four ends at most twice over: tell the levels apart by hand
+        let mut a4 = l.analyze();
+        a4.joints = vec![
+            (EndRef { part: a, end: 1 }, EndRef { part: b, end: 0 }, joint.pos),
+            (EndRef { part: c0, end: 1 }, EndRef { part: c1, end: 0 }, joint.pos),
+        ];
+        a4.gaps.clear();
+        let net = Network::build(&l, &a4);
+        let c = Elevations::compute(&l, &net).crossings;
+        assert_eq!(c.len(), 1, "{c:?}");
+        // a track that only comes up to another one does not cross it
+        let mut l = Layout::default();
+        let mid = Vec2::new(300.0, 300.0);
+        across(&mut l, mid, 0.0, 0.0);
+        l.add_part(&s, geom::Pose::new(mid, std::f64::consts::FRAC_PI_2));
+        assert!(elev(&l).1.crossings.is_empty());
     }
 }

@@ -8,7 +8,8 @@ catalogues de railplan, de le vérifier, d'établir la liste des pièces et de p
 puis d'ouvrir le résultat dans railplan.
 
 Il communique en JSON-RPC sur l'entrée/sortie standard (protocole MCP `2025-06-18`) et garde un
-seul réseau en mémoire.
+seul réseau en mémoire. Il répond en anglais, avec les noms des pièces et quelques messages en français ; l'assistant
+met le tout dans votre langue.
 
 ## Compilation
 

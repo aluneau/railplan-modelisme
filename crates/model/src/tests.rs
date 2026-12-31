@@ -221,3 +221,60 @@ fn centring_uses_the_largest_board() {
     let c = l.bounds().center();
     assert!(c.distance(Vec2::new(1500.0, 500.0)) < 1.0, "{c:?}");
 }
+
+#[test]
+fn damaged_files_are_refused_or_mended_never_a_crash() {
+    let mut l = Layout::default();
+    let def = lookup(&trix())("62188").unwrap();
+    let id = l.add_part(&def, Pose::IDENTITY);
+    let mut v: serde_json::Value = serde_json::from_str(&l.to_json()).unwrap();
+    let good = v.clone();
+    // the largest number there is leaves none for the next piece
+    v["parts"][0]["id"] = u64::MAX.into();
+    assert!(matches!(Layout::from_json(&v.to_string()), Err(FileError::Format(_))));
+    let mut v = good.clone();
+    v["next_id"] = u64::MAX.into();
+    assert!(Layout::from_json(&v.to_string()).is_err());
+    // a piece without ends cannot be joined to anything: it goes
+    let mut v = good.clone();
+    v["defs"][&def.id]["ends"] = serde_json::json!([]);
+    let mut back = Layout::from_json(&v.to_string()).unwrap();
+    assert!(back.parts.is_empty() && back.defs.is_empty());
+    back.reattach(id, 0, Pose::IDENTITY);
+    assert_eq!(Layout::from_json(&good.to_string()).unwrap(), l);
+}
+
+/// A straight of flexible track `length` long, at height `y`.
+fn flex(l: &mut Layout, scale: &str, y: f64, length: f64) -> PartId {
+    let (a, b) = (Vec2::new(0.0, y), Vec2::new(length, y));
+    let ends = (Pose::new(a, std::f64::consts::PI), Pose::new(b, 0.0));
+    let (d, t) = flex::flex_part(scale, &[Segment::Line { a, b }], ends.0, ends.1);
+    l.add_part(&Arc::new(d), t)
+}
+
+#[test]
+fn flexible_track_of_two_scales_is_bought_apart() {
+    let mut l = Layout::default();
+    flex(&mut l, "HO", 100.0, 500.0);
+    flex(&mut l, "HO", 200.0, 400.0);
+    let one = l.analyze().bom;
+    assert_eq!((one.len(), one[0].count, one[0].description.as_str()), (1, 2, "Voie flexible"));
+    flex(&mut l, "N", 300.0, 1000.0);
+    let two: Vec<_> = l.analyze().bom.iter().map(|b| (b.description.clone(), b.count, b.length.round())).collect();
+    assert_eq!(two, [("Voie flexible H0".into(), 2, 900.0), ("Voie flexible N".into(), 1, 1000.0)]);
+    let bom = l.analyze().bom;
+    assert_ne!(bom[0].key(), bom[1].key());
+    assert_eq!((bom[0].search(), bom[1].search()), ("voie flexible H0".into(), "voie flexible N".into()));
+}
+
+#[test]
+fn track_on_a_hidden_layer_stays_out_of_a_dxf() {
+    let mut l = Layout::default();
+    flex(&mut l, "HO", 100.0, 500.0);
+    let shown = dxf::export_dxf(&l);
+    l.current_layer = l.add_layer("Caché");
+    flex(&mut l, "HO", 200.0, 400.0);
+    assert_ne!(dxf::export_dxf(&l), shown);
+    l.layers[l.current_layer].visible = false;
+    assert_eq!(dxf::export_dxf(&l), shown);
+}

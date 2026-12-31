@@ -95,7 +95,7 @@ impl ShapeKind {
             ShapeKind::Wye => lang::tr!("Aiguillage Y", "Y turnout"),
             ShapeKind::ThreeWay => lang::tr!("Aiguillage triple", "Three-way turnout"),
             ShapeKind::Crossing => lang::tr!("Croisement", "Crossing"),
-            ShapeKind::DoubleSlip => lang::tr!("Traversée-jonction", "Single slip"),
+            ShapeKind::DoubleSlip => lang::tr!("Traversée-jonction double", "Double slip"),
             ShapeKind::CurvedLeft => lang::tr!("Aig. courbe gauche", "Curved left turnout"),
             ShapeKind::CurvedRight => lang::tr!("Aig. courbe droit", "Curved right turnout"),
             ShapeKind::Bumper => lang::tr!("Heurtoir", "Buffer stop"),

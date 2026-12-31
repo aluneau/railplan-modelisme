@@ -194,9 +194,9 @@ pub fn supply(layout: &Layout, w: &Wiring, power: &Power, sim: &Sim) -> Diagram 
             let way = if v.abs() < 0.1 {
                 lang::tr!("arrêt", "stop")
             } else if v > 0.0 {
-                "sens +"
+                lang::tr!("sens +", "forward")
             } else {
-                "sens −"
+                lang::tr!("sens −", "reverse")
             };
             (lang::tr!("Régulateur", "Throttle"), vec![format!("{} · {way}", volts(v))])
         };

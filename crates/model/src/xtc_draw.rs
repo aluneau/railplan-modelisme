@@ -150,7 +150,7 @@ pub(crate) fn write_decor(o: &mut String, layout: &Layout, mut index: usize) -> 
 
 /// `BZRLIN index layer options colour width scale visible`, four points, then the line type.
 pub(crate) fn read_bezier(header: &[String]) -> Option<(Shape, Style)> {
-    let num = |i: usize| -> Option<f64> { header.get(i)?.parse().ok() };
+    let num = |i: usize| catalog::number(header.get(i)?);
     let mut pts = Vec::new();
     for k in 0..4 {
         pts.push(Vec2::new(num(8 + 2 * k)?, num(9 + 2 * k)?) * MM_PER_INCH);
@@ -199,7 +199,7 @@ fn only_shape(body: &[Vec<String>]) -> bool {
 
 /// Read a `DRAW` record. Shapes of files older than XTrackCAD 3 are left out, except table edges.
 pub(crate) fn read_draw(header: &[String], body: &[Vec<String>]) -> Drawing {
-    let num = |t: &[String], i: usize| -> Option<f64> { t.get(i)?.parse().ok() };
+    let num = |t: &[String], i: usize| catalog::number(t.get(i)?);
     // DRAW index layer lineType 0 0 x y elev angle
     let turn = num(header, 9).map_or(0.0, |a| -a.to_radians());
     let origin = Vec2::new(num(header, 6).unwrap_or(0.0), num(header, 7).unwrap_or(0.0)) * MM_PER_INCH;
@@ -265,6 +265,7 @@ pub(crate) fn read_draw(header: &[String], body: &[Vec<String>]) -> Drawing {
             // A3 colour width radius x y elev start sweep, clockwise from north
             "A3" => (|| {
                 let (r, c, a, sweep) = (num(t, 3)?.abs() * MM_PER_INCH, pt(t, 4)?, num(t, 7)?, num(t, 8)?);
+                let sweep = sweep.clamp(-360.0, 360.0);
                 let start = xtc_angle_to_rad(a) + turn;
                 let n = (sweep.abs() / 7.5).ceil().max(2.0) as usize;
                 let at = |k: usize| c + Vec2::from_angle(start - (sweep * k as f64 / n as f64).to_radians()) * r;
@@ -388,5 +389,16 @@ mod tests {
         assert_eq!(back.decor[0].style, l.decor[0].style);
         let (a, b) = (l.decor[0].shape.handles(), back.decor[0].shape.handles());
         assert!(a.len() == 7 && b.len() == 7 && a.iter().zip(&b).all(|(p, q)| p.distance(*q) < 0.01));
+    }
+
+    #[test]
+    fn absurd_numbers_do_not_take_the_program_down() {
+        let read = |line: &str| read_draw(&[], &[catalog::tokenize(line)]).shapes;
+        // once round and no more, however many turns the file asks for
+        let [Shape::Circle { radius, .. }] = read("A3 0 0 2 0 0 0 0 1e18")[..] else { panic!("one circle") };
+        assert!((radius - 2.0 * MM_PER_INCH).abs() < 1e-9);
+        for bad in ["A3 0 0 nan 0 0 0 0 90", "A3 0 0 2 0 0 0 0 inf", "G3 0 0 inf 0 0", "L3 0 0 nan 0 0 1 1 0"] {
+            assert!(read(bad).is_empty(), "{bad}");
+        }
     }
 }

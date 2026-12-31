@@ -9,15 +9,6 @@ use egui::{RichText, Ui};
 use model::BomLine;
 use model::shelf::{Shelf, needed};
 
-/// What to type in a shop's search box for one line.
-pub fn query(b: &BomLine) -> String {
-    if b.is_flex() {
-        return lang::trf!("voie flexible {}", "flexible track {}", b.scale.replace("HO", "H0"));
-    }
-    let brand = b.system.split_whitespace().next().unwrap_or("");
-    format!("{brand} {}", b.article).trim().to_owned()
-}
-
 fn encode(q: &str) -> String {
     let mut out = String::new();
     for b in q.bytes() {
@@ -60,7 +51,7 @@ pub fn assistant_prompt(bom: &[BomLine], owned: &Shelf, layout_name: &str) -> St
     for b in bom.iter().filter(|b| owned.missing(b) > 0) {
         let q = owned.missing(b);
         if b.is_flex() {
-            s += &lang::trf!("- {q} × 90 cm de voie flexible\n", "- {q} × 90 cm of flexible track\n");
+            s += &lang::trf!("- {q} × 90 cm de {}\n", "- {q} × 90 cm of {}\n", b.search());
         } else {
             s += &format!("- {q} × {} {} ({})\n", model::system_name(&b.system), b.article, describe(&b.description));
         }
@@ -164,11 +155,7 @@ impl RailApp {
                                 };
                             }
                             ui.label(RichText::new(if b.is_flex() { "—" } else { &b.article }).monospace());
-                            ui.label(if b.is_flex() {
-                                lang::tr!("Voie flexible", "Flexible track").to_owned()
-                            } else {
-                                describe(&b.description)
-                            });
+                            ui.label(if b.is_flex() { b.description.clone() } else { describe(&b.description) });
                             if b.is_handlaid() {
                                 ui.label("");
                                 ui.label(
@@ -177,9 +164,9 @@ impl RailApp {
                                 ui.end_row();
                                 continue;
                             }
-                            self.price_field(ui, &b.def);
+                            self.price_field(ui, &b.key());
                             ui.horizontal(|ui| {
-                                for (label, url) in search_links(&query(b)) {
+                                for (label, url) in search_links(&b.search()) {
                                     ui.hyperlink_to(label, url);
                                 }
                             });
@@ -188,12 +175,8 @@ impl RailApp {
                     });
                 });
                 ui.add_space(6.0);
-                let lines: Vec<(String, usize)> = a
-                    .bom
-                    .iter()
-                    .map(|b| (b.def.clone(), self.settings.owned.missing(b)))
-                    .filter(|(_, n)| *n > 0)
-                    .collect();
+                let lines: Vec<(String, usize)> =
+                    a.bom.iter().map(|b| (b.key(), self.settings.owned.missing(b))).filter(|(_, n)| *n > 0).collect();
                 self.total_label(ui, &lines);
                 ui.add_space(6.0);
                 ui.add_enabled_ui(items > 0, |ui| {
@@ -297,8 +280,8 @@ mod tests {
     #[test]
     fn queries_and_links() {
         let b = line("Trix C-Track", "62188", 4, 753.2);
-        assert_eq!(query(&b), "Trix 62188");
-        let links = search_links(&query(&b));
+        assert_eq!(b.search(), "Trix 62188");
+        let links = search_links(&b.search());
         assert!(links.iter().all(|(_, u)| u.starts_with("https://") && u.contains("Trix+62188")));
         assert_eq!(encode("é&x"), "%C3%A9%26x");
     }

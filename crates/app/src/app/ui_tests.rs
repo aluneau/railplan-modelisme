@@ -2184,3 +2184,170 @@ fn track_turns_by_its_corners() {
     command(&mut h, Key::Z);
     assert_eq!(h.state().layout, before);
 }
+
+#[test]
+fn a_file_named_at_the_start_does_not_cost_the_unsaved_work() {
+    let dir = std::env::temp_dir().join(format!("railplan-named-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let layout = |name: &str| {
+        let mut l = Layout::default();
+        l.name = name.into();
+        l
+    };
+    let save = |name: &str| {
+        let path = dir.join(format!("{name}.json"));
+        layout(name).save(&path).unwrap();
+        path
+    };
+    let (named, other) = (save("named"), save("other"));
+    let draft = |file: &PathBuf| Some(Draft { json: layout("work").to_json(), file: Some(file.clone()) });
+    let name = |h: &Harness<'_, RailApp>| h.state().layout.name.clone();
+    // the work first, the file once the question is answered
+    let mut h = harness();
+    h.state_mut().begin(draft(&other), Some(named.clone()));
+    h.run_steps(2);
+    assert_eq!((name(&h).as_str(), h.state().leaving), ("work", Some(Leave::Named)));
+    h.get_by_label("Ne pas enregistrer").click();
+    h.run_steps(3);
+    assert_eq!((name(&h).as_str(), h.state().file.as_ref()), ("named", Some(&named)));
+    // unsaved work on that very file: nothing to ask
+    let mut h = harness();
+    h.state_mut().begin(draft(&named), Some(named.clone()));
+    assert_eq!((name(&h).as_str(), h.state().leaving), ("work", None));
+    assert!(h.state().dirty());
+    // no unsaved work, or none that can be read
+    for d in [None, Some(Draft { json: "{".into(), file: None })] {
+        let mut h = harness();
+        h.state_mut().begin(d, Some(named.clone()));
+        assert_eq!((name(&h).as_str(), h.state().dirty()), ("named", false));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn hidden_track_is_not_printed_nor_drawn_in_an_svg() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    let app = h.state_mut();
+    let a = app.layout.analyze();
+    let paper = crate::pdf::paper("");
+    let (sheets, svg) = (crate::pdf::sheet_count(&app.layout, &a, paper), crate::export::layout_svg(&app.layout, &a));
+    let rails = svg.lines().filter(|l| l.starts_with("<path")).count();
+    // the pieces of one half on a layer that is then hidden
+    let layer = app.layout.add_layer("Caché");
+    app.layout.parts[..10].iter_mut().for_each(|p| p.layer = layer);
+    app.layout.layers[layer].visible = false;
+    let svg = crate::export::layout_svg(&app.layout, &a);
+    assert!(svg.lines().filter(|l| l.starts_with("<path")).count() < rails);
+    assert!(crate::pdf::sheet_count(&app.layout, &a, paper) < sheets);
+}
+
+#[test]
+fn undoing_with_the_button_forgets_the_last_piece_like_the_key() {
+    let mut h = harness();
+    press(&mut h, Key::S);
+    press(&mut h, Key::C);
+    assert!(h.state().last_attach.is_some());
+    h.get_by_label("↶").click();
+    h.run_steps(2);
+    assert_eq!(h.state().layout.parts.len(), 1);
+    assert!(h.state().last_attach.is_none());
+    h.get_by_label("↷").click();
+    h.run_steps(2);
+    assert_eq!(h.state().layout.parts.len(), 2);
+}
+
+#[test]
+fn escape_closes_the_window_on_screen_and_no_other() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.state_mut().arrange.print = true;
+    h.run_steps(2);
+    press(&mut h, Key::Escape);
+    assert!(!h.state().arrange.print, "the print window closes");
+    // diagrams left open in another mode are not on screen: the keys go to the plan
+    h.state_mut().elec.sheets = true;
+    h.run_steps(2);
+    assert!(!h.state().window_open());
+    let n = h.state().layout.parts.len();
+    h.state_mut().selection = [h.state().layout.parts[0].id].into_iter().collect();
+    press(&mut h, Key::Backspace);
+    assert_eq!(h.state().layout.parts.len(), n - 1);
+    assert!(h.state().elec.sheets);
+}
+
+#[test]
+fn another_layout_does_not_inherit_lit_buttons_or_passes_counted() {
+    let mut h = harness();
+    operate(&mut h, Template::OvalWithPassingLoop);
+    let app = h.state_mut();
+    app.buttons.lit.insert(1);
+    app.ctl.watch.sensors.insert(1, Default::default());
+    app.ctl.block_edit = Some(1);
+    app.new_layout();
+    assert!(app.buttons.lit.is_empty() && app.ctl.watch.sensors.is_empty() && app.ctl.block_edit.is_none());
+}
+
+#[test]
+fn the_steepest_grade_allowed_is_an_edit_like_another() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.state_mut().set_mode(Mode::Relief);
+    h.run_steps(3);
+    h.state_mut().mark_saved();
+    let was = h.state().layout.relief.max_grade;
+    let field = h.get_by_value("3,0 %");
+    field.focus();
+    h.run_steps(2);
+    press(&mut h, Key::ArrowUp);
+    assert!(h.state().layout.relief.max_grade > was);
+    assert!(h.state().dirty(), "worth saving");
+    h.state_mut().undo();
+    assert_eq!(h.state().layout.relief.max_grade, was);
+}
+
+#[test]
+fn turnouts_are_as_they_were_left_when_the_file_is_opened_again() {
+    let mut h = harness();
+    operate(&mut h, Template::OvalWithPassingLoop);
+    let net = h.state_mut().network().clone();
+    let id = *net.nodes.iter().find(|(_, n)| n.positions > 1).unwrap().0;
+    h.state_mut().sim.throw(&net, id).unwrap();
+    let path = std::env::temp_dir().join(format!("railplan-turnouts-{}.json", std::process::id()));
+    h.state_mut().document().save(&path).unwrap();
+    h.state_mut().new_layout();
+    h.state_mut().open_path(&path);
+    std::fs::remove_file(&path).unwrap();
+    h.run_steps(3);
+    assert_eq!(h.state().sim.position(id), 1);
+    assert!(!h.state().dirty());
+}
+
+#[test]
+fn a_recording_shows_the_trains() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().demo_trains();
+    h.run_steps(2);
+    let n = h.state().sim.trains.len();
+    assert!(n > 0);
+    h.state_mut().start_recording();
+    h.state_mut().edit(|l| l.name = "Filmé".into());
+    h.run_steps(3);
+    let path = std::env::temp_dir().join(format!("railplan-film-{}.railplan-demo", std::process::id()));
+    assert_eq!(h.state_mut().write_recording(&path), Ok(2));
+    h.state_mut().sim.trains.clear();
+    h.state_mut().play_file(&path);
+    std::fs::remove_file(&path).unwrap();
+    h.run_steps(2);
+    assert_eq!(h.state().sim.trains.len(), n);
+}
+
+#[test]
+fn a_price_of_flexible_track_typed_before_scales_still_counts() {
+    let mut s = Settings::default();
+    s.prices.insert(model::FLEX_SYSTEM.into(), 6.5);
+    assert_eq!(s.price("Voie flexible/HO"), Some(6.5));
+    s.prices.insert("Voie flexible/N".into(), 5.0);
+    assert_eq!((s.price("Voie flexible/N"), s.price("Trix C-Track/62188")), (Some(5.0), None));
+}

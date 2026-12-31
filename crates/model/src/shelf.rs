@@ -30,11 +30,6 @@ pub struct Shelf {
     pub items: BTreeMap<String, Owned>,
 }
 
-/// Flexible track of two scales is not the same track.
-fn key(b: &BomLine) -> String {
-    if b.is_flex() { format!("{}/{}", b.def, b.scale) } else { b.def.clone() }
-}
-
 /// Pieces a layout takes, or lengths of flexible track. Nothing for what is built by hand.
 pub fn needed(b: &BomLine) -> usize {
     if b.is_flex() {
@@ -56,7 +51,7 @@ impl Shelf {
     }
 
     pub fn count(&self, b: &BomLine) -> usize {
-        self.items.get(&key(b)).map_or(0, |o| o.count)
+        self.items.get(&b.key()).map_or(0, |o| o.count)
     }
 
     /// What is left to buy for a line of the parts list.
@@ -66,10 +61,10 @@ impl Shelf {
 
     pub fn set(&mut self, b: &BomLine, count: usize) {
         if count == 0 {
-            self.items.remove(&key(b));
+            self.items.remove(&b.key());
         } else {
             let (system, article) = (b.system.clone(), b.article.clone());
-            self.items.insert(key(b), Owned { count, system, article, description: b.description.clone() });
+            self.items.insert(b.key(), Owned { count, system, article, description: b.description.clone() });
         }
     }
 

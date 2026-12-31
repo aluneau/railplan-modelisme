@@ -84,6 +84,7 @@ impl RailApp {
             self.sim.sync(&self.net);
             if !self.trains_restored {
                 self.trains_restored = true;
+                self.sim.set_turnouts(&self.net, &std::mem::take(&mut self.layout.turnouts));
                 let saved = std::mem::take(&mut self.layout.trains);
                 let lost = self.sim.restore(&self.net, &saved);
                 if lost > 0 {

@@ -1,6 +1,8 @@
 //! Track generators and transforms: helix, parallel track, mirror.
 
+use crate::control::Order;
 use crate::flex::flex_part;
+use crate::network::{PathDef, paths_of};
 use crate::{Layout, PartId};
 use catalog::PartDef;
 use geom::{Pose, Segment, Vec2, wrap_angle};
@@ -142,7 +144,7 @@ pub fn add_parallel(layout: &mut Layout, part: PartId, distance: f64, candidates
         .iter()
         .filter(|c| c.scale == scale && c.ends.len() == 2 && c.routes.len() == 1)
         .filter(|c| (crate::flex::length(&c.segments) - len).abs() < 0.5)
-        .find_map(|c| fit(c, &[a, b]).map(|u| (c.clone(), u)));
+        .find_map(|c| fit(c, &[a, b]).map(|(u, _)| (c.clone(), u)));
     let (def, place) = exact.unwrap_or_else(|| {
         let (d, p) = flex_part(&scale, &segs, a, b);
         (Arc::new(d), p)
@@ -174,8 +176,9 @@ fn mirror_segment(s: &Segment, axis: f64) -> Segment {
     }
 }
 
-/// A placement of `cand` whose ends land exactly on `targets` (in any order).
-fn fit(cand: &PartDef, targets: &[Pose]) -> Option<Pose> {
+/// A placement of `cand` whose ends land exactly on `targets`, in any order: also gives, for each
+/// target, the end that lands on it.
+fn fit(cand: &PartDef, targets: &[Pose]) -> Option<(Pose, Vec<usize>)> {
     if cand.ends.len() != targets.len() || cand.ends.is_empty() {
         return None;
     }
@@ -183,19 +186,72 @@ fn fit(cand: &PartDef, targets: &[Pose]) -> Option<Pose> {
     for t in targets {
         let heading = wrap_angle(t.heading - e0.heading);
         let u = Pose::new(t.pos - e0.pos.rotate(heading), heading);
-        let all = cand.ends.iter().all(|e| {
+        let mut lands: Vec<Option<usize>> = vec![None; targets.len()];
+        let all = cand.ends.iter().enumerate().all(|(i, e)| {
             let w = u.apply_pose(*e);
-            targets.iter().any(|x| x.pos.distance(w.pos) < 0.3 && geom::angle_diff(x.heading, w.heading).abs() < 1e-3)
+            let same = |x: &Pose| x.pos.distance(w.pos) < 0.3 && geom::angle_diff(x.heading, w.heading).abs() < 1e-3;
+            let k = (0..targets.len()).find(|&k| lands[k].is_none() && same(&targets[k]));
+            k.map(|k| lands[k] = Some(i)).is_some()
         });
-        if all {
-            return Some(u);
+        if all && let Some(ends) = lands.into_iter().collect() {
+            return Some((u, ends));
         }
     }
     None
 }
 
+/// Take what stands on a part over to the piece that replaces it: `ends[k]` is where end `k` went.
+fn carry_over(layout: &mut Layout, id: PartId, old: &PartDef, new: &PartDef, ends: &[usize]) {
+    let to = |e: usize| ends.get(e).copied().unwrap_or(e);
+    let (was, now) = (paths_of(old), paths_of(new));
+    // the ways through a part at one position, as pairs of ends
+    let ways = |paths: &[PathDef], route: usize, to: &dyn Fn(usize) -> usize| {
+        let mut v: Vec<(usize, Option<usize>)> = (paths.iter().filter(|p| p.route == route))
+            .map(|p| match (to(p.from), p.to.map(to)) {
+                (a, Some(b)) => (a.min(b), Some(a.max(b))),
+                x => x,
+            })
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    let position = |r: usize| {
+        let want = ways(&was, r, &to);
+        std::iter::once(r).chain(0..new.routes.len()).find(|&k| ways(&now, k, &|e| e) == want).unwrap_or(r)
+    };
+    for m in layout.heights.iter_mut().filter(|m| m.part == id) {
+        m.end = to(m.end);
+    }
+    for s in layout.signals.iter_mut().filter(|s| s.part == id) {
+        s.end = to(s.end);
+    }
+    for b in &mut layout.control.buttons {
+        for o in b.on.iter_mut().chain(&mut b.off) {
+            match o {
+                Order::Signal { part, end, .. } if *part == id => *end = to(*end),
+                Order::Turnout { part, position: p } if *part == id => *p = position(*p),
+                _ => {}
+            }
+        }
+    }
+    for s in layout.control.sensors.iter_mut().filter(|s| s.part == id) {
+        let Some(p) = was.get(s.path) else { continue };
+        let (from, end) = (to(p.from), p.to.map(to));
+        let same = |q: &PathDef| (q.from, q.to) == (from, end) || (end == Some(q.from) && q.to == Some(from));
+        let route = position(p.route);
+        let found = now.iter().position(|q| q.route == route && same(q)).or_else(|| now.iter().position(same));
+        if let Some(i) = found {
+            s.path = i;
+            if now[i].from != from {
+                s.s = (now[i].length - s.s).max(0.0);
+            }
+        }
+    }
+}
+
 /// Mirror parts left to right about their centre. Sectional pieces are swapped
-/// for their mirror twin from `candidates` (left turnout ↔ right turnout);
+/// for their mirror twin from `candidates` (left turnout ↔ right turnout), with their
+/// heights, signals, sensors and routes;
 /// flex pieces are mirrored as they are. Returns how many could not be mirrored.
 pub fn mirror(layout: &mut Layout, ids: &[PartId], candidates: &[Arc<PartDef>]) -> usize {
     let mut b = geom::Bounds::default();
@@ -215,19 +271,19 @@ pub fn mirror(layout: &mut Layout, ids: &[PartId], candidates: &[Arc<PartDef>]) 
         let Some(p) = layout.part(*id) else { continue };
         let Some(def) = layout.defs.get(&p.def).cloned() else { continue };
         let targets: Vec<Pose> = layout.world_ends(p).into_iter().map(|e| mirror_pose(e, axis)).collect();
-        let (new_def, place) = if def.system == crate::FLEX_SYSTEM && targets.len() == 2 {
+        let (new_def, place, ends) = if def.system == crate::FLEX_SYSTEM && targets.len() == 2 {
             let world: Vec<Segment> =
                 def.segments.iter().map(|s| mirror_segment(&s.transformed(&p.transform), axis)).collect();
             let (mut d, place) = flex_part(&def.scale, &world, targets[0], targets[1]);
             d.description = def.description.clone();
-            (Arc::new(d), place)
+            (Arc::new(d), place, vec![0, 1])
         } else {
             // prefer the same system and scale, the same piece first (symmetric pieces)
             let same = |c: &&Arc<PartDef>| c.scale == def.scale && c.system == def.system;
             let order = std::iter::once(&def).chain(pool.iter().filter(same)).chain(pool.iter());
             let found = order
                 .filter(|c| c.kind == def.kind && c.routes.len() == def.routes.len())
-                .find_map(|c| fit(c, &targets).map(|u| (c.clone(), u)));
+                .find_map(|c| fit(c, &targets).map(|(u, ends)| (c.clone(), u, ends)));
             match found {
                 Some(x) => x,
                 None => {
@@ -241,6 +297,7 @@ pub fn mirror(layout: &mut Layout, ids: &[PartId], candidates: &[Arc<PartDef>]) 
             p.def = new_def.id.clone();
             p.transform = place;
         }
+        carry_over(layout, *id, &def, &new_def, &ends);
     }
     layout.prune_defs();
     failed
@@ -372,5 +429,48 @@ mod tests {
     fn fmt_turns_is_french() {
         assert_eq!(fmt_turns(2.25), "2,25");
         assert_eq!(fmt_turns(3.0), "3");
+    }
+
+    #[test]
+    fn mirroring_takes_heights_signals_sensors_and_routes_along() {
+        use crate::elevation::HeightMark;
+        use crate::network::Network;
+        let cat = trix();
+        // a turnout, and pieces whose twin is themselves the other way round
+        for article in ["62611", "62130", "62188", "62624"] {
+            let mut l = Layout::default();
+            let id = l.add_part(&find(&cat, article), Pose::new(Vec2::new(500.0, 300.0), 0.4));
+            let ends = l.world_ends(l.part(id).unwrap());
+            for end in 0..ends.len() {
+                l.heights.push(HeightMark { part: id, end, height: end as f64 });
+                l.toggle_signal(id, end);
+                l.signals[end].closed = end == 1;
+            }
+            let net = Network::build(&l, &l.analyze());
+            let node = &net.nodes[&id];
+            let spots: Vec<Vec2> = (0..node.paths.len()).map(|p| node.point_at(p, true, 20.0).0).collect();
+            for p in 0..spots.len() {
+                l.control.add_sensor(id, p, 20.0);
+            }
+            let button = l.control.add_button(Vec2::ZERO);
+            l.control.button_mut(button).unwrap().on = vec![Order::Signal { part: id, end: 0, closed: true }];
+            let axis = l.part_bounds(l.part(id).unwrap()).center().x;
+
+            assert_eq!(mirror(&mut l, &[id], &cat), 0, "{article}");
+            let at = |p: Vec2| Vec2::new(2.0 * axis - p.x, p.y);
+            for (k, e) in ends.iter().enumerate() {
+                let m = l.heights.iter().find(|m| m.height == k as f64).unwrap();
+                let now = l.world_end(id, m.end).unwrap();
+                assert!(now.pos.distance(at(e.pos)) < 0.3, "{article}: height {k} at {now:?}");
+                assert_eq!(l.signals[k].end, m.end, "{article}: signal {k}");
+            }
+            let Order::Signal { end, .. } = l.control.buttons[0].on[0] else { panic!() };
+            assert_eq!(end, l.signals[0].end);
+            let net = Network::build(&l, &l.analyze());
+            for (s, was) in l.control.sensors.iter().zip(&spots) {
+                let now = net.nodes[&id].point_at(s.path, true, s.s).0;
+                assert!(now.distance(at(*was)) < 0.5, "{article}: sensor {} at {now:?}, not {:?}", s.id, at(*was));
+            }
+        }
     }
 }

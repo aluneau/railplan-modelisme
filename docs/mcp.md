@@ -6,8 +6,8 @@
 Desktop, Claude Code…) draw a layout with the catalogues of railplan, check it, list the parts, prepare the shopping, and
 open the result in railplan.
 
-It speaks JSON-RPC on standard input and output (MCP `2025-06-18`) and keeps one layout in memory. Its answers are in
-French; the assistant puts them in your language.
+It speaks JSON-RPC on standard input and output (MCP `2025-06-18`) and keeps one layout in memory. It answers
+in English, with the names of the pieces and a few messages in French; the assistant puts it all in your language.
 
 ## Building
 

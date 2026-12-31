@@ -136,7 +136,9 @@ pub fn envelope(layout: &Layout, net: &Network, heights: &Elevations, car: &Car)
             if near.entry(a).or_insert_with(|| within(net, a, car.length * 1.5)).contains(&b) {
                 continue;
             }
-            if (height(a) - height(b)).abs() > crate::elevation::default_clearance(net.nodes[&a].gauge) * 0.7 {
+            // the height the user asks for where tracks cross, less the deck of the bridge
+            let usual = || crate::elevation::default_clearance(net.nodes[&a].gauge);
+            if (height(a) - height(b)).abs() > layout.relief.min_clearance.unwrap_or_else(usual) * 0.7 {
                 continue;
             }
             let at = mid(q).lerp(mid(&out.outlines[*j]), 0.5);
@@ -215,5 +217,21 @@ mod tests {
             let siding = e.outlines.iter().flatten().filter(|p| p.y < 2.0).map(|p| p.x);
             assert!(siding.fold(0.0, f64::max) < 1000.0 + 2.0, "nothing past the end of the track");
         }
+    }
+
+    #[test]
+    fn the_clearance_asked_for_is_the_one_checked() {
+        let car = Car { length: 303.0, width: 34.0 };
+        let mut l = Layout::default();
+        ring(&mut l, 360.0);
+        ring(&mut l, 400.0);
+        for p in l.parts[4..].iter().map(|p| p.id).collect::<Vec<_>>() {
+            l.set_height(p, 0, 50.0, None);
+        }
+        assert!(!check(&l, &car).clashes.is_empty(), "50 mm is little in H0");
+        l.relief.min_clearance = Some(50.0);
+        assert!(check(&l, &car).clashes.is_empty(), "but enough for low stock");
+        l.relief.min_clearance = Some(100.0);
+        assert!(!check(&l, &car).clashes.is_empty());
     }
 }

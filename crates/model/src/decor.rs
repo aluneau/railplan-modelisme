@@ -858,6 +858,11 @@ impl Layout {
             .map(|d| d.id)
     }
 
+    /// Parts on layers that are shown: what a plan shows too.
+    pub fn visible_parts(&self) -> impl Iterator<Item = &crate::PlacedPart> {
+        self.parts.iter().filter(|p| self.layer_visible(p.layer))
+    }
+
     pub fn layer_visible(&self, layer: usize) -> bool {
         self.layers.get(layer).is_none_or(|l| l.visible)
     }

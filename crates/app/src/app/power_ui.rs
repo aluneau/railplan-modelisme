@@ -511,9 +511,13 @@ impl RailApp {
         }
     }
 
+    /// The wiring diagrams are on screen: only while running trains with the electricity on.
+    pub(super) fn sheets_shown(&self) -> bool {
+        self.elec.sheets && self.mode == super::operate::Mode::Operate && self.electric() != System::Off
+    }
+
     pub(super) fn sheets_window(&mut self, ctx: &egui::Context) {
-        use super::operate::Mode;
-        if !self.elec.sheets || self.mode != Mode::Operate || self.electric() == System::Off {
+        if !self.sheets_shown() {
             return;
         }
         let pal = self.pal;

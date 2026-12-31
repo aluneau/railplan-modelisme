@@ -327,7 +327,7 @@ fn kind(s: &str) -> VehicleKind {
 
 fn color(s: &str) -> Option<[u8; 3]> {
     let h = s.trim().trim_start_matches('#');
-    if h.len() != 6 {
+    if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
@@ -471,5 +471,14 @@ mod tests {
         let v = inv.get(1).unwrap().vehicle();
         assert_eq!((v.kind, v.length, v.name.as_str()), (VehicleKind::Loco, 189.5, "BR 218"));
         assert_eq!(v.color, Some([200, 40, 40]));
+    }
+
+    #[test]
+    fn a_colour_in_words_is_not_a_colour_code() {
+        // six bytes, but not six characters
+        for s in ["béton", "éàü", "+1+2+3", "#12345", ""] {
+            assert_eq!(color(s), None, "{s}");
+        }
+        assert_eq!(color(" #0A64ff "), Some([10, 100, 255]));
     }
 }

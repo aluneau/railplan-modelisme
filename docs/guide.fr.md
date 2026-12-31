@@ -249,7 +249,7 @@ Dans le menu **?** :
 | `⌘P` | PDF à taille réelle, de l'A4 à l'A0 ou aux formats américains : une vue d'ensemble, puis seulement les feuilles qui portent de la voie, avec des repères. Imprimez à 100 % et vérifiez la barre de 10 cm. |
 | `⌘S` / `⌘O` | fichiers railplan (`.json`) |
 | `⌘O` sur un `.xtc` | ouvre un réseau XTrackCAD : voie, tunnels, ponts, hauteurs, textes, zones, calques, bâtiments avec leur dessin, boutons de commande. |
-| **Fichier → Exporter** | PNG du plan entier jusqu'à la taille d'une affiche (ou de la vue 3D), SVG à taille réelle, DXF, `.xtc` |
+| **Fichier → Exporter** | PNG du plan entier jusqu'à la taille d'une affiche (ou de la vue 3D), SVG à taille réelle, DXF, `.xtc` (sans les signaux ni les itinéraires des boutons, que ce format ne connaît pas). Les calques cachés ne sont ni imprimés, ni dans le SVG, ni dans le DXF. |
 | **Fichier → Revenir à la version enregistrée** | revient au dernier enregistrement ; `⌘Z` rend votre travail |
 | **Fichier → Mettre les pièces à jour des catalogues** | donne aux pièces et aux bâtiments la forme des bibliothèques installées |
 | **Fichier → Insérer un réseau…** | ajoute un autre réseau à côté du vôtre |

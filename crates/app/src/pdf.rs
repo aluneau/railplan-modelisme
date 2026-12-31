@@ -274,7 +274,7 @@ impl Grid {
 /// Points along the track (every few mm) and its outer edges, to find the sheets it crosses.
 fn track_samples(layout: &Layout) -> Vec<Vec2> {
     let mut out = Vec::new();
-    for part in &layout.parts {
+    for part in layout.visible_parts() {
         let half = catalog::gauge_mm(&layout.def_of(part).scale) * 1.25;
         for s in layout.world_track(part).into_iter().chain(layout.world_outline(part)) {
             let n = (s.length() / 5.0).ceil().max(1.0) as usize;
@@ -360,7 +360,7 @@ fn draw_plan(
     let tol = 0.2 / scale.max(1e-3);
     let pts = |s: &Segment| -> Vec<Vec2> { s.points(tol).into_iter().map(to_page).collect() };
     // turntable and traverser pits
-    for part in &layout.parts {
+    for part in layout.visible_parts() {
         let outline = layout.world_outline(part);
         if outline.is_empty() {
             continue;
@@ -370,7 +370,7 @@ fn draw_plan(
         page.stroke_gray(0.15, (0.35 * scale).max(0.12));
         page.polygon(&ring);
     }
-    for part in &layout.parts {
+    for part in layout.visible_parts() {
         let bed = part.look.bed_width(catalog::gauge_mm(&layout.def_of(part).scale));
         if bed <= 0.0 {
             continue;
@@ -382,7 +382,7 @@ fn draw_plan(
         }
         page.ops.push_str("1 J\n");
     }
-    for part in &layout.parts {
+    for part in layout.visible_parts() {
         page.stroke_gray(0.15, (0.35 * scale).max(0.12) * part.look.thickness());
         let gauge = catalog::gauge_mm(&layout.def_of(part).scale);
         for s in layout.world_track(part) {
@@ -399,12 +399,15 @@ fn draw_plan(
         page.stroke_gray(0.0, 0.3);
         for (a, _, _) in &analysis.joints {
             let (Some(part), Some(end)) = (layout.part(a.part), layout.world_end(a.part, a.end)) else { continue };
+            if !layout.layer_visible(part.layer) {
+                continue;
+            }
             let half = catalog::gauge_mm(&layout.def_of(part).scale) * 1.2;
             let n = Vec2::from_angle(end.heading + std::f64::consts::FRAC_PI_2) * half;
             page.line(to_page(end.pos - n), to_page(end.pos + n));
         }
         page.fill_gray(0.0);
-        for part in &layout.parts {
+        for part in layout.visible_parts() {
             let def = layout.def_of(part);
             if def.article.is_empty() {
                 continue;
@@ -534,7 +537,7 @@ pub fn layout_pdf(layout: &Layout, analysis: &Analysis, paper: Paper) -> Vec<u8>
         let (q, what) = if b.is_flex() {
             (
                 format!("{:.2} m", b.length / 1000.0),
-                lang::trf!("Voie flexible ({} tronçons)", "Flexible track ({} stretches)", b.count),
+                lang::trf!("{} ({} tronçons)", "{} ({} stretches)", b.description, b.count),
             )
         } else {
             (format!("{}×", b.count), format!("{}  {}", b.article, describe(&b.description)))

@@ -547,8 +547,17 @@ block of its own, insulated at both ends.",
     let blocks: Vec<&Zone> =
         w.zones.iter().filter(|z| crossed.contains(&z.id) && matches!(z.id, ZoneId::Block(_))).collect();
     let handled = |z: &Zone| matches!(z.id, ZoneId::Block(b) if set.reversers.contains(&b));
-    if set.system == System::Dcc && !crossed.is_empty() && !blocks.iter().any(|z| handled(z)) {
-        let names: Vec<String> = blocks.iter().map(|z| format!("« {} »", z.name)).collect();
+    // each place where the rails cross needs a module on one side: that of another loop is no help
+    let mut bare: BTreeSet<ZoneId> = BTreeSet::new();
+    for c in w.cuts.iter().filter(|c| c.crossed) {
+        let sides: Vec<&Zone> = [c.ends.0, c.ends.1].iter().filter_map(|e| w.zone_of(e.part)).collect();
+        if !sides.iter().any(|z| handled(z)) {
+            bare.extend(sides.iter().map(|z| z.id).filter(|z| matches!(z, ZoneId::Block(_))));
+        }
+    }
+    if set.system == System::Dcc && !bare.is_empty() {
+        let names: Vec<String> =
+            blocks.iter().filter(|z| bare.contains(&z.id)).map(|z| lang::trf!("« {} »", "“{}”", z.name)).collect();
         add(
             true,
             lang::trf!(
@@ -876,5 +885,44 @@ mod tests {
         p.on = false;
         p.drive(&l.power, &w, &n, &mut sim);
         assert!(sim.trains.iter().all(|t| !t.powered && t.set_speed > 0.0));
+    }
+
+    #[test]
+    fn the_module_of_one_loop_is_no_help_to_another() {
+        // the same loop twice
+        let (mut l, _, one) = balloon();
+        let other = l.clone();
+        let copy = l.insert(&other, Vec2::new(0.0, 3000.0));
+        let two: Vec<PartId> = copy[1..].to_vec();
+        l.power.system = System::Dcc;
+        let blocks = [one, two].map(|parts| {
+            let b = l.control.add_block();
+            parts.into_iter().for_each(|p| {
+                l.control.toggle_block_part(b, p);
+            });
+            b
+        });
+        let n = net(&l);
+        let serious = |l: &Layout| {
+            let a = advice(l, &Wiring::build(l, &n), &n, &Sim::default());
+            a.into_iter().filter(|a| a.serious).map(|a| a.text).collect::<Vec<_>>()
+        };
+        let names = blocks.map(|b| l.control.block(b).unwrap().name.clone());
+        let both = serious(&l);
+        assert!(both.len() == 1 && names.iter().all(|n| both[0].contains(n)), "{both:?}");
+        l.power.reversers.insert(blocks[0]);
+        let left = serious(&l);
+        assert!(left.len() == 1 && left[0].contains(&names[1]) && !left[0].contains(&names[0]), "{left:?}");
+        l.power.reversers.insert(blocks[1]);
+        assert!(serious(&l).is_empty());
+        // a deleted block takes its module with it, a copied one brings it along
+        let mut m = Layout::default();
+        m.insert(&l, Vec2::ZERO);
+        assert_eq!(m.power.reversers.len(), 2);
+        m.remove_block(blocks[1]);
+        let new = m.control.add_block();
+        assert!(!m.power.reversers.contains(&new));
+        m.clear();
+        assert!(m.power.reversers.is_empty());
     }
 }

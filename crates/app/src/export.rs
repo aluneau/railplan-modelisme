@@ -69,9 +69,13 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
     }
     let _ = writeln!(
         s,
-        r##"<text x="{margin}" y="{:.1}" font-size="9" fill="#555">Table {} — échelle 1:1 (imprimer à 100 %)</text>"##,
+        r##"<text x="{margin}" y="{:.1}" font-size="9" fill="#555">{}</text>"##,
         margin - 8.0,
-        layout.table.describe()
+        esc(&lang::trf!(
+            "Table {} — échelle 1:1 (imprimer à 100 %)",
+            "Table {} — full size, 1:1 (print at 100%)",
+            layout.table.describe()
+        ))
     );
 
     // buildings and zones under the track, names, texts and dimensions over it
@@ -177,7 +181,7 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
     let mut rails = String::new();
     let mut labels = String::new();
     let mut pits = String::new();
-    for part in &layout.parts {
+    for part in layout.visible_parts() {
         let def = layout.def_of(part);
         let (gauge, look) = (catalog::gauge_mm(&def.scale), part.look);
         for seg in layout.world_outline(part) {
@@ -214,7 +218,8 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
     if !notes.is_empty() {
         let _ = writeln!(s, r##"<g text-anchor="middle" dominant-baseline="central" fill="#1f2328">{notes}</g>"##);
     }
-    for g in &analysis.gaps {
+    let shown = |id| layout.part(id).is_some_and(|p| layout.layer_visible(p.layer));
+    for g in analysis.gaps.iter().filter(|g| shown(g.a.part) && shown(g.b.part)) {
         let (cx, cy) = p(g.at);
         let _ = writeln!(
             s,
@@ -226,18 +231,23 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
     let mut y = size.y + 2.0 * margin + 10.0;
     let _ = writeln!(
         s,
-        r##"<text x="{margin}" y="{y:.1}" font-size="12" font-weight="bold" fill="#1f2328">{} — {} pièces, {:.2} m de voie</text>"##,
-        esc(&layout.name),
-        analysis.item_count(),
-        analysis.track_length / 1000.0
+        r##"<text x="{margin}" y="{y:.1}" font-size="12" font-weight="bold" fill="#1f2328">{}</text>"##,
+        esc(&lang::trf!(
+            "{} — {} pièces, {:.2} m de voie",
+            "{} — {} pieces, {:.2} m of track",
+            layout.name,
+            analysis.item_count(),
+            analysis.track_length / 1000.0
+        ))
     );
     y += 18.0;
     for b in &analysis.bom {
         let text = if b.is_flex() {
             lang::trf!(
-                "{:.2} m  voie flexible ({} tronçons)",
-                "{:.2} m  flexible track ({} stretches)",
+                "{:.2} m  {} ({} tronçons)",
+                "{:.2} m  {} ({} stretches)",
                 b.length / 1000.0,
+                b.description,
                 b.count
             )
         } else {
@@ -249,7 +259,8 @@ pub fn layout_svg(layout: &Layout, analysis: &Analysis) -> String {
     if !cuts.is_empty() {
         let _ = writeln!(
             s,
-            r##"<text x="{margin}" y="{y:.1}" font-size="9" font-weight="bold" fill="#1f2328">Bois à couper</text>"##
+            r##"<text x="{margin}" y="{y:.1}" font-size="9" font-weight="bold" fill="#1f2328">{}</text>"##,
+            lang::tr!("Bois à couper", "Wood to cut")
         );
         y += 14.0;
         for c in &cuts {

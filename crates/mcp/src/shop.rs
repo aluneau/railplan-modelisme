@@ -67,8 +67,3 @@ pub fn links(query: &str, country: &str) -> Option<Vec<(&'static str, String)>> 
     }
     Some(v)
 }
-
-/// Brand to search with: the first word of the track system ("Trix C-Track" → "Trix").
-pub fn brand(system: &str) -> &str {
-    system.split_whitespace().next().unwrap_or(system)
-}
