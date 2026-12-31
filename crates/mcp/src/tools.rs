@@ -81,8 +81,8 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "apply_template",
             "Apply a template",
-            "Replace all track with a ready-made closed circuit centred on the table (needs a C-Track catalogue: \
-             Trix C or Märklin C). oval: R1 oval, about 150 × 76 cm; oval_with_siding: plus a dead-end siding; \
+            "Replace all track (and its signals, heights, blocks and sensors) with a ready-made closed circuit centred \
+             on the table; scenery stays. Needs a C-Track catalogue: Trix C or Märklin C. oval: R1 oval, about 150 × 76 cm; oval_with_siding: plus a dead-end siding; \
              oval_with_passing_loop: plus a passing loop for two trains.",
             json!({"template": {"type": "string", "enum": ["oval", "oval_with_siding", "oval_with_passing_loop"]}}),
             &["template"],
@@ -1252,7 +1252,7 @@ impl Server {
         let net = Network::build(&self.layout, &an);
         let elev = Elevations::compute(&self.layout, &net);
         let flat = self.layout.heights.is_empty();
-        let clashes: Vec<_> = elev.crossings.iter().filter(|c| flat || c.too_low).collect();
+        let clashes = elev.faults(&self.layout);
         for c in clashes.iter().take(MAX_LISTED) {
             if flat {
                 let _ = writeln!(

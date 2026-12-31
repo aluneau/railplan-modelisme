@@ -10,6 +10,7 @@ use egui::{Align2, Color32, FontId, Pos2, RichText, Sense, Shape, Stroke, Stroke
 use geom::Vec2;
 use model::PartId;
 use model::control::{Watch, block_trains};
+use model::dcc::MAX_ACCESSORY;
 use model::network::Network;
 
 #[derive(Default)]
@@ -446,7 +447,7 @@ impl RailApp {
         );
         let mut address = m.address;
         let a = ui
-            .add(crate::library::num(&mut address).range(1..=2048).prefix("adr. "))
+            .add(crate::library::num(&mut address).range(1..=u32::from(MAX_ACCESSORY)).prefix("adr. "))
             .on_hover_text(lang::tr!("Adresse numérique (DCC) du moteur", "Digital (DCC) address of the motor"));
         if r.changed() || a.changed() {
             self.edit_field(ui.ctx(), format!("motor {id}"), |l| {
@@ -454,6 +455,10 @@ impl RailApp {
                 x.name = name;
                 x.address = address;
             });
+        }
+        if !(1..=u32::from(MAX_ACCESSORY)).contains(&m.address) {
+            let text = lang::trf!("hors limites (1 à {MAX_ACCESSORY})", "out of range (1 to {MAX_ACCESSORY})");
+            ui.label(RichText::new(text).small().color(pal.error));
         }
         if dups.contains(&m.address) {
             ui.label(RichText::new(lang::tr!("adresse en double", "address used twice")).small().color(pal.warn));

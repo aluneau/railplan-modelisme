@@ -192,6 +192,15 @@ impl Layout {
         self.decor.iter().filter(|d| d.group.is_some_and(|g| groups.contains(&g))).map(|d| d.id).collect()
     }
 
+    /// Copy track and scenery beside themselves. Copies of grouped items are grouped together.
+    pub fn duplicate(&mut self, parts: &[PartId], decor: &[DecorId], by: Vec2) -> (Vec<PartId>, Vec<DecorId>) {
+        let mut copy = self.extract(parts);
+        copy.decor = self.decor.iter().filter(|d| decor.contains(&d.id)).cloned().collect();
+        let n = self.decor.len();
+        let new = self.insert(&copy, by);
+        (new, self.decor[n..].iter().map(|d| d.id).collect())
+    }
+
     /// Everything that goes with some track and scenery, themselves included.
     pub fn with_all_mates(&self, parts: &[PartId], decor: &[DecorId]) -> (Vec<PartId>, Vec<DecorId>) {
         let of_track = self.parts.iter().filter(|p| parts.contains(&p.id)).filter_map(|p| p.group);

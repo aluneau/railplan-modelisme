@@ -48,8 +48,6 @@ pub struct TableUi {
     pub edit: bool,
     pub sel: Option<usize>,
     pub drag: Option<BoardDrag>,
-    /// A dimension field is being dragged (one undo step for the whole drag).
-    pub value_drag: bool,
     /// Shape button under the pointer, previewed in the thumbnail.
     pub preview: Option<ShapeKind>,
 }
@@ -221,7 +219,7 @@ impl RailApp {
         let order = self.table_ui.sel.into_iter().chain((0..boards.len()).rev());
         for i in order.filter(|&i| i < boards.len()) {
             for (c, w) in boards[i].corners().into_iter().enumerate() {
-                if self.cam.to_screen(w).distance(p) <= HANDLE_PICK && boards[i].outline.is_none() {
+                if self.cam.to_screen(w).distance(p) <= HANDLE_PICK {
                     return Some((i, c));
                 }
             }
@@ -256,6 +254,8 @@ impl RailApp {
         }
         if resp.dragged()
             && let Some(mut d) = self.table_ui.drag.take()
+            // the board may have gone meanwhile, with ⌘Z for instance
+            && (d.kind == BoardDragKind::Pan || d.index < self.layout.table.boards.len())
         {
             if d.kind == BoardDragKind::Pan {
                 self.cam.pan(resp.drag_delta());
@@ -385,12 +385,12 @@ impl RailApp {
             }
         }
         if (take(egui::Key::Delete) || take(egui::Key::Backspace))
-            && let Some(i) = self.table_ui.sel
+            && let Some(i) = self.chosen_board()
         {
             self.remove_board(i);
         }
         if take(egui::Key::R)
-            && let Some(i) = self.table_ui.sel
+            && let Some(i) = self.chosen_board()
         {
             self.rotate_board(i);
         }
@@ -449,6 +449,7 @@ impl RailApp {
             l.table.shape = None;
         });
         self.table_ui.sel = None;
+        self.table_ui.drag = None;
     }
 
     /// Quarter turn about the board's centre.
@@ -463,14 +464,9 @@ impl RailApp {
         });
     }
 
-    /// A change from a dimension field: one undo step per drag of the field.
-    fn table_field_edit(&mut self, resp: &egui::Response, f: impl FnOnce(&mut Table)) {
-        if !(resp.dragged() && self.table_ui.value_drag) {
-            self.history.record(&self.layout);
-        }
-        self.table_ui.value_drag = resp.dragged();
-        f(&mut self.layout.table);
-        self.rev += 1;
+    /// The board chosen, if it is still there: undoing may have taken it away.
+    fn chosen_board(&self) -> Option<usize> {
+        self.table_ui.sel.filter(|&i| i < self.layout.table.boards.len())
     }
 
     // ------------------------------------------------------------ inspector
@@ -548,10 +544,8 @@ impl RailApp {
                     ui.end_row();
                 }
             });
-            if let Some(r) = resp
-                && s != before
-            {
-                self.table_field_edit(&r, |t| t.set_shape(s));
+            if resp.is_some() && s != before {
+                self.edit_field(ui.ctx(), "table", |l| l.table.set_shape(s));
             }
         } else {
             ui.label(
@@ -654,7 +648,7 @@ impl RailApp {
     /// Position, size, rotation and frame of the selected board.
     fn board_fields(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        let Some(i) = self.table_ui.sel.filter(|&i| i < self.layout.table.boards.len()) else {
+        let Some(i) = self.chosen_board() else {
             ui.label(
                 RichText::new(lang::tr!(
                     "Cliquez une planche sur le plan pour la régler.",
@@ -694,16 +688,14 @@ impl RailApp {
             }
             ui.end_row();
         });
-        if let Some(r) = resp
-            && b != before
-        {
+        if resp.is_some() && b != before {
             if let (Some(o), true) = (&mut b.outline, before.width > 0.0 && before.depth > 0.0) {
                 let (sx, sy) = (b.width / before.width, b.depth / before.depth);
                 o.iter_mut().for_each(|p| *p = Vec2::new(p.x * sx, p.y * sy));
             }
-            self.table_field_edit(&r, |t| {
-                t.boards[i] = b;
-                t.shape = None;
+            self.edit_field(ui.ctx(), format!("board {i}"), |l| {
+                l.table.boards[i] = b;
+                l.table.shape = None;
             });
         }
         ui.horizontal(|ui| {
@@ -769,10 +761,8 @@ impl RailApp {
                 resp = Some(r);
             }
         });
-        if let Some(r) = resp
-            && w != self.layout.table.wood
-        {
-            self.table_field_edit(&r, |t| t.wood = w);
+        if resp.is_some() && w != self.layout.table.wood {
+            self.edit_field(ui.ctx(), "wood", |l| l.table.wood = w);
         }
     }
 

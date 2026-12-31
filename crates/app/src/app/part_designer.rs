@@ -82,10 +82,11 @@ impl RailApp {
         d.confirm_delete = false;
         if let Some(id) = edit
             && let Some(path) = &d.file
-            && let Some(found) = CustomFile::load(path).find(id)
+            && let Ok(file) = CustomFile::load(path)
+            && let Some(found) = file.find(id)
         {
             d.design = found.clone();
-            d.auto_description = d.design.description.trim().is_empty();
+            d.auto_description = d.design.follows_sizes();
             d.editing = Some(id.to_owned());
             d.open = true;
             return;
@@ -110,6 +111,16 @@ impl RailApp {
     pub(super) fn showing_own_parts(&self) -> bool {
         let entry = self.cat.idx.and_then(|i| self.cat.lib.entries.get(i));
         entry.is_some_and(|e| self.designer.file.as_ref() == Some(&e.path))
+    }
+
+    /// The file of "Mes pièces", or `None`, said on screen, when it is there but cannot be read.
+    fn read_own_parts(&mut self, path: &std::path::Path) -> Option<CustomFile> {
+        let file = CustomFile::load(path);
+        if let Err(e) = &file {
+            let text = lang::trf!("Mes pièces ne peut pas être lu : {e}", "My pieces cannot be read: {e}");
+            self.notify(text, ToastKind::Error);
+        }
+        file.ok()
     }
 
     /// Write the parts file and show the "Mes pièces" catalogue again.
@@ -164,7 +175,20 @@ impl RailApp {
             );
             return;
         }
-        let mut file = CustomFile::load(&path);
+        // nor may it change the shape of pieces already laid that are not one of these
+        let editing = self.designer.editing.as_deref() == Some(id.as_str());
+        let differs = |d: &Arc<PartDef>| !design.build().is_ok_and(|new| new.same_shape(d));
+        if !editing && self.layout.defs.get(&id).is_some_and(differs) {
+            self.notify(
+                lang::tr!(
+                    "Une autre pièce du plan porte déjà ce fabricant et ce numéro",
+                    "Another piece of the plan already has this maker and number"
+                ),
+                ToastKind::Error,
+            );
+            return;
+        }
+        let Some(mut file) = self.read_own_parts(&path) else { return };
         let def = match file.upsert(design, self.designer.editing.as_deref()) {
             Ok(def) => def,
             Err(e) => {
@@ -188,12 +212,7 @@ impl RailApp {
         let old = self.designer.editing.clone().unwrap_or_else(|| def.id.clone());
         if self.layout.defs.contains_key(&def.id) || self.layout.defs.contains_key(&old) {
             let d = def.clone();
-            self.edit(|l| {
-                for p in l.parts.iter_mut().filter(|p| p.def == old) {
-                    p.def = d.id.clone();
-                }
-                l.defs.insert(d.id.clone(), d);
-            });
+            self.edit(|l| l.redefine(&old, &d));
         }
         let what = if self.designer.editing.is_some() {
             lang::tr!("modifiée", "changed")
@@ -211,7 +230,7 @@ impl RailApp {
     /// Remove a part from "Mes pièces" (copies already on the plan stay).
     pub(super) fn delete_own_part(&mut self, id: &str) {
         let Some(path) = self.designer.file.clone() else { return };
-        let mut file = CustomFile::load(&path);
+        let Some(mut file) = self.read_own_parts(&path) else { return };
         if !file.remove(id) {
             return;
         }

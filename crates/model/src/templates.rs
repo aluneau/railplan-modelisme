@@ -64,7 +64,8 @@ impl Chain<'_> {
     }
 }
 
-/// Replace the layout's track with a template, centred on the table.
+/// Replace the layout's track with a template, centred on the table. The scenery stays; nothing
+/// changes when a piece is missing.
 /// `part("188")` must return the C-track part whose article ends in 188.
 pub fn build(
     layout: &mut Layout,
@@ -78,7 +79,14 @@ pub fn build(
     };
     let straight = get("188")?;
     let curve = get("130")?;
-    layout.clear();
+    // every piece is looked up before anything is taken away
+    let more = |names: &[&str]| names.iter().map(|k| get(k)).collect::<Result<Vec<_>, _>>();
+    let special = more(match template {
+        Template::Oval => &[],
+        Template::OvalWithSiding => &["611", "224", "977"],
+        Template::OvalWithPassingLoop => &["611", "612", "224", "172"],
+    })?;
+    layout.clear_track();
     let mut c = Chain { layout, at: Pose::new(Vec2::ZERO, 0.0) };
 
     match template {
@@ -89,40 +97,35 @@ pub fn build(
             c.repeat(&curve, 6);
         }
         Template::OvalWithSiding => {
-            let turnout = get("611")?;
-            let complement = get("224")?;
-            let bumper = get("977")?;
-            let t1 = c.put(&turnout, 0, 1);
+            let [turnout, complement, bumper] = &special[..] else { unreachable!() };
+            let t1 = c.put(turnout, 0, 1);
             c.repeat(&straight, 3);
             c.repeat(&curve, 6);
             c.repeat(&straight, 4);
             c.repeat(&curve, 6);
             c.at = c.layout.world_end(t1, 2).expect("diverging end");
-            c.put(&complement, 1, 0);
+            c.put(complement, 1, 0);
             c.repeat(&straight, 2);
-            c.put(&bumper, 0, 0);
+            c.put(bumper, 0, 0);
         }
         Template::OvalWithPassingLoop => {
-            let left = get("611")?;
-            let right = get("612")?;
-            let complement = get("224")?;
-            let short = get("172")?;
-            let t1 = c.put(&left, 0, 1);
-            c.put(&short, 0, 1);
+            let [left, right, complement, short] = &special[..] else { unreachable!() };
+            let t1 = c.put(left, 0, 1);
+            c.put(short, 0, 1);
             c.repeat(&straight, 1);
-            c.put(&short, 0, 1);
-            let t2 = c.put(&right, 1, 0);
+            c.put(short, 0, 1);
+            let t2 = c.put(right, 1, 0);
             c.repeat(&curve, 6);
-            c.put(&short, 0, 1);
+            c.put(short, 0, 1);
             c.repeat(&straight, 3);
-            c.put(&short, 0, 1);
+            c.put(short, 0, 1);
             c.repeat(&curve, 6);
             // the loop track, from both turnouts
             c.at = c.layout.world_end(t1, 2).expect("diverging end");
-            c.put(&complement, 1, 0);
+            c.put(complement, 1, 0);
             c.repeat(&straight, 1);
             c.at = c.layout.world_end(t2, 2).expect("diverging end");
-            c.put(&complement, 0, 1); // turns the other way to meet the loop
+            c.put(complement, 0, 1); // turns the other way to meet the loop
         }
     }
     layout.center_on_table();

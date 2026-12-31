@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
-pub const INCH: f64 = 25.4;
+pub use catalog::MM_PER_INCH as INCH;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Units {

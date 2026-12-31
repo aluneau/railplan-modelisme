@@ -79,6 +79,15 @@ pub struct PartDef {
 }
 
 impl PartDef {
+    /// The same track, to within the rounding of the files.
+    pub fn same_shape(&self, o: &PartDef) -> bool {
+        self.scale == o.scale
+            && self.segments.len() == o.segments.len()
+            && self.ends.len() == o.ends.len()
+            && self.ends.iter().zip(&o.ends).all(|(a, b)| a.pos.distance(b.pos) < 0.05)
+            && (self.length() - o.length()).abs() < 0.05
+    }
+
     pub fn bounds(&self) -> Bounds {
         self.segments.iter().chain(&self.outline()).fold(Bounds::EMPTY, |b, s| b.union(s.bounds()))
     }

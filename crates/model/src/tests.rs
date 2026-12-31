@@ -278,3 +278,52 @@ fn track_on_a_hidden_layer_stays_out_of_a_dxf() {
     l.layers[l.current_layer].visible = false;
     assert_eq!(dxf::export_dxf(&l), shown);
 }
+
+#[test]
+fn a_template_replaces_the_track_only() {
+    let cat = trix();
+    let mut l = Layout::default();
+    build(&mut l, Template::OvalWithSiding, lookup(&cat)).unwrap();
+    let id = l.parts[0].id;
+    let old: Vec<PartId> = l.parts.iter().map(|p| p.id).collect();
+    l.toggle_signal(id, 0);
+    l.set_height(id, 0, 20.0, None);
+    l.add_layer("Gare");
+    l.add_decor(decor::Shape::Dimension { a: Vec2::ZERO, b: Vec2::new(100.0, 0.0) }, 1);
+    let block = l.control.add_block();
+    l.control.toggle_block_part(block, id);
+    l.control.add_sensor(id, 0, 5.0);
+    l.control.motor_mut(id);
+    let route = l.control.add_button(Vec2::ZERO);
+    l.control.button_mut(route).unwrap().on.push(control::Order::Turnout { part: id, position: 1 });
+    let script = l.control.add_button(Vec2::ZERO);
+    l.control.button_mut(script).unwrap().on_script = "lumières".into();
+    let (decor, layers) = (l.decor.clone(), l.layers.clone());
+    // a piece is missing: nothing is lost
+    let before = l.clone();
+    let some = |k: &str| (k != "612").then(|| lookup(&cat)(k)).flatten();
+    assert!(build(&mut l, Template::OvalWithPassingLoop, some).is_err());
+    assert!(l == before);
+    build(&mut l, Template::Oval, lookup(&cat)).unwrap();
+    assert_eq!((&l.decor, &l.layers), (&decor, &layers));
+    assert!(l.parts.len() == 20 && l.parts.iter().all(|p| !old.contains(&p.id)));
+    assert!(l.signals.is_empty() && l.heights.is_empty());
+    let c = &l.control;
+    assert!(c.blocks.is_empty() && c.sensors.is_empty() && c.motors.is_empty());
+    assert_eq!(c.buttons.iter().map(|b| b.id).collect::<Vec<_>>(), [script]);
+}
+
+#[test]
+fn with_as_much_of_two_scales_one_answer_everywhere() {
+    let cat = trix();
+    let ho = Arc::new(cat.parts[0].clone());
+    let other = Arc::new(PartDef { id: "x".into(), scale: "N".into(), ..cat.parts[0].clone() });
+    for order in [[&ho, &other], [&other, &ho]] {
+        let mut l = Layout::default();
+        for d in order {
+            l.add_part(d, Pose::IDENTITY);
+        }
+        assert_eq!(l.main_scale().as_deref(), Some("HO"));
+        assert!(xtc_export::export_xtc(&l).contains("SCALE HO"));
+    }
+}

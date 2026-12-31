@@ -17,7 +17,7 @@ Implementation notes: `io` lives in `model` (JSON, `xtc.rs` import) and `app/exp
 (hand-written PDF, no dependency); the app uses the
 platform UI font (SF Pro / Inter / Noto) with variable-weight bold.
 
-Tests: about 320, passing on macOS and Linux (geometry property tests, catalogue, model, and headless egui UI tests that drive
+Tests: about 355, passing on macOS and Linux (geometry property tests, catalogue, model, and headless egui UI tests that drive
 mouse/keyboard via `egui_kittest`; all 46 XTrackCAD example layouts are imported and checked for
 lost joints). `RAILPLAN_SCREENS=<dir> cargo test -p railplan` also saves
 screenshots; `tools/shot.sh` captures the real window with `RAILPLAN_DEMO=loop,dark,…`.

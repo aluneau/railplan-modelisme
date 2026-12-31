@@ -170,6 +170,11 @@ fn num(v: f64) -> String {
     s.strip_suffix(".0").unwrap_or(&s).replace('.', lang::point())
 }
 
+/// A name as it can stand in a record, where tabs and line breaks separate things.
+fn one_line(s: &str) -> String {
+    s.replace(['\t', '\r', '\n'], " ").trim().to_owned()
+}
+
 impl Design {
     /// A part of this kind with sensible sizes for the scale (H0 sizes scaled by gauge).
     pub fn new(kind: ShapeKind, scale: &str) -> Design {
@@ -257,18 +262,30 @@ impl Design {
     }
 
     pub fn system_or_default(&self) -> String {
-        let s = self.system.trim();
-        if s.is_empty() { TITLE.to_owned() } else { s.to_owned() }
+        let s = one_line(&self.system);
+        if s.is_empty() { TITLE.to_owned() } else { s }
     }
 
     pub fn description_or_default(&self) -> String {
-        let s = self.description.trim();
-        if s.is_empty() { self.suggested_description() } else { s.to_owned() }
+        let s = one_line(&self.description);
+        if s.is_empty() { self.suggested_description() } else { s }
+    }
+
+    /// The description is the suggested one, in either language, or there is none: it follows the sizes.
+    pub fn follows_sizes(&self) -> bool {
+        let (now, own) = (lang::get(), one_line(&self.description));
+        let suggested = |l| {
+            lang::set(l);
+            self.suggested_description() == own
+        };
+        let yes = own.is_empty() || [lang::Lang::Fr, lang::Lang::En].into_iter().any(suggested);
+        lang::set(now);
+        yes
     }
 
     /// The catalogue key the part will have (as the parser makes it).
     pub fn id(&self) -> String {
-        let article = self.article.trim();
+        let article = one_line(&self.article);
         if article.is_empty() {
             format!("{}/{}", self.system_or_default(), self.description_or_default())
         } else {
@@ -340,7 +357,7 @@ impl Design {
             scale: self.scale.clone(),
             system: self.system_or_default(),
             description: self.description_or_default(),
-            article: self.article.trim().to_owned(),
+            article: one_line(&self.article),
             category: category(kind).to_owned(),
             kind,
             segments,
@@ -471,7 +488,7 @@ pub struct CustomFile {
 impl CustomFile {
     pub fn parse(text: &str) -> CustomFile {
         let mut file = CustomFile::default();
-        let mut pending: Option<Design> = None;
+        let mut mark: Option<&str> = None; // the line that holds the design of the next record
         let mut record: Option<(bool, String)> = None; // (written by railplan, text)
         for line in text.lines() {
             if let Some((ours, buf)) = record.as_mut() {
@@ -487,15 +504,28 @@ impl CustomFile {
                 }
                 continue;
             }
-            if let Some(json) = line.strip_prefix(MARK) {
-                pending = serde_json::from_str(json.trim()).ok();
+            if line.starts_with(MARK) {
+                mark = Some(line);
             } else if line.starts_with("TURNOUT") {
-                match pending.take() {
-                    Some(d) => {
+                let mark = mark.take();
+                let design = mark
+                    .and_then(|m| serde_json::from_str::<Design>(m[MARK.len()..].trim()).ok())
+                    .filter(|d| d.build().is_ok());
+                match design {
+                    Some(mut d) => {
+                        if d.description.trim().is_empty() {
+                            // the name it was given, whatever the language is now
+                            let title = crate::tokenize(line).into_iter().nth(2).unwrap_or_default();
+                            d.description = title.split('\t').nth(1).unwrap_or_default().to_owned();
+                        }
                         file.designs.push(d);
                         record = Some((true, String::new()));
                     }
-                    None => record = Some((false, format!("{line}\n"))),
+                    // not ours, or no longer possible to make: kept as it stands
+                    None => {
+                        let mark = mark.map(|m| format!("{m}\n")).unwrap_or_default();
+                        record = Some((false, format!("{mark}{line}\n")));
+                    }
                 }
             }
         }
@@ -503,8 +533,13 @@ impl CustomFile {
     }
 
     /// Read the file; a missing or unreadable file is an empty one.
-    pub fn load(path: &Path) -> CustomFile {
-        std::fs::read(path).map(|b| CustomFile::parse(&crate::decode(&b))).unwrap_or_default()
+    pub fn load(path: &Path) -> std::io::Result<CustomFile> {
+        match std::fs::read(path) {
+            Ok(b) => Ok(CustomFile::parse(&crate::decode(&b))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(CustomFile::default()),
+            // it holds pieces that saving over it would lose
+            Err(e) => Err(e),
+        }
     }
 
     /// The text of the parameter file.
@@ -542,8 +577,10 @@ impl CustomFile {
 
     /// Add a design, or replace the one with id `replacing`. Fails if the
     /// design does not build or another part already has its id.
-    pub fn upsert(&mut self, design: Design, replacing: Option<&str>) -> Result<PartDef, String> {
+    pub fn upsert(&mut self, mut design: Design, replacing: Option<&str>) -> Result<PartDef, String> {
         let def = design.build()?;
+        // the part is known by its description: it must not change with the language
+        design.description = def.description.clone();
         let slot = replacing.and_then(|r| self.designs.iter().position(|d| d.id() == r));
         if self.designs.iter().enumerate().any(|(i, d)| Some(i) != slot && d.id() == def.id) {
             return Err(lang::tr!(
@@ -778,7 +815,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("railplan-custom-{}", std::process::id()));
         let path = dir.join(FILE_NAME);
         back.save(&path).unwrap();
-        assert_eq!(CustomFile::load(&path), back);
+        assert_eq!(CustomFile::load(&path).unwrap(), back);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_name_with_a_tab_or_a_line_break_is_found_again() {
+        let mut d = design(ShapeKind::Straight);
+        (d.system, d.article, d.description) = ("A\tB".into(), "".into(), "une\tvoie\nneuve".into());
+        let (a, b) = round_trip(&d);
+        assert_eq!((a.id, a.description), (b.id, b.description));
+    }
+
+    #[test]
+    fn a_design_that_cannot_be_built_any_more_is_kept() {
+        let mut d = design(ShapeKind::Curve);
+        let text = CustomFile { designs: vec![d.clone()], foreign: vec![] }.to_xtp();
+        d.radius = 20.0;
+        let old = text.replace("\"radius\":360.0", "\"radius\":20.0");
+        assert_ne!(old, text);
+        let mut file = CustomFile::parse(&old);
+        file.upsert(design(ShapeKind::Straight), None).unwrap();
+        assert_eq!(parse_xtp(&file.to_xtp(), FILE_NAME).unwrap().parts.len(), 2);
     }
 }

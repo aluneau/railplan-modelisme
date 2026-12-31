@@ -7,7 +7,7 @@
 //! route, and the clearance wherever two tracks cross.
 
 use crate::network::{Network, Step};
-use crate::{EndRef, Layout, PartId};
+use crate::{EndRef, Layout, PartId, Structure};
 use geom::{Bounds, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -278,6 +278,15 @@ impl Elevations {
             }
         }
         out
+    }
+
+    /// The crossings to report. On a layout with heights, those too low. On a flat one, tracks that
+    /// cross on the same level, unless one was said to run on a bridge or in a tunnel: its heights are
+    /// still to come.
+    pub fn faults(&self, layout: &Layout) -> Vec<&Crossing> {
+        let flat = layout.heights.is_empty();
+        let apart = |id: PartId| layout.part(id).is_some_and(|p| p.structure != Structure::default());
+        self.crossings.iter().filter(|c| c.too_low && !(flat && (apart(c.lower) || apart(c.upper)))).collect()
     }
 
     /// Heights along the way a train would go from `start`, until the track

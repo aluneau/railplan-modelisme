@@ -92,13 +92,14 @@ impl Packet {
     }
 
     /// Basic accessory: 10AA-AAAA 1AAA-DAAR. User address 1 is DCC address 4;
-    /// `straight` (or a signal at clear) is R = 1.
-    pub fn accessory(user: u16, straight: bool) -> Packet {
-        let a = (user.clamp(1, MAX_ACCESSORY) + 3) % 2048;
+    /// `straight` (or a signal at clear) is R = 1. `None`: no decoder can have that address.
+    pub fn accessory(user: u32, straight: bool) -> Option<Packet> {
+        let user = u16::try_from(user).ok().filter(|u| (1..=MAX_ACCESSORY).contains(u))?;
+        let a = (user + 3) % 2048;
         let first = 0x80 | (a >> 2 & 0x3F) as u8;
         let high = !(a >> 8) as u8 & 0x07; // sent inverted
         let second = 0x80 | high << 4 | 0x08 | ((a & 3) as u8) << 1 | u8::from(straight);
-        Packet::new(vec![first, second])
+        Some(Packet::new(vec![first, second]))
     }
 
     /// Sent when there is nothing to say: the track signal also carries the power.
@@ -156,8 +157,15 @@ mod tests {
             (2044, 0b1011_1111, 0b1000_1110),
             (2045, 0b1000_0000, 0b1111_1000),
         ] {
-            assert_eq!(Packet::accessory(user, false).0[..2], [first, second], "address {user}");
-            assert_eq!(Packet::accessory(user, true).0[1], second | 1);
+            assert_eq!(Packet::accessory(user, false).unwrap().0[..2], [first, second], "address {user}");
+            assert_eq!(Packet::accessory(user, true).unwrap().0[1], second | 1);
+        }
+    }
+
+    #[test]
+    fn an_address_no_decoder_can_have_makes_no_packet() {
+        for a in [0, 2049, 65_536 + 12, u32::MAX] {
+            assert_eq!(Packet::accessory(a, true), None, "{a}");
         }
     }
 }

@@ -845,7 +845,10 @@ fn table_shapes_and_board_editing_on_the_plan() {
     assert_eq!(h.state().layout.table.boards.len(), 2);
     h.get_by_label_contains("2 planches");
     // edit on the plan: add a 120 × 60 board to the right
-    h.get_by_label("Modifier la table sur le plan").click();
+    let button = "Modifier la table sur le plan";
+    h.get_by_label(button).scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label(button).click();
     h.run_steps(2);
     h.get_by_label("+ Ajouter une planche").click();
     h.run_steps(4);
@@ -1278,7 +1281,7 @@ fn dcc_sends_packets_and_diagrams_throw_turnouts() {
     h.run_steps(3);
     assert_eq!(h.state().run.sim.position(id), 1);
     let sent = h.state().elec.power.sent[0].clone();
-    assert_eq!(sent.packet, model::dcc::Packet::accessory(12, false));
+    assert_eq!(sent.packet, model::dcc::Packet::accessory(12, false).unwrap());
     // emergency stop
     h.state_mut().elec.sheets = false;
     h.run_steps(2);
@@ -2351,4 +2354,502 @@ fn a_price_of_flexible_track_typed_before_scales_still_counts() {
     assert_eq!(s.price("Voie flexible/HO"), Some(6.5));
     s.prices.insert("Voie flexible/N".into(), 5.0);
     assert_eq!((s.price("Voie flexible/N"), s.price("Trix C-Track/62188")), (Some(5.0), None));
+}
+
+#[test]
+fn trains_come_back_where_they_stood_after_going_back_to_the_saved_version() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    let path = std::env::temp_dir().join(format!("railplan-revert-trains-{}.json", std::process::id()));
+    h.state().layout.save(&path).unwrap();
+    h.state_mut().open_path(&path);
+    h.run_steps(2);
+    let place = |h: &mut Harness<'_, RailApp>, i: usize| {
+        let app = h.state_mut();
+        let net = app.network().clone();
+        let at = app.layout.world_segments(&app.layout.parts[i])[0].point_at(50.0);
+        app.run.sim.place(&net, at, 0).unwrap();
+    };
+    place(&mut h, 3);
+    let stood = |h: &mut Harness<'_, RailApp>| h.state_mut().document().trains;
+    let before = stood(&mut h);
+    assert_eq!(before.len(), 1);
+    h.state_mut().revert();
+    h.run_steps(3);
+    assert!(h.state().run.sim.trains.is_empty(), "the file has no train");
+    place(&mut h, 10);
+    let after = stood(&mut h);
+    command(&mut h, Key::Z);
+    assert_eq!(stood(&mut h), before);
+    h.state_mut().redo();
+    h.run_steps(2);
+    assert_eq!(stood(&mut h), after, "and the way back too");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_template_keeps_the_scenery_and_one_undo_brings_everything_back() {
+    let mut h = harness();
+    operate(&mut h, Template::Oval);
+    h.state_mut().demo_trains();
+    h.state_mut().run.playing = false;
+    h.state_mut().edit(|l| {
+        let shape = model::decor::Shape::Text { at: Vec2::ZERO, text: "Gare".into(), size: 20.0, angle: 0.0 };
+        l.add_decor(shape, 0);
+        l.control.add_block();
+    });
+    h.run_steps(2);
+    let before = h.state_mut().document();
+    assert!(!before.trains.is_empty() && !before.signals.is_empty());
+    h.state_mut().apply_template(Template::OvalWithSiding);
+    h.run_steps(3);
+    let l = &h.state().layout;
+    assert_eq!(l.decor, before.decor);
+    assert!(l.signals.is_empty() && l.control.is_empty() && h.state().run.sim.trains.is_empty());
+    h.state_mut().undo();
+    h.run_steps(2);
+    let mut after = h.state_mut().document();
+    let trains = std::mem::take(&mut after.trains);
+    assert_eq!(trains.len(), before.trains.len());
+    for (a, b) in trains.iter().zip(&before.trains) {
+        assert!(a.name == b.name && a.head.distance(b.head) < 5.0, "{a:?} {b:?}");
+    }
+    let mut before = before;
+    before.trains.clear();
+    assert!(after == before);
+}
+
+#[test]
+fn a_template_that_cannot_be_built_changes_nothing() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(2);
+    let app = h.state_mut();
+    app.cat.lib.entries.clear();
+    app.cat.idx = None;
+    let (l, rev) = (app.layout.clone(), app.rev);
+    app.apply_template(Template::Oval);
+    assert!(app.layout == l && app.rev == rev);
+}
+
+#[test]
+fn the_paste_menu_asks_the_system_for_its_clipboard() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    let ids: Vec<_> = h.state().layout.parts.iter().take(2).map(|p| p.id).collect();
+    let text = h.state().layout.extract(&ids).to_json();
+    h.run_steps(2);
+    // nothing was copied in this window
+    let paste = |h: &mut Harness<'_, RailApp>| {
+        h.get_by_label("Édition ▾").click();
+        h.run_steps(2);
+        h.get_by_label_contains("Coller").click();
+        h.step();
+        let asked = |c: &egui::ViewportCommand| matches!(c, egui::ViewportCommand::RequestPaste);
+        assert!(h.output().viewport_output.values().any(|v| v.commands.iter().any(asked)));
+    };
+    paste(&mut h);
+    h.event(egui::Event::Paste(text));
+    h.run_steps(8);
+    assert_eq!(h.state().layout.parts.len(), 22);
+    paste(&mut h);
+    h.run_steps(8);
+    assert_eq!(h.state().layout.parts.len(), 22);
+    h.get_by_label_contains("Rien à coller");
+}
+
+#[test]
+fn tracks_crossing_on_the_same_level_are_in_the_checks() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::Oval);
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("même niveau").is_none());
+    let id = {
+        let app = h.state_mut();
+        let straight = app.catalog_parts().iter().find(|p| p.article == "62188").unwrap().clone();
+        let p = app.layout.parts[1].clone();
+        let mid = app.layout.world_segments(&p)[0].point_at(90.0);
+        let at = geom::Pose::new(mid - Vec2::new(0.0, 94.0), std::f64::consts::FRAC_PI_2);
+        app.edit(|l| l.add_part(&straight, at))
+    };
+    h.run_steps(2);
+    h.get_by_label_contains("1 croisement de voies au même niveau");
+    // on a bridge, its heights are still to be set
+    h.state_mut()
+        .edit(|l| l.parts.iter_mut().filter(|p| p.id == id).for_each(|p| p.structure = model::Structure::Bridge));
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("même niveau").is_none());
+}
+
+#[test]
+fn an_address_out_of_range_is_shown_and_left_alone() {
+    let mut h = harness();
+    h.state_mut().apply_template(Template::OvalWithPassingLoop);
+    let l = &h.state().layout;
+    let id = l.parts.iter().find(|p| l.def_of(p).routes.len() > 1).unwrap().id;
+    h.state_mut().edit(|l| l.control.motor_mut(id).address = 5000);
+    h.state_mut().selection = vec![id];
+    h.run_steps(4);
+    assert_eq!(h.state().layout.control.motor(id).unwrap().address, 5000, "looking changes nothing");
+    h.get_by_label_contains("hors limites (1 à 2048)");
+}
+
+// ---------------------------------------------------------------- table, scenery, own pieces, 3D: what a review found
+
+fn edit_table(h: &mut Harness<'_, RailApp>, boards: usize) {
+    let button = "Modifier la table sur le plan";
+    h.get_by_label(button).scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label(button).click();
+    h.run_steps(2);
+    assert!(h.state().table_ui.edit);
+    while h.state().layout.table.boards.len() < boards {
+        h.state_mut().add_board();
+    }
+    h.run_steps(4);
+}
+
+#[test]
+fn deleting_after_undoing_an_added_board_does_not_crash() {
+    let mut h = harness();
+    edit_table(&mut h, 3);
+    assert_eq!(h.state().table_ui.sel, Some(2));
+    command(&mut h, Key::Z);
+    assert_eq!(h.state().layout.table.boards.len(), 2);
+    press(&mut h, Key::Backspace);
+    press(&mut h, Key::R);
+    assert_eq!(h.state().layout.table.boards.len(), 2, "no board is chosen any more");
+}
+
+#[test]
+fn a_board_removed_while_it_is_dragged_is_let_go() {
+    let mut h = harness();
+    edit_table(&mut h, 2);
+    let at = h.state().cam.to_screen(h.state().layout.table.boards[1].center());
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.hover_at(at + UVec2::new(30.0, 0.0));
+    h.run_steps(1);
+    press(&mut h, Key::Backspace);
+    h.hover_at(at + UVec2::new(60.0, 0.0));
+    h.run_steps(2);
+    h.drop_at(at + UVec2::new(60.0, 0.0));
+    h.run_steps(2);
+    assert_eq!(h.state().layout.table.boards.len(), 1);
+}
+
+#[test]
+fn two_table_fields_dragged_in_turn_are_two_undo_steps() {
+    let mut h = harness();
+    let before = h.state().layout.table.clone();
+
+    for (label, k) in [("180 cm", 1), ("90 cm", 2)] {
+        let r = h.get_by_value(label).rect().center();
+        drag(&mut h, r, r + UVec2::new(40.0, 0.0));
+        assert_ne!(h.state().layout.table, before, "field {k}");
+    }
+    let both = h.state().layout.table.clone();
+    h.state_mut().undo();
+    let one = h.state().layout.table.clone();
+    assert!(one != both && one != before, "only the last field goes back");
+    h.state_mut().undo();
+    assert_eq!(h.state().layout.table, before);
+}
+
+#[test]
+fn a_board_of_any_outline_is_resized_by_its_corners() {
+    let mut h = harness();
+    h.state_mut().edit(|l| {
+        let l_shape = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 400.0), (400.0, 400.0), (400.0, 800.0), (0.0, 800.0)];
+        let pts: Vec<Vec2> = l_shape.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
+        l.table.boards = vec![model::table::board_from_outline(&pts)];
+        l.table.shape = None;
+    });
+    edit_table(&mut h, 1);
+    h.state_mut().table_ui.sel = Some(0);
+    h.state_mut().fit_pending = true;
+    h.run_steps(3);
+    let (from, to) = {
+        let cam = &h.state().cam;
+        (cam.to_screen(Vec2::new(1000.0, 800.0)), cam.to_screen(Vec2::new(1200.0, 800.0)))
+    };
+    drag(&mut h, from, to);
+    let b = &h.state().layout.table.boards[0];
+    assert_eq!((b.pos, b.width, b.depth), (Vec2::ZERO, 1200.0, 800.0));
+    assert!((b.outline.as_ref().unwrap()[1].x - 1200.0).abs() < 1e-6);
+}
+
+fn two_houses(h: &mut Harness<'_, RailApp>) -> (u64, u64) {
+    decor_mode(h);
+    let house = |x: f64| model::decor::Shape::Rect {
+        center: Vec2::new(x, 450.0),
+        w: 120.0,
+        h: 80.0,
+        angle: 0.0,
+        preset: model::decor::Preset::Building,
+        label: String::new(),
+    };
+    let ids = h.state_mut().edit(|l| (l.add_decor(house(700.0), 0), l.add_decor(house(1000.0), 0)));
+    h.run_steps(2);
+    ids
+}
+
+fn decor_center(h: &Harness<'_, RailApp>, id: u64) -> Vec2 {
+    h.state().layout.decor.iter().find(|d| d.id == id).unwrap().shape.bounds().center()
+}
+
+#[test]
+fn dragging_the_second_of_two_chosen_items_does_not_make_them_jump() {
+    let mut h = harness();
+    let (a, b) = two_houses(&mut h);
+    (h.state_mut().decor.sel, h.state_mut().decor.more) = (Some(a), vec![b]);
+    h.run_steps(20);
+    let (from, to) = {
+        let cam = &h.state().cam;
+        (cam.to_screen(Vec2::new(1000.0, 450.0)), cam.to_screen(Vec2::new(1050.0, 450.0)))
+    };
+    drag(&mut h, from, to);
+    for (id, x) in [(a, 750.0), (b, 1050.0)] {
+        assert!(decor_center(&h, id).distance(Vec2::new(x, 450.0)) < 3.0, "{:?}", decor_center(&h, id));
+    }
+}
+
+#[test]
+fn chosen_scenery_is_duplicated_together() {
+    let mut h = harness();
+    let (a, b) = two_houses(&mut h);
+    h.state_mut().edit(|l| l.group_all(&[], &[a, b], true));
+    h.state_mut().choose_decor(Some(a));
+    command(&mut h, Key::D);
+    let l = &h.state().layout;
+    assert_eq!(l.decor.len(), 4);
+    let new = h.state().decor_chosen();
+    assert!(new.len() == 2 && !new.contains(&a) && !new.contains(&b));
+    assert_eq!(l.with_all_mates(&[], &new[..1]).1.len(), 2, "grouped like the first ones, but apart from them");
+}
+
+#[test]
+fn delete_on_a_handle_of_a_bezier_curve_keeps_the_line() {
+    let mut h = harness();
+    decor_mode(&mut h);
+    let id = h.state_mut().edit(|l| {
+        let pts = [(400.0, 400.0), (600.0, 500.0), (800.0, 400.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        let shape = model::decor::Shape::Line { pts, width: 3.0, color: model::decor::Rgba([0, 0, 0, 255]) };
+        let id = l.add_decor(shape, 0);
+        l.decor_mut(id).unwrap().set_join(model::decor::Join::Bezier);
+        id
+    });
+    h.state_mut().decor.sel = Some(id);
+    h.state_mut().decor.point = Some(1);
+    h.run_steps(1);
+    press(&mut h, Key::Backspace);
+    assert_eq!(h.state().layout.decor.len(), 1, "a handle is not a point");
+    h.state_mut().decor.point = Some(3);
+    press(&mut h, Key::Backspace);
+    assert_eq!(h.state().layout.decor[0].shape.handles().len(), 4, "a point goes with its handles");
+}
+
+#[test]
+fn the_line_style_of_the_panel_leaves_the_rest_of_the_item() {
+    use model::decor::{Dash, Style};
+    let mut h = harness();
+    let (a, _) = two_houses(&mut h);
+    h.state_mut().edit(|l| l.decor_mut(a).unwrap().style = Style { dash: Dash::Dotted, ..Default::default() });
+    h.state_mut().decor.sel = Some(a);
+    h.run_steps(3);
+    h.get_all_by_label("Contour seul").next().unwrap().click();
+    h.run_steps(3);
+    let s = h.state().layout.decor[0].style;
+    assert!(s.outline && s.dash == Dash::Dotted, "{s:?}");
+}
+
+#[test]
+fn what_is_on_a_layer_just_locked_is_no_longer_chosen() {
+    let mut h = harness();
+    let (a, _) = two_houses(&mut h);
+    h.state_mut().choose_decor(Some(a));
+    h.run_steps(2);
+    h.get_by_label("Libre").scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label("Libre").click();
+    h.run_steps(2);
+    assert!(h.state().layout.layers[0].locked);
+    press(&mut h, Key::Backspace);
+    assert_eq!(h.state().layout.decor.len(), 2, "a locked layer cannot be changed");
+    // nor by choosing everything in Build mode
+    h.state_mut().set_mode(Mode::Build);
+    h.run_steps(2);
+    command(&mut h, Key::A);
+    press(&mut h, Key::Backspace);
+    assert_eq!(h.state().layout.parts.len(), 20);
+}
+
+#[test]
+fn an_own_piece_is_found_again_in_the_other_language() {
+    use catalog::custom::{Design, ShapeKind};
+    let mut h = harness();
+    let path = own_parts_file(&mut h, "language");
+    h.state_mut().open_part_designer(None);
+    h.state_mut().designer.design = Design::new(ShapeKind::Curve, "HO");
+    h.state_mut().save_designed_part(true);
+    h.run_steps(2);
+    let id = h.state().layout.parts[0].def.clone();
+    lang::set(lang::Lang::En);
+    h.state_mut().open_part_designer(Some(&id));
+    let editing = h.state().designer.editing.clone();
+    h.state_mut().designer.design.radius = 500.0;
+    h.state_mut().save_designed_part(false);
+    lang::set(lang::Lang::Fr);
+    assert_eq!(editing.as_deref(), Some(id.as_str()));
+    let parts = catalog::Catalog::load(&path).unwrap().parts;
+    assert_eq!(parts.len(), 1, "changed, not added");
+    assert_eq!(parts[0].description, "Curve R=500 mm 30°", "the description follows the sizes");
+    assert_eq!(h.state().layout.parts[0].def, parts[0].id);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn an_own_piece_with_fewer_ends_takes_along_what_stood_on_them() {
+    use catalog::custom::{Design, ShapeKind};
+    let mut h = harness();
+    let path = own_parts_file(&mut h, "ends");
+    h.state_mut().open_part_designer(None);
+    h.state_mut().designer.design = Design { article: "T1".into(), ..Design::new(ShapeKind::TurnoutLeft, "HO") };
+    h.state_mut().save_designed_part(true);
+    h.run_steps(2);
+    let id = h.state().layout.parts[0].id;
+    h.state_mut().edit(|l| {
+        l.toggle_signal(id, 2);
+        l.toggle_signal(id, 1);
+        l.set_height(id, 2, 40.0, None);
+        l.control.motor_mut(id);
+        l.control.add_sensor(id, 1, 20.0);
+    });
+    h.run_steps(2);
+    let key = h.state().layout.parts[0].def.clone();
+    h.state_mut().open_part_designer(Some(&key));
+    h.state_mut().designer.design.kind = ShapeKind::Straight;
+    h.state_mut().save_designed_part(false);
+    h.run_steps(2);
+    for mode in [Mode::Relief, Mode::Decor, Mode::Operate] {
+        h.state_mut().set_mode(mode);
+        h.run_steps(3);
+    }
+    press(&mut h, Key::M);
+    h.run_steps(3);
+    let l = &h.state().layout;
+    assert_eq!(l.signals.iter().map(|s| s.end).collect::<Vec<_>>(), [1]);
+    assert!(l.heights.is_empty() && l.control.motors.is_empty() && l.control.sensors.is_empty());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn an_own_piece_does_not_take_the_place_of_a_piece_of_the_trade() {
+    use catalog::custom::{Design, ShapeKind};
+    let mut h = harness();
+    let path = own_parts_file(&mut h, "clash");
+    h.state_mut().apply_template(Template::Oval);
+    // one own piece, so that My pieces can be on show
+    h.state_mut().open_part_designer(None);
+    h.state_mut().designer.design = Design::new(ShapeKind::Straight, "HO");
+    h.state_mut().save_designed_part(false);
+    assert!(h.state().showing_own_parts());
+    let before = h.state().layout.clone();
+    let mut d = Design::new(ShapeKind::Straight, "HO");
+    (d.system, d.article, d.length) = ("Trix C-Track".into(), "62188".into(), 60.0);
+    h.state_mut().open_part_designer(None);
+    h.state_mut().designer.design = d;
+    h.state_mut().save_designed_part(false);
+    assert!(h.state().layout == before, "the oval keeps its track");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn clicks_in_3d_choose_as_on_the_plan() {
+    let mut h = harness();
+    oval(&mut h);
+    let ids: Vec<PartId> = h.state().layout.parts.iter().map(|p| p.id).collect();
+    h.state_mut().edit(|l| {
+        l.group(&ids[1..3]);
+        let top = l.add_layer("Fixe");
+        l.set_parts_layer(&ids[12..13], top);
+        l.layers[top].locked = true;
+    });
+    press(&mut h, Key::M);
+    let at = |h: &Harness<'_, RailApp>, i: usize| {
+        let l = &h.state().layout;
+        in_3d(h, l.world_segments(&l.parts[i])[0].point_at(94.0), 0.0)
+    };
+    let p = at(&h, 1);
+    click_canvas(&mut h, p);
+    assert_eq!(h.state().selection.len(), 2, "the group");
+    let p = at(&h, 13);
+    let shift = egui::Modifiers::SHIFT;
+    h.hover_at(p);
+    h.event_modifiers(egui::Event::PointerMoved(p), shift);
+    for pressed in [true, false] {
+        let button = egui::PointerButton::Primary;
+        h.event_modifiers(egui::Event::PointerButton { pos: p, button, pressed, modifiers: shift }, shift);
+        h.step();
+    }
+    h.run_steps(2);
+    assert_eq!(h.state().selection.len(), 3, "⇧ adds");
+    let p = at(&h, 12);
+    click_canvas(&mut h, p);
+    assert!(!h.state().selection.contains(&ids[12]), "locked");
+}
+
+#[test]
+fn the_3d_view_follows_the_theme_and_the_view_menu() {
+    let mut h = harness();
+    two_houses(&mut h);
+    h.state_mut().set_mode(Mode::Build);
+    h.state_mut().toggle_3d();
+    h.run_steps(3);
+    let size = |h: &mut Harness<'_, RailApp>| {
+        h.state_mut().build_scene();
+        (h.state().view3d.mesh().vertices(), h.state().view3d.scenes())
+    };
+    let (with, n) = size(&mut h);
+    h.state_mut().settings.show.scenery = false;
+    let (without, _) = size(&mut h);
+    assert!(without < with, "hidden scenery is hidden in 3D too");
+    let n = n + 1;
+    h.state_mut().pal.dark ^= true;
+    assert_eq!(size(&mut h).1, n + 1, "the floor takes the colour of the theme");
+}
+
+#[test]
+fn the_legs_of_a_board_in_l_stand_under_it() {
+    let mut h = harness();
+    h.state_mut().edit(|l| {
+        let l_shape = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 400.0), (400.0, 400.0), (400.0, 800.0), (0.0, 800.0)];
+        let pts: Vec<Vec2> = l_shape.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
+        l.table.boards = vec![model::table::board_from_outline(&pts)];
+    });
+    h.state_mut().build_scene();
+    let leg = |x: f32, y: f32| {
+        let on = |v: &[f32]| ((v[0] - x).abs() - 22.0).abs() < 0.1 && ((v[1] - y).abs() - 22.0).abs() < 0.1;
+        h.state().view3d.mesh().data.chunks(10).any(on)
+    };
+    assert!(leg(45.0, 45.0) && leg(955.0, 45.0) && leg(45.0, 755.0));
+    assert!(!leg(955.0, 755.0), "there is no board there");
+}
+
+#[test]
+fn own_pieces_that_cannot_be_read_are_not_written_over() {
+    use catalog::custom::{Design, ShapeKind};
+    let mut h = harness();
+    let path = own_parts_file(&mut h, "unreadable");
+    // a folder in its place: there, and impossible to read
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    h.state_mut().open_part_designer(None);
+    h.state_mut().designer.design = Design::new(ShapeKind::Straight, "HO");
+    h.state_mut().save_designed_part(false);
+    h.run_steps(2);
+    h.get_by_label_contains("ne peut pas être lu");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }

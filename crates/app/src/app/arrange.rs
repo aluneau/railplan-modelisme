@@ -648,12 +648,7 @@ impl RailApp {
         let Some(path) = self.saving.file.clone() else { return };
         match Layout::load(&path) {
             Ok(l) => {
-                self.edit(|now| *now = l);
-                self.reset_live();
-                self.selection.clear();
-                self.build.active_end = None;
-                self.build.last_attach = None;
-                self.decor.sel = None;
+                self.replace_document(l);
                 self.mark_saved();
                 self.notify(
                     keys(lang::tr!(

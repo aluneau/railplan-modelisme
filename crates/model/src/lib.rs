@@ -455,6 +455,22 @@ impl Layout {
         self.power.reversers.clear();
     }
 
+    /// Take all the track away with what goes with it: signals, heights, trains, blocks, sensors, motors
+    /// and the routes of the buttons. Scenery, layers, table, background and notes stay.
+    pub fn clear_track(&mut self) {
+        self.parts.clear();
+        self.trains.clear();
+        self.turnouts.clear();
+        // a button that only set a route has nothing left to do
+        self.control
+            .buttons
+            .retain(|b| b.on.is_empty() && b.off.is_empty() || !b.on_script.is_empty() || !b.off_script.is_empty());
+        self.prune_defs();
+        self.prune_signals();
+        self.control.blocks.clear();
+        self.power.reversers.clear();
+    }
+
     /// Delete a block, and its loop module with it: the next block may take its number.
     pub fn remove_block(&mut self, id: u32) {
         self.control.remove_block(id);

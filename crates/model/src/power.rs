@@ -361,8 +361,10 @@ impl Power {
 
     /// A turnout or a signal is told to move.
     pub fn send_accessory(&mut self, address: u32, straight: bool, what: String) {
-        if self.on && address <= u32::from(crate::dcc::MAX_ACCESSORY) {
-            self.send(what, Packet::accessory(address as u16, straight));
+        if self.on
+            && let Some(p) = Packet::accessory(address, straight)
+        {
+            self.send(what, p);
         }
     }
 

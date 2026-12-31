@@ -42,7 +42,7 @@ pub fn paper(name: &str) -> Paper {
 }
 const MARGIN: f64 = 10.0;
 const OVERLAP: f64 = 10.0;
-const PT_PER_MM: f64 = 72.0 / 25.4;
+const PT_PER_MM: f64 = 72.0 / catalog::MM_PER_INCH;
 
 /// One page's drawing commands, in millimetres from the bottom-left corner.
 struct Page {

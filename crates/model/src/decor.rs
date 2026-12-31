@@ -2,6 +2,7 @@
 //! zones, lines, the layers they and the track sit on, and a background image.
 
 use crate::Layout;
+use crate::table::point_in_polygon;
 use geom::{Bounds, Vec2};
 use serde::{Deserialize, Serialize};
 
@@ -338,7 +339,8 @@ pub fn rounded(pts: &[Vec2], closed: bool, radius: f64) -> Vec<Vec2> {
 pub fn arc_through(a: Vec2, b: Vec2, c: Vec2) -> Vec<Vec2> {
     let (u, v) = (b - a, c - a);
     let cross = 2.0 * u.cross(v);
-    if cross.abs() < 1e-3 * u.length() * v.length() {
+    // also when points fall together
+    if cross.abs() <= 1e-3 * u.length() * v.length() {
         return vec![a, b, c];
     }
     let (uu, vv) = (u.dot(u), v.dot(v));
@@ -483,6 +485,11 @@ impl Decor {
             let (d, e) = (mid(a, b), mid(b, c));
             pts.splice(i - 2..i, [a, d, mid(d, e), e, c]);
         }
+    }
+
+    /// Point `i` is one of the two handles of a point of a Bézier curve.
+    pub fn is_curve_handle(&self, i: usize) -> bool {
+        self.beziers() && !i.is_multiple_of(3)
     }
 
     /// Take a point away, with its handles. Refused when too few would be left.
@@ -698,10 +705,11 @@ impl Shape {
     pub fn bounds(&self) -> Bounds {
         let mut b = Bounds::EMPTY;
         match self {
-            Shape::Text { at, text, size, .. } => {
-                let w = text.chars().count() as f64 * size * 0.55;
-                b.include(*at - Vec2::new(w / 2.0, size / 2.0));
-                b.include(*at + Vec2::new(w / 2.0, size / 2.0));
+            Shape::Text { at, text, size, angle } => {
+                let half = text_size(text, *size) * 0.5;
+                for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    b.include(*at + Vec2::new(x * half.x, y * half.y).rotate(*angle));
+                }
             }
             Shape::Dimension { a, b: c } => {
                 b.include(*a);
@@ -732,7 +740,10 @@ impl Shape {
     /// True when `p` is on (or within `tol` mm of) the shape.
     pub fn hit(&self, p: Vec2, tol: f64) -> bool {
         match self {
-            Shape::Text { .. } => self.bounds().expand(tol).contains(p),
+            Shape::Text { at, text, size, angle } => {
+                let (q, half) = ((p - *at).rotate(-angle), text_size(text, *size) * 0.5);
+                q.x.abs() <= half.x + tol && q.y.abs() <= half.y + tol
+            }
             Shape::Dimension { a, b } => geom::Segment::Line { a: *a, b: *b }.distance_to(p) <= tol,
             Shape::Line { pts, width, .. } => {
                 pts.windows(2).any(|w| geom::Segment::Line { a: w[0], b: w[1] }.distance_to(p) <= tol + width / 2.0)
@@ -740,7 +751,7 @@ impl Shape {
             Shape::Circle { center, radius, .. } => center.distance(p) <= radius + tol,
             Shape::Rect { .. } | Shape::Polygon { .. } => {
                 let pts = self.outline();
-                inside(&pts, p)
+                point_in_polygon(p, &pts)
                     || pts
                         .iter()
                         .zip(pts.iter().cycle().skip(1))
@@ -802,22 +813,14 @@ impl Shape {
     }
 }
 
+/// Width and height of a text before it is turned, near enough for any font (mm).
+pub fn text_size(text: &str, size: f64) -> Vec2 {
+    Vec2::new(text.chars().count() as f64 * size * 0.55, size)
+}
+
 /// The figure written on a dimension line.
 pub fn dimension_text(a: Vec2, b: Vec2) -> String {
     crate::units::len(a.distance(b))
-}
-
-/// Point in polygon (even-odd rule).
-pub fn inside(poly: &[Vec2], p: Vec2) -> bool {
-    let mut c = false;
-    let n = poly.len();
-    for i in 0..n {
-        let (a, b) = (poly[i], poly[(i + n - 1) % n]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            c = !c;
-        }
-    }
-    c
 }
 
 impl Layout {
@@ -892,6 +895,12 @@ impl Layout {
         };
         self.parts.iter_mut().for_each(|p| fix(&mut p.layer));
         self.decor.iter_mut().for_each(|d| fix(&mut d.layer));
+        fix(&mut self.current_layer);
+    }
+
+    /// The track that can be changed: on a layer neither hidden nor locked.
+    pub fn usable_parts(&self) -> Vec<crate::PartId> {
+        self.parts.iter().filter(|p| self.layer_usable(p.layer)).map(|p| p.id).collect()
     }
 
     pub fn set_parts_layer(&mut self, ids: &[crate::PartId], layer: usize) {
@@ -925,7 +934,7 @@ mod tests {
         t.translate(Vec2::new(10.0, 5.0));
         assert!(t.hit(Vec2::new(10.0, 5.0), 0.0));
         let poly = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0)];
-        assert!(inside(&poly, Vec2::new(2.0, 2.0)) && !inside(&poly, Vec2::new(8.0, 8.0)));
+        assert!(point_in_polygon(Vec2::new(2.0, 2.0), &poly) && !point_in_polygon(Vec2::new(8.0, 8.0), &poly));
     }
 
     #[test]
@@ -1033,5 +1042,38 @@ mod tests {
         assert!(d.remove_point(0) && !d.remove_point(0));
         d.set_join(Join::Straight);
         assert_eq!(d.shape.handles().len(), 2);
+    }
+
+    #[test]
+    fn a_turned_text_is_picked_where_it_shows() {
+        let t = Shape::Text {
+            at: Vec2::ZERO,
+            text: "Gare centrale".into(),
+            size: 20.0,
+            angle: std::f64::consts::FRAC_PI_2,
+        };
+        assert!(t.hit(Vec2::new(0.0, 60.0), 1.0) && !t.hit(Vec2::new(60.0, 0.0), 1.0));
+        let size = t.bounds().size();
+        assert!(size.y > 100.0 && size.x < 30.0, "{size:?}");
+    }
+
+    #[test]
+    fn an_arc_whose_points_fall_together_stays_on_the_plan() {
+        let (a, b) = (Vec2::new(10.0, 10.0), Vec2::new(50.0, 20.0));
+        for p in [[a, b, a], [a, a, b], [a, b, b], [a, a, a]] {
+            let arc = arc_through(p[0], p[1], p[2]);
+            assert!(arc.iter().all(|q| q.x.is_finite() && q.y.is_finite()), "{p:?}: {arc:?}");
+        }
+    }
+
+    #[test]
+    fn deleting_a_layer_keeps_the_active_one() {
+        let mut l = Layout::default();
+        let (a, b) = (l.add_layer("A"), l.add_layer("B"));
+        l.current_layer = b;
+        l.remove_layer(a);
+        assert_eq!(l.layers[l.current_layer].name, "B");
+        l.remove_layer(l.current_layer);
+        assert_eq!(l.current_layer, 0);
     }
 }

@@ -55,10 +55,10 @@ d'origine.
 | Outil | Rôle |
 | --- | --- |
 | `list_catalogs`, `search_parts` | catalogues disponibles, recherche de pièces |
-| `new_layout`, `apply_template` | nouveau réseau (taille de table, catalogue), modèles d'ovales |
+| `new_layout`, `apply_template` | nouveau réseau (taille de table, catalogue), modèles d'ovales (ils remplacent la voie, le décor reste) |
 | `add_part`, `attach_part`, `extend` | poser des pièces ; `extend` pose une suite comme `S S C C C C G:2 S` |
 | `remove_parts`, `move_parts`, `rotate_parts`, `center_layout` | modifier |
-| `get_layout`, `check_layout` | décrire, vérifier (circuit fermé, jonctions, table, pentes) |
+| `get_layout`, `check_layout` | décrire, vérifier (circuit fermé, jonctions, table, pentes, voies qui se croisent au même niveau) |
 | `get_parts_list`, `shopping_list` | liste des pièces, liens de recherche chez les vendeurs |
 | `set_height`, `add_signal` | hauteurs (pentes), signaux |
 | `save_layout`, `open_layout`, `open_in_railplan` | fichiers `.json` (et import `.xtc`), ouverture dans railplan |

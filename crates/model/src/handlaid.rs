@@ -445,13 +445,13 @@ fn scale_shape(s: &mut Shape, k: f64) {
 }
 
 impl Layout {
-    /// The scale most of the track is in.
+    /// The scale most of the track is in; of two as common, the first in the alphabet.
     pub fn main_scale(&self) -> Option<String> {
         let mut count: BTreeMap<&str, usize> = BTreeMap::new();
         for p in &self.parts {
             *count.entry(&self.def_of(p).scale).or_default() += 1;
         }
-        count.into_iter().max_by_key(|(_, n)| *n).map(|(s, _)| s.to_owned())
+        count.into_iter().rev().max_by_key(|(_, n)| *n).map(|(s, _)| s.to_owned())
     }
 
     /// How much smaller or larger everything gets from one scale to another: H0 to N, 0.54.

@@ -142,13 +142,15 @@ pub fn fr(v: f64, decimals: usize) -> String {
 }
 
 /// A number field that shows a decimal comma, and accepts a comma or a point,
-/// with or without the unit.
+/// with or without the unit. A value out of its range is shown as it is: looking at a field must
+/// not change the layout.
 pub fn num<N: egui::emath::Numeric>(v: &mut N) -> egui::DragValue<'_> {
     egui::DragValue::new(v)
         .custom_formatter(|v, decimals| {
             egui::emath::format_with_decimals_in_range(v, decimals).replace('.', lang::point())
         })
         .custom_parser(parse_num)
+        .clamp_existing_to_range(false)
 }
 
 /// Names for the lists that screen readers announce.
@@ -198,6 +200,7 @@ fn unit_field<'a>(
         *mm / k
     })
     .range(range.start() / k..=range.end() / k)
+    .clamp_existing_to_range(false)
     .speed(if inches {
         0.05
     } else if k == 1.0 {

@@ -311,7 +311,7 @@ impl Shape {
         let (w, d) = (self.width.max(1.0), self.depth.max(1.0));
         // shelves never deeper than half the room
         let s = self.shelf.clamp(1.0, (w / 2.0).min(d / 2.0).max(1.0));
-        match self.kind {
+        let mut boards = match self.kind {
             ShapeKind::Rectangle => vec![Board::rect(0.0, 0.0, w, d)],
             ShapeKind::L => vec![Board::rect(0.0, 0.0, w, s), Board::rect(0.0, s, s, d - s)],
             ShapeKind::U => {
@@ -324,7 +324,10 @@ impl Shape {
                 Board::rect(0.0, d - s, w, s),
             ],
             ShapeKind::Modules => (0..self.count.clamp(1, 50)).map(|i| Board::rect(i as f64 * w, 0.0, w, d)).collect(),
-        }
+        };
+        // shelves that meet in the middle leave nothing between them
+        boards.retain(|b| b.width > 0.5 && b.depth > 0.5);
+        boards
     }
 }
 
@@ -740,6 +743,16 @@ mod tests {
                     assert!(ox * oy < 1e-6, "{kind:?}: boards overlap");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn shelves_that_fill_the_room_leave_no_empty_board() {
+        let s = Shape { kind: ShapeKind::Walls, width: 2000.0, depth: 1000.0, shelf: 500.0, count: 1 };
+        for s in [s, Shape { width: 1000.0, depth: 2000.0, ..s }, Shape { kind: ShapeKind::U, width: 1000.0, ..s }] {
+            let b = s.boards();
+            assert!(b.iter().all(|b| b.width > 1.0 && b.depth > 1.0), "{b:?}");
+            assert!((b.iter().map(Board::area).sum::<f64>() - s.width * s.depth).abs() < 1.0, "{b:?}");
         }
     }
 }

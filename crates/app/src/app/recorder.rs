@@ -290,8 +290,7 @@ impl RailApp {
     fn keep_step(&mut self) {
         let Some(l) = self.player.as_ref().map(|p| p.layouts[p.at].clone()) else { return };
         self.stop_player();
-        self.edit(|now| *now = l);
-        self.run.sim = Default::default();
+        self.replace_document(l);
         self.fit_pending = true;
         self.notify(
             lang::tr!(

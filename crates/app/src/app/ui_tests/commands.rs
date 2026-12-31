@@ -251,7 +251,7 @@ fn the_guided_tour_builds_a_sound_layout_to_take_over() {
     screenshot(&mut h, "x-tour-2");
     let a = h.state_mut().analysis().clone();
     assert!(a.gaps.is_empty() && a.free_ends().count() == 0, "{} free", a.free_ends().count());
-    assert!(!h.state().layout.trains.is_empty());
+    assert!(!h.state_mut().document().trains.is_empty());
     h.get_by_label("Reprendre d'ici").click();
     h.run_steps(3);
     assert!(h.state().player.is_none() && h.state().layout.name == "Visite guidée");

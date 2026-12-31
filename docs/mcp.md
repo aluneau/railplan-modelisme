@@ -51,10 +51,10 @@ In `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`,
 | Tool | What it does |
 | --- | --- |
 | `list_catalogs`, `search_parts` | catalogues available, search for pieces |
-| `new_layout`, `apply_template` | new layout (table size, catalogue), ready-made ovals |
+| `new_layout`, `apply_template` | new layout (table size, catalogue), ready-made ovals (they replace the track, scenery stays) |
 | `add_part`, `attach_part`, `extend` | lay pieces; `extend` lays a series such as `S S C C C C G:2 S` |
 | `remove_parts`, `move_parts`, `rotate_parts`, `center_layout` | change |
-| `get_layout`, `check_layout` | describe, check (closed circuit, joints, table, grades) |
+| `get_layout`, `check_layout` | describe, check (closed circuit, joints, table, grades, tracks crossing on the same level) |
 | `get_parts_list`, `shopping_list` | parts list, search links at the shops |
 | `set_height`, `add_signal` | heights (grades), signals |
 | `save_layout`, `open_layout`, `open_in_railplan` | `.json` files (and `.xtc` import), opening in railplan |

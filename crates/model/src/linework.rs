@@ -132,15 +132,14 @@ impl Layout {
     /// Put stretches of a line in its place, at the same depth.
     fn put_stretches(&mut self, id: DecorId, parts: Vec<(Shape, Style)>) -> Vec<DecorId> {
         let Some(i) = self.decor.iter().position(|d| d.id == id) else { return Vec::new() };
-        let layer = self.decor[i].layer;
-        self.decor.remove(i);
+        let Decor { layer, group, .. } = self.decor.remove(i);
         parts
             .into_iter()
             .enumerate()
             .map(|(k, (shape, style))| {
                 let new = self.add_styled(shape, layer, style);
                 let d = self.decor.pop().unwrap();
-                self.decor.insert(i + k, d);
+                self.decor.insert(i + k, Decor { group, ..d });
                 new
             })
             .collect()
@@ -493,5 +492,17 @@ mod tests {
         l.decor_mut(id).unwrap().style.corner = 500.0;
         assert!((l.drawing(id).unwrap().drawn().bounds().size().y - 60.0).abs() < 1e-6);
         assert_eq!(Layout::from_json(&l.to_json()).unwrap(), l);
+    }
+
+    #[test]
+    fn the_pieces_of_a_line_stay_in_its_group() {
+        let mut l = Layout::default();
+        let a = line(&mut l, &[v(0.0, 0.0), v(100.0, 0.0)], Join::Straight);
+        let b = line(&mut l, &[v(0.0, 50.0), v(100.0, 50.0)], Join::Straight);
+        l.group_all(&[], &[a, b], true);
+        let two = l.cut_line(a, v(40.0, 0.0)).unwrap();
+        assert_eq!(l.with_all_mates(&[], &[b]).1.len(), 3);
+        l.join_lines(two[0], two[1]).unwrap();
+        assert_eq!(l.with_all_mates(&[], &[b]).1.len(), 2);
     }
 }

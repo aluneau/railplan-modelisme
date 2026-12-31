@@ -319,12 +319,19 @@ pub fn turnout(layout: &Layout, net: &Network, sim: &Sim, part: PartId, name: &s
             coil(&mut d, k);
         }
         if let Some(m) = motor {
-            let p = Packet::accessory(m.address.min(2048) as u16, pos == 0);
-            d.notes.push(lang::trf!(
-                "Dernier ordre pour cette position : {} (dernier octet : contrôle).",
-                "Last command for this position: {} (last byte: check).",
-                p.binary()
-            ));
+            d.notes.push(match Packet::accessory(m.address, pos == 0) {
+                Some(p) => lang::trf!(
+                    "Dernier ordre pour cette position : {} (dernier octet : contrôle).",
+                    "Last command for this position: {} (last byte: check).",
+                    p.binary()
+                ),
+                None => lang::trf!(
+                    "L'adresse {} n'existe pas en DCC : donnez-en une de 1 à {}. Aucun ordre n'est envoyé.",
+                    "Address {} does not exist in DCC: give one from 1 to {}. No command is sent.",
+                    m.address,
+                    crate::dcc::MAX_ACCESSORY
+                ),
+            });
         }
         d.notes.push(
             lang::tr!(
@@ -744,6 +751,20 @@ mod tests {
                 .iter()
                 .any(|i| matches!(i, Item::Contact { from: (_, y), closed: false, .. } if *y > 220.0));
             assert_eq!(relay, system == System::Analog);
+        }
+    }
+
+    #[test]
+    fn a_turnout_numbered_too_high_shows_no_packet() {
+        let mut l = Layout::default();
+        l.power.system = System::Dcc;
+        let net = Network::build(&l, &l.analyze());
+        for (address, sent) in [(2048, true), (2049, false), (0, false)] {
+            l.control.motor_mut(1).address = address;
+            let d = turnout(&l, &net, &Sim::default(), 1, "A", false);
+            let notes = d.notes.join(" ");
+            assert_eq!(notes.contains("Dernier ordre"), sent, "{notes}");
+            assert_eq!(notes.contains(&format!("L'adresse {address} n'existe pas")), !sent, "{notes}");
         }
     }
 }

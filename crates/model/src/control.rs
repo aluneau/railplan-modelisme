@@ -267,7 +267,9 @@ pub fn carry_out(orders: &[Order], layout: &mut Layout, net: &Network, sim: &mut
                         break;
                     }
                     if let Err(e) = sim.throw(net, part) {
-                        refused.push(e);
+                        if !refused.contains(&e) {
+                            refused.push(e);
+                        }
                         break;
                     }
                 }
@@ -279,7 +281,6 @@ pub fn carry_out(orders: &[Order], layout: &mut Layout, net: &Network, sim: &mut
             }
         }
     }
-    refused.dedup();
     refused
 }
 
@@ -498,5 +499,27 @@ mod tests {
         // older files have no control section
         let old = l.to_json().replace("\"control\"", "\"ignored\"");
         assert!(Layout::from_json(&old).unwrap().control.blocks.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_is_told_once() {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/params/HO-Trix C-Track.xtp");
+        let cat = Catalog::load(&p).unwrap();
+        let find = |k: &str| cat.parts.iter().find(|p| p.article.ends_with(k)).cloned().map(Arc::new);
+        let mut l = Layout::default();
+        build(&mut l, Template::OvalWithPassingLoop, find).unwrap();
+        let net = Network::build(&l, &l.analyze());
+        let mut sim = Sim::default();
+        let Order::Turnout { part, .. } = standing(&l, &net, &sim)[0] else { panic!() };
+        let straight = l.parts.iter().find(|p| net.nodes[&p.id].positions == 1).unwrap().id;
+        let place = net.nodes[&part].point_at(0, true, 90.0).0;
+        sim.place(&net, place, 0).unwrap();
+        // occupied, not a turnout, occupied again
+        let orders = [part, straight, part].map(|part| Order::Turnout { part, position: 1 });
+        let refused = carry_out(&orders, &mut l, &net, &mut sim);
+        let mut once = refused.clone();
+        once.sort_unstable();
+        once.dedup();
+        assert!(!refused.is_empty() && once.len() == refused.len(), "{refused:?}");
     }
 }

@@ -11,10 +11,13 @@ use model::{EndRef, Layout, PartId};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+/// Frames the system may take to hand over its clipboard.
+const PASTE_WAIT: u8 = 5;
+
 #[derive(Default)]
 pub struct EditUi {
-    /// What was copied last, for the menu (the shortcuts go through the system's clipboard).
-    clip: Option<Layout>,
+    /// Frames left for the clipboard asked for from the menu to come: it may hold nothing.
+    pasting: u8,
     /// Points clicked with the ruler: a distance, then an angle.
     pub ruler: Option<Vec<Vec2>>,
     /// Waiting for a click on the end of the track to bring to the active end.
@@ -82,10 +85,10 @@ impl RailApp {
         if item(ui, some, lang::tr!("Copier", "Copy"), "⌘C") {
             self.copy_selection(ui.ctx());
         }
-        if item(ui, build && self.edit_ui.clip.is_some(), lang::tr!("Coller", "Paste"), "⌘V")
-            && let Some(c) = self.edit_ui.clip.clone()
-        {
-            self.paste(&c);
+        if item(ui, build && !self.table_editing(), lang::tr!("Coller", "Paste"), "⌘V") {
+            // the system's clipboard, as with the keys: the copy may be from before the program was last closed
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            self.edit_ui.pasting = PASTE_WAIT;
         }
         if item(ui, some, lang::tr!("Dupliquer", "Duplicate"), "⌘D") {
             self.duplicate_selection();
@@ -96,7 +99,7 @@ impl RailApp {
         ui.separator();
         let mut select = None;
         if item(ui, track, lang::tr!("Tout sélectionner", "Select all"), "⌘A") {
-            select = Some(self.layout.parts.iter().map(|p| p.id).collect());
+            select = Some(self.layout.usable_parts());
         }
         if item(ui, some, lang::tr!("Toute la voie raccordée", "All connected track"), "") {
             select = Some(self.layout.connected(&self.selection));
@@ -114,7 +117,10 @@ impl RailApp {
             let layer = self.layout.current_layer;
             select = Some(self.layout.parts.iter().filter(|p| p.layer == layer).map(|p| p.id).collect());
         }
-        if let Some(ids) = select {
+        if let Some(mut ids) = select {
+            // locked and hidden track stays out of reach
+            let usable = self.layout.usable_parts();
+            ids.retain(|id| usable.contains(id));
             let n = ids.len();
             self.selection = ids;
             self.notify(
@@ -161,10 +167,9 @@ impl RailApp {
             return;
         }
         let clip = self.layout.extract(&self.selection);
-        // as text, so that it can be pasted in another railplan window
+        // as text, so that it can still be pasted once the program was closed and opened again
         ctx.copy_text(clip.to_json());
         let n = clip.parts.len();
-        self.edit_ui.clip = Some(clip);
         self.notify(lang::trf!("{n} pièce{0} copiée{0}", "{n} piece{0} copied", plural(n)), ToastKind::Info);
     }
 
@@ -228,7 +233,17 @@ impl RailApp {
             self.delete_selection();
         }
         if let Some(clip) = paste.and_then(|t| Layout::from_json(&t).ok()).filter(|l| !l.parts.is_empty()) {
+            self.edit_ui.pasting = 0;
             self.paste(&clip);
+        } else if self.edit_ui.pasting > 0 {
+            self.edit_ui.pasting -= 1;
+            ctx.request_repaint();
+            if self.edit_ui.pasting == 0 {
+                self.notify(
+                    lang::tr!("Rien à coller : copiez d'abord de la voie", "Nothing to paste: copy some track first"),
+                    ToastKind::Info,
+                );
+            }
         }
         let (cmd, none) = (egui::Modifiers::COMMAND, egui::Modifiers::NONE);
         let take = |m: egui::Modifiers, k: egui::Key| ctx.input_mut(|i| i.consume_key(m, k));

@@ -26,6 +26,7 @@ railplan speaks English and French. It starts in the language of your computer; 
 ## A first layout in five minutes
 
 1. **Templates ▾ → Oval + passing loop** lays an oval with a passing loop, centred on the table.
+   A template replaces the track and what stands on it; scenery and layers stay.
 2. In the right panel, set the size of your table under **Table**. Pieces that stick out are flagged under **Checks**.
 3. Click **▶ Run**, then **+ Add a train** and a spot on the track. Move the slider: the train leaves.
 4. Click a turnout to throw it.
@@ -124,6 +125,7 @@ and their corners. **Frame** adds a wooden frame, and the wood to cut joins the 
 
 In **▲ Heights**, click a joint and type the height of the rail. Between two fixed heights the grade is even.
 Track is coloured by steepness, and places where one track passes over another are checked for clearance.
+On a flat layout, **Checks** counts the tracks that cross on the same level without a crossing piece.
 Click a track to see its profile.
 
 To put track in a tunnel or on a bridge, right-click it in **✏ Build** → **The track runs…**
@@ -154,7 +156,7 @@ To work on lines already drawn: `X` cuts one, `R` trims the piece you click up t
 **Buildings from the shops** finds buildings of the XTrackCAD libraries, at
 their real size and with their drawing (mostly American makes).
 
-**Layers** can be hidden or locked. **Background picture** puts a scanned plan under yours: click two points of
+**Layers** can be hidden or locked: what is on them can then no longer be chosen or changed. **Background picture** puts a scanned plan under yours: click two points of
 known distance to scale it.
 
 ![Scenery](images/scenery.png)
@@ -199,7 +201,7 @@ Both show where to connect the wires and which joints to insulate, and detect sh
 ## The 3D view
 
 `M`, or **3D** at the bottom right. Drag to turn, `⇧` + drag to slide, scroll to zoom. Clicks select pieces, throw
-turnouts and hold signals, as on the plan. With trains running, the camera can follow one or ride in its cab.
+turnouts and hold signals, as on the plan. Scenery hidden in the **View** menu is hidden here too. With trains running, the camera can follow one or ride in its cab.
 
 ![Cab view](images/cab.png)
 

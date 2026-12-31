@@ -587,7 +587,8 @@ impl RailApp {
                 if resp.clicked() {
                     self.decor.preset = p;
                     // restyle the selected area too
-                    if let Some(id) = self.decor.sel {
+                    let area = |id: &u64| self.layout.decor.iter().any(|d| d.id == *id && d.shape.is_area());
+                    if let Some(id) = self.decor.sel.filter(area) {
                         self.edit(|l| {
                             if let Some(d) = l.decor_mut(id) {
                                 match &mut d.shape {
@@ -625,12 +626,19 @@ impl RailApp {
             ui.checkbox(&mut style.outline, lang::tr!("Contour seul", "Outline only"))
                 .on_hover_text(lang::tr!("Zones sans remplissage", "Areas without a fill"));
         });
-        if style != self.decor.style {
+        let was = self.decor.style;
+        if style != was {
             self.decor.style = style;
             if let Some(id) = self.decor.sel {
                 self.edit(|l| {
                     if let Some(d) = l.decor_mut(id) {
-                        (d.style.dash, d.style.outline) = (style.dash, style.outline);
+                        // only what was changed
+                        if style.dash != was.dash {
+                            d.style.dash = style.dash;
+                        }
+                        if style.outline != was.outline {
+                            d.style.outline = style.outline;
+                        }
                     }
                 });
             }
@@ -860,6 +868,7 @@ draw a rectangle."
                 }
                 if ui.checkbox(&mut l.visible, "").on_hover_text(lang::tr!("Visible", "Visible")).changed() {
                     self.edit(|x| x.layers[i].visible = l.visible);
+                    self.let_go_of_locked();
                 }
                 let lock = if l.locked { lang::tr!("Verrouillé", "Locked") } else { lang::tr!("Libre", "Free") };
                 if ui
@@ -871,6 +880,7 @@ draw a rectangle."
                     .clicked()
                 {
                     self.edit(|x| x.layers[i].locked = !l.locked);
+                    self.let_go_of_locked();
                 }
                 if i > 0
                     && ui
@@ -886,10 +896,7 @@ draw a rectangle."
             });
         }
         if let Some(i) = remove {
-            self.edit(|l| {
-                l.remove_layer(i);
-                l.current_layer = l.current_layer.min(l.layers.len() - 1);
-            });
+            self.edit(|l| l.remove_layer(i));
         }
         if ui.button(lang::tr!("+ Nouveau calque", "+ New layer")).clicked() {
             let name = lang::trf!("Calque {}", "Layer {}", self.layout.layers.len() + 1);
@@ -906,6 +913,17 @@ draw a rectangle."
             .small()
             .color(pal.text_weak),
         );
+    }
+
+    /// What is on a layer that was just hidden or locked can no longer be chosen.
+    fn let_go_of_locked(&mut self) {
+        let l = &self.layout;
+        self.selection.retain(|id| l.part(*id).is_some_and(|p| l.layer_usable(p.layer)));
+        let free = |id: &u64| l.decor.iter().any(|d| d.id == *id && l.layer_usable(d.layer));
+        let left: Vec<_> = self.decor_chosen().into_iter().filter(free).collect();
+        self.decor.sel = left.first().copied();
+        self.decor.more = left.into_iter().skip(1).collect();
+        self.decor.point = None;
     }
 
     fn background_section(&mut self, ui: &mut Ui) {
@@ -1260,10 +1278,15 @@ draw a rectangle."
         });
     }
 
-    /// Take away the point that was clicked. False when there is none, or too few would be left.
+    /// Take away the point that was clicked. False when there is none, or too few would be left. The
+    /// handles of a curve stay: they go with their point.
     fn remove_decor_point(&mut self) -> bool {
         let (Some(id), Some(k)) = (self.decor.sel, self.decor.point.take()) else { return false };
         let Some(mut item) = self.layout.decor.iter().find(|d| d.id == id).cloned() else { return false };
+        if item.is_curve_handle(k) {
+            self.decor.point = Some(k);
+            return true;
+        }
         let ok = item.remove_point(k);
         if ok {
             self.edit(|l| *l.decor_mut(id).unwrap() = item);
@@ -1333,18 +1356,15 @@ draw a rectangle."
     }
 
     fn duplicate_decor(&mut self) {
-        let Some(id) = self.decor.sel else { return };
-        let Some(d) = self.layout.decor.iter().find(|d| d.id == id).cloned() else { return };
-        let mut shape = d.shape;
-        shape.translate(Vec2::new(30.0, -30.0));
-        let new = self.edit(|l| {
-            let id = l.add_styled(shape, d.layer, d.style);
-            if let Some(new) = l.decor_mut(id) {
-                (new.drawing, new.font) = (d.drawing, d.font);
-            }
-            id
-        });
-        self.decor.sel = Some(new);
+        let (parts, items) = (self.selection.clone(), self.decor_chosen());
+        if items.is_empty() {
+            return;
+        }
+        let (parts, items) = self.edit(|l| l.duplicate(&parts, &items, Vec2::new(30.0, -30.0)));
+        self.selection = parts;
+        self.decor.point = None;
+        self.decor.sel = items.first().copied();
+        self.decor.more = items.into_iter().skip(1).collect();
     }
 
     pub(super) fn decor_shortcuts(&mut self, ctx: &egui::Context) {
@@ -1631,7 +1651,9 @@ draw a rectangle."
                     if !on_item.is_some_and(|id| self.decor_chosen().contains(&id)) {
                         self.choose_decor(on_item);
                     }
-                    let corner = on_item.and_then(|id| self.layout.decor_mut(id)).map_or(p, |d| d.shape.bounds().min);
+                    // everything chosen follows the first item, whichever is under the pointer
+                    let corner =
+                        self.decor.sel.and_then(|id| self.layout.decor_mut(id)).map_or(p, |d| d.shape.bounds().min);
                     super::DecorDrag::Move { moved: false, grab: p - corner }
                 } else {
                     super::DecorDrag::Pan

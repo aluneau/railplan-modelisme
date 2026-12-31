@@ -48,14 +48,8 @@ fn title(def: &PartDef) -> String {
     quoted(&format!("{}\t{}\t{}", def.system, def.description, def.article))
 }
 
-/// The most common scale among the parts (`HO` for an empty layout).
 fn main_scale(layout: &Layout) -> String {
-    let mut count: HashMap<&str, usize> = HashMap::new();
-    for p in &layout.parts {
-        *count.entry(layout.def_of(p).scale.as_str()).or_default() += 1;
-    }
-    let best = count.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)));
-    best.map_or_else(|| "HO".to_owned(), |(s, _)| s.to_owned())
+    layout.main_scale().unwrap_or_else(|| "HO".to_owned())
 }
 
 /// What the layout holds that an `.xtc` file has no place for, to tell the user. `None`: nothing.

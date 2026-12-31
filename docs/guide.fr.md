@@ -26,6 +26,7 @@ railplan parle français et anglais. Il démarre dans la langue de l'ordinateur 
 ## Un premier réseau en cinq minutes
 
 1. **Modèles ▾ → Ovale + voie d'évitement** pose un ovale avec une voie d'évitement, centré sur la table.
+   Un modèle remplace la voie et ce qui s'y trouve ; le décor et les calques restent.
 2. Dans le panneau de droite, réglez la taille de votre table sous **Table**. Les pièces qui dépassent sont signalées sous
    **Vérification**.
 3. Cliquez **▶ Exploiter**, puis **+ Ajouter un train** et un endroit de la voie. Bougez le curseur : le train part.
@@ -129,6 +130,7 @@ planches et leurs coins. **Cadre** ajoute un cadre en bois, et le bois à couper
 
 Dans **▲ Altitudes**, cliquez un raccord et tapez la hauteur du rail. Entre deux hauteurs fixées, la pente est régulière.
 La voie est colorée selon la pente, et la hauteur libre est vérifiée là où une voie passe au-dessus d'une autre.
+Sur un réseau plat, **Vérification** compte les voies qui se croisent au même niveau sans pièce de croisement.
 Cliquez une voie pour voir son profil.
 
 Pour mettre une voie en tunnel ou sur un pont, clic droit dans **✏ Construire** → **La voie passe…**
@@ -161,7 +163,7 @@ en joint deux. **Trait parallèle** pose une copie à côté, et **Arrondi** arr
 **Bâtiments du commerce** trouve les bâtiments des bibliothèques de XTrackCAD, à leur vraie taille et avec leur dessin
 (surtout des marques américaines).
 
-Les **Calques** se cachent ou se verrouillent. **Image de fond** met un plan scanné sous le vôtre : cliquez deux points dont
+Les **Calques** se cachent ou se verrouillent : ce qui s'y trouve ne peut alors plus être choisi ni changé. **Image de fond** met un plan scanné sous le vôtre : cliquez deux points dont
 vous connaissez la distance pour le mettre à l'échelle.
 
 ![Le décor](images/fr/scenery.png)
@@ -207,7 +209,7 @@ retournement. **Schémas de câblage…** dessine le câblage, en direct, et l'e
 ## La vue 3D
 
 `M`, ou **3D** en bas à droite. Glissez pour tourner, `⇧` + glisser pour vous décaler, faites défiler pour zoomer. Les clics
-sélectionnent les pièces, basculent les aiguillages et ferment les signaux, comme sur le plan. Quand des trains roulent, la
+sélectionnent les pièces, basculent les aiguillages et ferment les signaux, comme sur le plan. Le décor caché dans le menu **Affichage** l'est ici aussi. Quand des trains roulent, la
 caméra peut en suivre un ou monter dans sa cabine.
 
 ![Vue de la cabine](images/fr/cab.png)

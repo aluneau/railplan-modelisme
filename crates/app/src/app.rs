@@ -597,18 +597,45 @@ impl RailApp {
         r
     }
 
+    /// Put another layout in place of the whole document, trains included, in one undo step.
+    fn replace_document(&mut self, l: Layout) {
+        let before = self.document();
+        self.history.record_whole(before);
+        self.layout = l;
+        self.rev += 1;
+        self.other_document();
+    }
+
+    /// Another document is on the table: nothing chosen or running in the last one is of use.
+    fn other_document(&mut self) {
+        self.reset_live();
+        self.selection.clear();
+        self.build.active_end = None;
+        self.build.last_attach = None;
+        self.decor.sel = None;
+        self.decor.more.clear();
+    }
+
     fn undo(&mut self) {
-        if self.history.undo(&mut self.layout) {
-            self.rev += 1;
-            // the piece it would flip or replace may be gone
-            self.build.last_attach = None;
-        }
+        self.step_history(self.history.undo_is_whole(), History::undo);
     }
 
     fn redo(&mut self) {
-        if self.history.redo(&mut self.layout) {
+        self.step_history(self.history.redo_is_whole(), History::redo);
+    }
+
+    fn step_history(&mut self, whole: bool, step: fn(&mut History, &mut Layout) -> bool) {
+        if whole {
+            // the trains stand where they are now, to be found again on the way back
+            self.layout = self.document();
+        }
+        if step(&mut self.history, &mut self.layout) {
             self.rev += 1;
+            // the piece it would flip or replace may be gone
             self.build.last_attach = None;
+            if whole {
+                self.other_document();
+            }
         }
     }
 
@@ -762,12 +789,10 @@ impl RailApp {
             parts
         };
         let replaced = !self.layout.parts.is_empty();
-        let res = self.edit(|l| templates::build(l, t, |k| parts.iter().find(|p| p.article.ends_with(k)).cloned()));
-        match res {
+        let mut l = self.layout.clone();
+        match templates::build(&mut l, t, |k| parts.iter().find(|p| p.article.ends_with(k)).cloned()) {
             Ok(()) => {
-                self.selection.clear();
-                self.build.active_end = None;
-                self.build.last_attach = None;
+                self.replace_document(l);
                 self.fit_pending = true;
                 let back = if replaced {
                     lang::tr!(" · Annuler rend le réseau précédent", " · Undo brings the previous layout back")
@@ -1226,7 +1251,7 @@ impl RailApp {
             self.undo();
         }
         if self.mode == Mode::Build && take(cmd, Key::A) {
-            self.selection = self.layout.parts.iter().map(|p| p.id).collect();
+            self.selection = self.layout.usable_parts();
         }
         let none = Modifiers::NONE;
         // a window is open: Échap closes it, and the plan behind takes no keys
@@ -2007,7 +2032,9 @@ round · ⌫: remove")
     fn inspector(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let a = self.analysis().clone();
-        let relief = if self.layout.heights.is_empty() { None } else { Some(self.elevations().clone()) };
+        let flat = self.layout.heights.is_empty();
+        let relief = self.elevations().clone();
+        let clashes = relief.faults(&self.layout).len();
         let max_grade = self.layout.relief.max_grade;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             Self::section(ui, &pal, lang::tr!("Vérification", "Checks"));
@@ -2062,8 +2089,8 @@ round · ⌫: remove")
                         lang::trf!("{n} pièce{} hors de la table", "{n} piece{} off the table", plural(n)),
                     );
                 }
-                if let Some(e) = &relief {
-                    let g = e.max_grade();
+                if !flat {
+                    let g = relief.max_grade();
                     let text =
                         lang::trf!("Pente maximale {:.1} %", "Steepest grade {:.1}%", g).replace('.', lang::point());
                     if g > max_grade {
@@ -2071,15 +2098,19 @@ round · ⌫: remove")
                     } else {
                         badge(ui, pal.ok, "✔", text);
                     }
-                    let low = e.crossings.iter().filter(|c| c.too_low).count();
-                    if low > 0 {
-                        badge(
-                            ui,
-                            pal.error,
-                            "✖",
-                            lang::trf!("{low} croisement{} trop bas", "{low} crossing{} too low", plural(low)),
-                        );
-                    }
+                }
+                if clashes > 0 {
+                    let (n, s) = (clashes, plural(clashes));
+                    let text = if flat {
+                        lang::trf!(
+                            "{n} croisement{s} de voies au même niveau : posez une pièce de croisement, ou un pont (▲ Altitudes)",
+                            "{n} track crossing{s} on the same level: use a crossing piece, or a bridge (▲ Heights)"
+                        )
+                    } else {
+                        lang::trf!("{n} croisement{s} trop bas", "{n} crossing{s} too low")
+                    };
+                    let (color, icon) = if flat { (pal.warn, "●") } else { (pal.error, "✖") };
+                    badge(ui, color, icon, text);
                 }
                 if a.gaps.is_empty() && a.off_table.is_empty() {
                     badge(ui, pal.ok, "✔", lang::tr!("Aucun défaut de raccord", "No faulty joint").into());
@@ -2200,6 +2231,18 @@ round · ⌫: remove")
 
     // ------------------------------------------------------------------ canvas
 
+    /// A click on a piece: it is chosen with its group, or added to what is chosen with ⇧.
+    fn click_part(&mut self, id: PartId, shift: bool) {
+        let mates = self.layout.with_groups(&[id]);
+        if shift == self.settings.habits.click_adds {
+            self.selection = mates;
+        } else if self.selection.contains(&id) {
+            self.selection.retain(|s| !mates.contains(s));
+        } else {
+            self.selection.extend(mates);
+        }
+    }
+
     fn canvas(&mut self, ui: &mut Ui) {
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.cam.viewport = resp.rect;
@@ -2279,16 +2322,7 @@ round · ⌫: remove")
                 self.build.active_end = Some(e);
                 self.build.last_attach = None;
             } else if let Some(id) = hovered_part {
-                if shift != self.settings.habits.click_adds {
-                    let mates = self.layout.with_groups(&[id]);
-                    if self.selection.contains(&id) {
-                        self.selection.retain(|s| !mates.contains(s));
-                    } else {
-                        self.selection.extend(mates);
-                    }
-                } else {
-                    self.selection = self.layout.with_groups(&[id]);
-                }
+                self.click_part(id, shift);
             } else if !self.settings.habits.keep_selection && !hover.is_some_and(|p| turn_at(self, p)) {
                 self.selection.clear();
             }

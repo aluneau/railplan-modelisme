@@ -74,8 +74,9 @@ impl RailApp {
                 Shape::Rect { center, w, h, angle, .. } => {
                     return Some(Frame { center: *center, half: Vec2::new(*w, *h) * 0.5, angle: *angle, own: true });
                 }
-                Shape::Text { at, angle, .. } => {
-                    return Some(Frame { center: *at, half: d.shape.bounds().size() * 0.5, angle: *angle, own: true });
+                Shape::Text { at, angle, text, size } => {
+                    let half = model::decor::text_size(text, *size) * 0.5;
+                    return Some(Frame { center: *at, half, angle: *angle, own: true });
                 }
                 // round: it would not show
                 Shape::Circle { .. } => return None,

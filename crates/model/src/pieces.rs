@@ -1,7 +1,9 @@
 //! Pieces of track one by one: how they look, cutting them, laying single curves, lining them up.
 
+use crate::control::Order;
 use crate::elevation::HeightMark;
 use crate::flex::{self, flex_part};
+use crate::network::Network;
 use crate::{EndRef, Layout, PartId, PlacedPart, Signal};
 use catalog::PartDef;
 use geom::{Pose, Segment, Vec2, wrap_angle};
@@ -228,6 +230,37 @@ impl Layout {
             }
         }
         (changed, unknown)
+    }
+
+    /// Give the pieces laid as `old` the shape of `def`. What stood on an end or a route that is no
+    /// longer there goes with it.
+    pub fn redefine(&mut self, old: &str, def: &Arc<PartDef>) {
+        let mut changed: Vec<PartId> = Vec::new();
+        for p in self.parts.iter_mut().filter(|p| p.def == old) {
+            p.def = def.id.clone();
+            changed.push(p.id);
+        }
+        self.defs.insert(def.id.clone(), def.clone());
+        self.prune_defs();
+        let net = Network::build(self, &self.analyze());
+        let gone = |part: PartId, end: usize| changed.contains(&part) && end >= def.ends.len();
+        let fixed = |part: PartId| changed.contains(&part) && net.nodes.get(&part).is_none_or(|n| n.positions < 2);
+        self.signals.retain(|s| !gone(s.part, s.end));
+        self.heights.retain(|h| !gone(h.part, h.end));
+        let c = &mut self.control;
+        c.sensors.retain(|s| {
+            let path = net.nodes.get(&s.part).and_then(|n| n.paths.get(s.path));
+            !changed.contains(&s.part) || path.is_some_and(|p| s.s <= p.length)
+        });
+        c.motors.retain(|m| !fixed(m.part));
+        for b in &mut c.buttons {
+            for orders in [&mut b.on, &mut b.off] {
+                orders.retain(|o| match *o {
+                    Order::Turnout { part, .. } => !fixed(part),
+                    Order::Signal { part, end, .. } => !gone(part, end),
+                });
+            }
+        }
     }
 
     // ------------------------------------------------------------------ look

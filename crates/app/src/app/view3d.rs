@@ -55,6 +55,17 @@ pub struct View3d {
 }
 
 impl View3d {
+    #[cfg(test)]
+    pub(super) fn mesh(&self) -> &Mesh {
+        &self.fixed
+    }
+
+    /// How many times the scenery was built.
+    #[cfg(test)]
+    pub(super) fn scenes(&self) -> u64 {
+        self.built
+    }
+
     /// Walk round the layout.
     pub(super) fn turn(&mut self, by: f64) {
         self.yaw += by;
@@ -265,6 +276,7 @@ impl RailApp {
         self.rev.hash(&mut h);
         self.selection.hash(&mut h);
         self.settings.show.ties.hash(&mut h);
+        (self.scenery_shown(), self.pal.dark).hash(&mut h);
         (self.mode == Mode::Relief, self.layout.parts.len(), self.layout.decor.len()).hash(&mut h);
         for l in &self.layout.layers {
             l.visible.hash(&mut h);
@@ -290,7 +302,9 @@ impl RailApp {
         let mut m = Mesh::default();
         let mut glass = Mesh::default();
         self.build_table(&mut m);
-        self.build_decor(&mut m);
+        if self.scenery_shown() {
+            self.build_decor(&mut m);
+        }
 
         // centre lines first: supports must avoid the tracks below
         let mut points: Vec<(PartId, V3)> = Vec::new();
@@ -406,7 +420,11 @@ impl RailApp {
                 (board.width - inset, board.depth - inset),
                 (inset, board.depth - inset),
             ] {
-                let f = Frame3::flat(V3::on(board.pose().apply(Vec2::new(x, y)), 0.0), Vec2::from_angle(board.angle));
+                let foot = board.pose().apply(Vec2::new(x, y));
+                if !board.contains(foot, 0.0) {
+                    continue; // outside a board that is not a rectangle
+                }
+                let f = Frame3::flat(V3::on(foot, 0.0), Vec2::from_angle(board.angle));
                 m.block(&f, v3(-22.0, -22.0, FLOOR), v3(22.0, 22.0, -BOARD), shade(WOOD, 0.8));
             }
         }
@@ -424,10 +442,14 @@ impl RailApp {
         m.quad(at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0), floor);
     }
 
+    /// The View menu can hide the scenery, but not from who works on it.
+    fn scenery_shown(&self) -> bool {
+        self.settings.show.scenery || self.mode == Mode::Decor
+    }
+
     /// Millimetres on the layout for one metre in reality.
     fn metre(&self) -> f64 {
-        let scale = self.layout.parts.first().map_or("HO", |p| self.layout.def_of(p).scale.as_str());
-        1000.0 / catalog::scale_ratio(scale)
+        1000.0 / catalog::scale_ratio(&self.layout.main_scale().unwrap_or_else(|| "HO".into()))
     }
 
     fn build_decor(&self, m: &mut Mesh) {
@@ -1068,8 +1090,10 @@ impl RailApp {
                     self.build.active_end = Some(e);
                     self.build.last_attach = None;
                 } else if let Some((id, _)) = track {
-                    self.selection = vec![id];
-                } else {
+                    if self.layout.usable_parts().contains(&id) {
+                        self.click_part(id, resp.ctx.input(|i| i.modifiers.shift));
+                    }
+                } else if !self.settings.habits.keep_selection {
                     self.selection.clear();
                 }
             }
@@ -1099,7 +1123,8 @@ impl RailApp {
         };
         if self.view3d.view != View::Cab {
             let metre = self.metre();
-            for d in self.layout.decor.iter().filter(|d| self.layout.layer_visible(d.layer)) {
+            let shown = |d: &&model::decor::Decor| self.scenery_shown() && self.layout.layer_visible(d.layer);
+            for d in self.layout.decor.iter().filter(shown) {
                 let (at, text) = match &d.shape {
                     Shape::Text { at, text, .. } => (V3::on(*at, 2.0), text),
                     Shape::Rect { label, preset, .. }
@@ -1127,7 +1152,10 @@ impl RailApp {
             }
         }
         if self.mode == Mode::Build {
-            for (r, p) in &self.analysis.open {
+            for (r, p) in self.analysis.free_ends() {
+                if !self.settings.show.ends && self.build.active_end != Some(*r) {
+                    continue;
+                }
                 if let Some((q, _)) = shot.project(V3::on(p.pos, elev.height_at(*r) + 6.0), rect) {
                     let active = self.build.active_end == Some(*r);
                     let c = if active { pal.accent } else { pal.open_end };
